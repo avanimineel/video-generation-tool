@@ -35,8 +35,9 @@ export const LookTrainer: React.FC<{ open: boolean; onClose: () => void }> = ({ 
     if (!file || !lookId) return;
     setTraining(true);
     setNote('Reading the speech in this video, then training the look.');
+    const lookName = looks.find((row) => row.id === lookId)?.label || lookId;
     void api.trainLookFromUpload(lookId, file, domain).then((result) => {
-      setNote(result.reason);
+      setNote(`${lookName}. ${result.reason}`);
     }).catch((error) => {
       setNote(error instanceof Error ? error.message : 'This look could not be trained.');
     }).finally(() => setTraining(false));
@@ -88,9 +89,10 @@ export const LookTrainer: React.FC<{ open: boolean; onClose: () => void }> = ({ 
               </label>
             ))}
           </fieldset>
-          {note && <p className="text-xs text-neutral-600">{note}</p>}
         </div>
-        <div className="px-5 py-3 border-t border-neutral-200 flex justify-end gap-2 shrink-0">
+        <div className="px-5 py-3 border-t border-neutral-200 flex flex-col gap-2 shrink-0">
+          {note && <p className="text-xs text-neutral-700 select-text cursor-text">{note}</p>}
+          <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={training} className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-50">
             Cancel
           </button>
@@ -102,6 +104,7 @@ export const LookTrainer: React.FC<{ open: boolean; onClose: () => void }> = ({ 
           >
             {training ? 'Training…' : 'Train this look'}
           </button>
+          </div>
         </div>
       </div>
     </div>
