@@ -328,11 +328,12 @@ def _speaker_focus(state, moment: float) -> float:
 
 
 def _zoom(state) -> float:
+    from app.services.overlay_styles import PUNCH_SCALE
     try:
-        scale = float(getattr(getattr(state, "settings", None), "punch_scale", 1.15) or 1.15)
+        scale = float(getattr(getattr(state, "settings", None), "punch_scale", PUNCH_SCALE) or PUNCH_SCALE)
     except (TypeError, ValueError):
-        scale = 1.15
-    return min(1.15, max(1.05, scale))
+        scale = PUNCH_SCALE
+    return min(PUNCH_SCALE, max(1.05, scale))
 
 
 def emphasis_agent(state, graphics, story, chosen, choice_made):
@@ -361,9 +362,10 @@ def emphasis_agent(state, graphics, story, chosen, choice_made):
         jump = row["intent"] == "hook" and last > 0 and row["start"] - last_jump >= 8
         if jump:
             last_jump = row["start"]
+        from app.services.overlay_styles import PUNCH_FRAMES, motion_seconds
         end = min(row["end"], row["start"] + 1.6)
-        if end - row["start"] < 0.6:
-            end = row["start"] + 1.2
+        if end - row["start"] < motion_seconds(PUNCH_FRAMES):
+            end = row["start"] + motion_seconds(PUNCH_FRAMES)
         added.append(_graphic(
             f"emphasis_{len(added)}_{int(row['start'] * 100)}",
             row["start"],
@@ -376,7 +378,8 @@ def emphasis_agent(state, graphics, story, chosen, choice_made):
                 "emphasis": True,
                 "start_scale": 1.0,
                 "end_scale": zoom,
-                "motion_curve": "hold" if jump else "smoothstep",
+                "motion_curve": "hold" if jump else "ease_out",
+                "motion_frames": None if jump else PUNCH_FRAMES,
                 "easing": "easing.spring" if jump else "easing.bezier",
                 "focus_x": 0.5,
                 "focus_y": focus_y,
@@ -562,7 +565,8 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
 
 
 def motion_agent(graphics):
-    """Stamp easing, blend, and frame step. Paper craft steps at 12 fps. Scale stays 1.0 to 1.15."""
+    """Stamp one ease. A punch settles in 12 frames. Type pops in 8. Paper steps at 12 fps."""
+    from app.services.overlay_styles import PAPER_STEP_FPS, PUNCH_FRAMES, PUNCH_SCALE, TYPE_FRAMES, TYPE_SCALE
     blends = {"confetti": "screen", "fog": "screen", "light_leak": "screen", "storm": "screen", "glitch": "screen", "paper": "multiply", "film": "multiply", "paper_craft": "multiply", "scrapbook": "multiply"}
     stepped = 0
     for graphic in graphics:
@@ -570,14 +574,20 @@ def motion_agent(graphics):
         if not isinstance(params, dict):
             continue
         effect = params.get("effect")
-        if graphic.template_id == "source_reframe":
+        if graphic.template_id == "source_reframe" and params.get("motion_curve") != "hold":
             params["start_scale"] = 1.0
-            params["end_scale"] = min(1.15, max(1.0, float(params.get("end_scale") or 1.15)))
+            params["end_scale"] = min(PUNCH_SCALE, max(1.0, float(params.get("end_scale") or PUNCH_SCALE)))
+            params["motion_curve"] = "ease_out"
+            params["motion_frames"] = PUNCH_FRAMES
             params["easing"] = params.get("easing") or "easing.bezier"
+        if graphic.template_id == "kinetic_typography" and not params.get("motion_frames"):
+            params["motion_curve"] = "ease_out"
+            params["motion_frames"] = TYPE_FRAMES
+            params["type_scale"] = TYPE_SCALE
         if effect in blends:
             params["blend"] = blends[effect]
         if effect in ("paper_craft", "scrapbook"):
-            params["fps_step"] = 12
+            params["fps_step"] = PAPER_STEP_FPS
             stepped += 1
         if effect == "glitch":
             graphic.end = min(graphic.end, graphic.start + 0.12)

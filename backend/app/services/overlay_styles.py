@@ -5,6 +5,25 @@ from typing import Dict, Iterable, List
 
 from app.services.project_manager import project_domain
 
+# One reusable move. A punch or a word arrives on an ease-out, then holds.
+# Paper craft steps instead of sliding. 30 fps is the composition rate.
+MOTION_FPS = 30
+PUNCH_FRAMES = 12
+PUNCH_SCALE = 1.12
+TYPE_FRAMES = 8
+TYPE_SCALE = 1.08
+PAPER_STEP_FPS = 12
+
+
+def motion_seconds(frames: int) -> float:
+    return round(frames / MOTION_FPS, 3)
+
+
+def ease_out(progress: float) -> float:
+    progress = max(0.0, min(1.0, float(progress)))
+    return 1 - (1 - progress) ** 3
+
+
 OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "kinetic_captions",
@@ -15,7 +34,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "punch_in",
         "label": "Punch-in zooms",
-        "detail": "The frame eases from 1.0x to 1.15x on a pitch, a number, or an emotional line.",
+        "detail": "The frame eases out from 1.0x to 1.12x in 12 frames, then holds, on a pitch or a number.",
         "recommended": ("general", "finance", "business", "fitness", "sports", "real_estate", "medical", "education"),
     },
     {
@@ -205,7 +224,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "kinetic",
         "label": "Kinetic captions",
-        "detail": "The spoken word is the picture. The active word highlights, and the frame eases in on a pitch.",
+        "detail": "The spoken word is the picture. It eases out over 8 frames. A punch eases to 1.12x in 12 frames and holds.",
         "primary": "kinetic_captions",
         "styles": ["kinetic_captions", "punch_in", "sfx"],
     },
@@ -367,13 +386,13 @@ def load_creator_preset(domain: str, root=None) -> dict:
     styles = normalize_styles(data.get("styles"))
     color = str(data.get("caption_highlight_color") or "#F5E642")
     try:
-        zoom = float(data.get("punch_scale") or 1.15)
+        zoom = float(data.get("punch_scale") or PUNCH_SCALE)
     except (TypeError, ValueError):
-        zoom = 1.15
+        zoom = PUNCH_SCALE
     return {
         "styles": styles,
         "caption_highlight_color": color if color.startswith("#") and len(color) in (4, 7) else "#F5E642",
-        "punch_scale": min(1.15, max(1.05, zoom)),
+        "punch_scale": min(PUNCH_SCALE, max(1.05, zoom)),
     }
 
 
@@ -390,7 +409,7 @@ def save_creator_preset(state, root=None) -> None:
     payload.update({
         "styles": styles,
         "caption_highlight_color": getattr(settings, "caption_highlight_color", None) or payload.get("caption_highlight_color") or "#F5E642",
-        "punch_scale": getattr(settings, "punch_scale", None) or payload.get("punch_scale") or 1.15,
+        "punch_scale": getattr(settings, "punch_scale", None) or payload.get("punch_scale") or PUNCH_SCALE,
     })
     path = creator_preset_path(getattr(settings, "domain_profile", None), root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -484,7 +503,7 @@ def apply_kinetic_captions(state, chosen: List[str], choice_made: bool) -> None:
         style.has_highlight = True
         style.highlight_bounce = True
         style.highlight_active_color = "#F5E642"
-        style.highlight_scale = 1.08
+        style.highlight_scale = TYPE_SCALE
         style.font_weight = "900"
         style.animation_type = "pop"
 
@@ -538,7 +557,7 @@ def add_punch_ins(state, graphics, chosen: List[str], choice_made: bool):
             continue
         start = float(caption.start or 0)
         end = min(float(caption.end or start), start + 1.6)
-        if end - start < 0.6:
+        if end - start < motion_seconds(PUNCH_FRAMES):
             continue
         if any(g.template_id == "source_reframe" and g.start < end and g.end > start for g in graphics):
             continue
@@ -552,8 +571,9 @@ def add_punch_ins(state, graphics, chosen: List[str], choice_made: bool):
                 "editorial_generated": True,
                 "retention_camera": True,
                 "start_scale": 1.0,
-                "end_scale": 1.15,
-                "motion_curve": "smoothstep",
+                "end_scale": PUNCH_SCALE,
+                "motion_curve": "ease_out",
+                "motion_frames": PUNCH_FRAMES,
                 "focus_x": 0.5,
                 "focus_y": 0.35,
             },
@@ -568,8 +588,6 @@ def mark_sound_hits(graphics, chosen: List[str], choice_made: bool) -> None:
     for graphic in graphics:
         if graphic.template_id == "kinetic_typography" and not graphic.parameters.get("title_style"):
             graphic.parameters["title_style"] = "bold_pop"
-        if graphic.template_id == "source_reframe":
-            graphic.parameters["motion_curve"] = "hold"
 
 
 def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):

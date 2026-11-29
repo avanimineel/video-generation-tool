@@ -248,10 +248,19 @@ def crop_to_aspect(img: Image.Image, target_w: int, target_h: int, focus_y: floa
 def apply_source_reframe(image, graphics, t):
     item=next((g for g in graphics if g.template_id=='source_reframe'),None)
     if item is None:return image
-    progress=max(0,min(1,(t-item.start)/max(.001,item.end-item.start)))
+    frames = 0
+    try:
+        frames = int(item.parameters.get('motion_frames') or 0)
+    except (TypeError, ValueError):
+        frames = 0
+    span = (frames / 30.0) if frames > 0 else max(.001, item.end - item.start)
+    progress=max(0,min(1,(t-item.start)/span))
     if item.parameters.get('motion_curve') == 'pulse':
         import math
         progress = math.sin(math.pi * progress) ** 2
+    elif item.parameters.get('motion_curve') == 'ease_out':
+        from app.services.overlay_styles import ease_out
+        progress = ease_out(progress)
     elif item.parameters.get('motion_curve') == 'smoothstep':
         progress = progress * progress * (3 - 2 * progress)
     a=float(item.parameters.get('start_scale',1));b=float(item.parameters.get('end_scale',1.13))
