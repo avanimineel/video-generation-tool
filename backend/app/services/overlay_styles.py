@@ -627,114 +627,6 @@ def _paper_grain(size):
     return image
 
 
-def _paper_subject(draw, width, height, subject: str, shift: int):
-    """One borderless cut-paper object. No black outline and no scale bounce."""
-    lavender = (144, 96, 222, 238)
-    mint = (191, 227, 220, 235)
-    cream = (255, 252, 248, 240)
-    shadow = (79, 73, 71, 42)
-    left = int(width * 0.28) + shift
-    top = int(height * 0.34)
-    right = int(width * 0.72) + shift
-    bottom = int(height * 0.72)
-    if subject == "book":
-        draw.rounded_rectangle((left + 10, top + 12, right + 10, bottom + 12), radius=18, fill=shadow)
-        draw.rounded_rectangle((left, top, right, bottom), radius=18, fill=lavender)
-        draw.rounded_rectangle((left + int(width * 0.06), top + int(height * 0.04), right - int(width * 0.05), bottom - int(height * 0.04)), radius=8, fill=cream)
-        draw.rectangle((right - int(width * 0.08), top, right - int(width * 0.03), top + int(height * 0.16)), fill=mint)
-    elif subject == "bill":
-        draw.rounded_rectangle((left + 8, top + 14, right + 8, bottom - int(height * 0.06) + 14), radius=16, fill=shadow)
-        draw.rounded_rectangle((left, top + 8, right, bottom - int(height * 0.08)), radius=16, fill=cream)
-        draw.rectangle((left, top + 8, left + int(width * 0.08), bottom - int(height * 0.08)), fill=lavender)
-        draw.rectangle((left + int(width * 0.16), top + int(height * 0.1), right - int(width * 0.08), top + int(height * 0.14)), fill=mint)
-    elif subject == "phone":
-        body = (int(width * 0.36) + shift, int(height * 0.26), int(width * 0.64) + shift, int(height * 0.76))
-        draw.rounded_rectangle((body[0] + 8, body[1] + 10, body[2] + 8, body[3] + 10), radius=28, fill=shadow)
-        draw.rounded_rectangle(body, radius=28, fill=lavender)
-        draw.rounded_rectangle((body[0] + int(width * 0.03), body[1] + int(height * 0.05), body[2] - int(width * 0.03), body[3] - int(height * 0.05)), radius=16, fill=cream)
-        draw.ellipse((int(width * 0.47) + shift, int(height * 0.68), int(width * 0.53) + shift, int(height * 0.72)), fill=mint)
-    elif subject == "house":
-        wall = (left + int(width * 0.06), int(height * 0.46), right - int(width * 0.06), bottom)
-        draw.rectangle((wall[0] + 8, wall[1] + 10, wall[2] + 8, wall[3] + 10), fill=shadow)
-        draw.rectangle(wall, fill=mint)
-        draw.polygon(((left, int(height * 0.48)), (int(width * 0.5) + shift, int(height * 0.28)), (right, int(height * 0.48))), fill=lavender)
-    elif subject == "heart":
-        cx, cy = int(width * 0.5) + shift, int(height * 0.48)
-        radius = int(min(width, height) * 0.12)
-        draw.ellipse((cx - radius * 2 + 8, cy - radius + 10, cx + 8, cy + radius + 10), fill=shadow)
-        draw.ellipse((cx - radius * 2, cy - radius, cx, cy + radius), fill=lavender)
-        draw.ellipse((cx, cy - radius, cx + radius * 2, cy + radius), fill=lavender)
-        draw.polygon(((cx - radius * 2, cy), (cx + radius * 2, cy), (cx, cy + radius * 3)), fill=lavender)
-    elif subject == "calendar":
-        draw.rounded_rectangle((left + 8, top + 12, right + 8, bottom + 12), radius=16, fill=shadow)
-        draw.rounded_rectangle((left, top, right, bottom), radius=16, fill=cream)
-        draw.rectangle((left, top, right, top + int(height * 0.08)), fill=lavender)
-        cell = int(width * 0.07)
-        for row in range(3):
-            for col in range(4):
-                x = left + int(width * 0.06) + col * (cell + 6)
-                y = top + int(height * 0.14) + row * (cell + 6)
-                draw.rounded_rectangle((x, y, x + cell, y + cell), radius=4, fill=mint if (row + col) % 2 == 0 else lavender)
-    elif subject == "pill":
-        mid_top = int(height * 0.42)
-        mid_bottom = int(height * 0.58)
-        draw.rounded_rectangle((left + 8, mid_top + 10, right + 8, mid_bottom + 10), radius=40, fill=shadow)
-        draw.rounded_rectangle((left, mid_top, right, mid_bottom), radius=40, fill=lavender)
-        draw.rectangle((int(width * 0.46) + shift, mid_top, int(width * 0.54) + shift, mid_bottom), fill=mint)
-    elif subject == "cup":
-        draw.polygon(
-            (
-                (left + int(width * 0.08) + 8, top + 12),
-                (right - int(width * 0.08) + 8, top + 12),
-                (right - int(width * 0.14) + 8, bottom + 12),
-                (left + int(width * 0.14) + 8, bottom + 12),
-            ),
-            fill=shadow,
-        )
-        draw.polygon(
-            (
-                (left + int(width * 0.08), top),
-                (right - int(width * 0.08), top),
-                (right - int(width * 0.14), bottom),
-                (left + int(width * 0.14), bottom),
-            ),
-            fill=lavender,
-        )
-        draw.ellipse((left + int(width * 0.1), top - int(height * 0.03), right - int(width * 0.1), top + int(height * 0.08)), fill=mint)
-    elif subject == "chair":
-        _paper_chair(draw, int(width * 0.5) + shift, int(height * 0.74), int(min(width, height) * 0.22))
-    elif subject == "door":
-        _paper_door(draw, int(width * 0.5) + shift, int(height * 0.74), int(width * 0.22))
-    else:
-        draw.ellipse((left + 10, top + 12, right + 10, bottom + 12), fill=shadow)
-        draw.ellipse((left, top, right, bottom), fill=lavender)
-        draw.rounded_rectangle((int(width * 0.42) + shift, int(height * 0.46), int(width * 0.62) + shift, int(height * 0.62)), radius=10, fill=mint)
-
-
-def _paper_chair(draw, cx, foot, size):
-    lavender = (144, 96, 222, 238)
-    cream = (255, 252, 248, 240)
-    shadow = (79, 73, 71, 42)
-    leg = max(4, size // 10)
-    seat = foot - size // 3
-    draw.rectangle((cx - size // 2 + 6, seat + 6, cx + size // 2 + 6, foot + 6), fill=shadow)
-    draw.rectangle((cx - size // 2, seat - size // 2, cx - size // 2 + leg, foot), fill=lavender)
-    draw.rectangle((cx + size // 2 - leg, seat, cx + size // 2, foot), fill=lavender)
-    draw.rectangle((cx - size // 2, seat - size // 2, cx + size // 2, seat - size // 2 + leg), fill=lavender)
-    draw.rectangle((cx - size // 2, seat, cx + size // 2, seat + leg), fill=cream)
-
-
-def _paper_door(draw, cx, foot, wide):
-    lavender = (144, 96, 222, 238)
-    cream = (255, 252, 248, 240)
-    mint = (191, 227, 220, 235)
-    top = foot - int(wide * 1.7)
-    draw.rounded_rectangle((cx - wide // 2 + 6, top + 8, cx + wide // 2 + 6, foot + 8), radius=8, fill=(79, 73, 71, 42))
-    draw.rounded_rectangle((cx - wide // 2, top, cx + wide // 2, foot), radius=8, fill=lavender)
-    draw.rounded_rectangle((cx - wide // 2 + 8, top + 8, cx + wide // 2 - 8, foot - 8), radius=6, fill=cream)
-    draw.ellipse((cx + wide // 5, foot - wide, cx + wide // 5 + 8, foot - wide + 8), fill=mint)
-
-
 def _paper_person(draw, cx, foot, scale, style, action):
     """One borderless cut-paper figure. Style changes the height and the hair. Action moves an arm or a leg."""
     lavender = (144, 96, 222, 238)
@@ -782,38 +674,33 @@ def _paper_person(draw, cx, foot, scale, style, action):
     draw.ellipse((cx + eye, head_c - 1, cx + eye * 2, head_c + eye), fill=ink)
 
 
-def _paper_scene(draw, width, height, parameters, shift):
-    place = str(parameters.get("place") or "")
-    props = [str(prop) for prop in (parameters.get("props") or [])]
-    cast = [member for member in (parameters.get("cast") or []) if isinstance(member, dict)]
-    foot = int(height * 0.76)
-    if place == "house":
-        _paper_subject(draw, width, height, "house", shift)
-    elif place == "table":
-        top = int(height * 0.62)
-        draw.rectangle((int(width * 0.18), top, int(width * 0.82), top + int(height * 0.04)), fill=(191, 227, 220, 235))
-    elif place == "doorway":
-        _paper_door(draw, int(width * 0.5) + shift, foot, int(width * 0.16))
-    if "chair" in props:
-        _paper_chair(draw, int(width * 0.78), foot, int(min(width, height) * 0.16))
-    if "door" in props and place != "doorway":
-        _paper_door(draw, int(width * 0.18), foot, int(width * 0.1))
-    for prop in props:
-        if prop in ("chair", "door"):
-            continue
-        _paper_subject(draw, int(width * 0.34), int(height * 0.42), prop, shift)
-        break
-    scale = max(0.35, height / 640)
-    spots = [int(width * 0.5)] if len(cast) < 2 else [int(width * 0.36), int(width * 0.62)]
-    for spot, member in zip(spots, cast[:2]):
-        _paper_person(
-            draw,
-            spot + shift,
-            foot,
-            scale,
-            str(member.get("style") or "woman"),
-            str(member.get("action") or "stand"),
-        )
+def _paper_brief(draw, width, height, parameters, shift):
+    """Cream card in the paper-cut style. The words are the brief, not a fixed prop."""
+    subject = str(parameters.get("subject") or "").strip()
+    action = str(parameters.get("action") or "").strip()
+    setting = str(parameters.get("setting") or parameters.get("place") or "").strip()
+    entities = [str(item) for item in (parameters.get("entities") or parameters.get("props") or []) if str(item).strip()]
+    left = int(width * 0.18) + shift
+    top = int(height * 0.22)
+    right = int(width * 0.82) + shift
+    bottom = int(height * 0.58)
+    lavender = (144, 96, 222, 235)
+    cream = (255, 252, 248, 240)
+    ink = (79, 73, 71, 255)
+    draw.rounded_rectangle((left + 8, top + 8, right + 8, bottom + 8), radius=18, fill=(79, 73, 71, 40))
+    draw.rounded_rectangle((left, top, right, bottom), radius=18, fill=lavender)
+    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), radius=14, fill=cream)
+    lines = [part for part in (subject, action, setting, ", ".join(entities[:3])) if part]
+    if lines:
+        try:
+            from PIL import ImageFont
+            font = ImageFont.load_default()
+        except Exception:
+            font = None
+        if font is not None:
+            draw.multiline_text((left + 14, top + 14), "\n".join(lines)[:160], fill=ink, font=font, spacing=3)
+    if action or parameters.get("cast"):
+        _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
 
 
 def paint_paper_purple(image, t: float, parameters=None):
@@ -844,11 +731,7 @@ def paint_paper_purple(image, t: float, parameters=None):
                 draw.point((rng.randrange(width), rng.randrange(height)), fill=(79, 73, 71, 22))
         draw.rectangle((0, int(height * 0.78), width, height), fill=(230, 229, 235, 255))
         shift = int(math.sin(float(t) * 0.8) * width * 0.012)
-        cast = parameters.get("cast") or []
-        if cast:
-            _paper_scene(draw, width, height, parameters, shift)
-        else:
-            _paper_subject(draw, width, height, str(parameters.get("subject") or "object"), shift)
+        _paper_brief(draw, width, height, parameters, shift)
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image

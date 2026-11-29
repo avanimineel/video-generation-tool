@@ -450,7 +450,7 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
 
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made):
-    """Draw one cream paper scene per beat. People, places, and props come from the scene card."""
+    """Draw one cream paper scene per beat from the visual brief."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return graphics, {"status": "off", "scenes": 0, "badges": 0}
     from app.services.paper_purple_scenes import plan_paper_scenes
@@ -487,9 +487,10 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
         if seen_scene and used + length > budget:
             continue
         scene_card = {
-            "place": card["place"],
-            "cast": card["cast"],
-            "props": card["props"],
+            "subject": card["subject"],
+            "action": card["action"],
+            "setting": card["setting"],
+            "entities": card["entities"],
             "lines": card["lines"],
         }
         placed.append(_graphic(
@@ -503,9 +504,9 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
                 "effect": "paper_purple",
                 "look_overlay": True,
                 "subject": card["subject"],
-                "place": card["place"],
-                "cast": card["cast"],
-                "props": card["props"],
+                "action": card["action"],
+                "setting": card["setting"],
+                "entities": card["entities"],
                 "scene_card": scene_card,
                 "badge": False,
                 "scene_start": round(start, 2),
@@ -517,7 +518,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
         seen_scene = True
         last_end = end
         covered.update(card["indexes"])
-        if card["cast"]:
+        if card["action"] or card["entities"]:
             cast_scenes += 1
     if seen_scene and not badge:
         for row in lines:
