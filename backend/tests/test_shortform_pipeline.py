@@ -80,7 +80,9 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert "20" in titles
     assert "Mumbai" in titles
     punch = next(item for item in kept if item.template_id == "source_reframe")
-    assert punch.parameters["end_scale"] == 1.15
+    assert punch.parameters["end_scale"] == 1.12
+    assert punch.parameters["motion_frames"] == 12
+    assert punch.parameters["motion_curve"] == "ease_out"
     assert punch.parameters["easing"] == "easing.bezier"
     assert report["agents"] == [
         "story", "brief", "caption", "emphasis", "entity", "relevance", "interrupt", "density",

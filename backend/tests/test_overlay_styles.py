@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 
 from app.services.overlay_styles import (
+    PUNCH_FRAMES,
+    ease_out,
+    motion_seconds,
     add_look_overlays,
     add_punch_ins,
     apply_kinetic_captions,
@@ -147,10 +150,18 @@ def test_a_look_paints_onto_the_frame():
     assert any(pixel[2] > pixel[0] + 40 and pixel[2] > 160 for pixel in figure)
 
 
+def test_a_move_arrives_on_an_ease_out_and_then_holds():
+    assert motion_seconds(PUNCH_FRAMES) == 0.4
+    assert ease_out(1) == 1
+    assert ease_out(0.5) > 0.8
+
+
 def test_punch_in_adds_a_short_zoom_on_a_number():
     caption = SimpleNamespace(start=2.0, end=4.0, text="Save 20 percent", translated_text="Save 20 percent")
     state = SimpleNamespace(captions=[caption])
     graphics = add_punch_ins(state, [], ["punch_in"], True)
     assert len(graphics) == 1
     assert graphics[0].template_id == "source_reframe"
-    assert graphics[0].parameters["end_scale"] == 1.15
+    assert graphics[0].parameters["end_scale"] == 1.12
+    assert graphics[0].parameters["motion_curve"] == "ease_out"
+    assert graphics[0].parameters["motion_frames"] == 12
