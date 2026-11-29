@@ -46,11 +46,21 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
   const [finishes, setFinishes] = useState<FinishOption[]>([]);
   const [lookId, setLookId] = useState('');
   const [finishId, setFinishId] = useState('');
+  const [videos, setVideos] = useState<{ id: string; name: string }[]>([]);
+  const [videoId, setVideoId] = useState('');
+  const [training, setTraining] = useState(false);
+  const [trainNote, setTrainNote] = useState('');
   const domainName = domainLabel(domain as ProjectDomain);
 
   useEffect(() => {
     if (!open) return;
     let stop = false;
+    api.listProjects().then((projects) => {
+      if (stop) return;
+      const rows = (projects || []).map((project) => ({ id: project.id, name: project.name || project.id }));
+      setVideos(rows);
+      setVideoId((current) => current || rows[0]?.id || '');
+    }).catch(() => { if (!stop) setVideos([]); });
     api.getOverlayStyles(domain || 'general').then((payload) => {
       if (stop) return;
       const lookRows = payload.looks || [];
@@ -140,7 +150,37 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
             </div>
           </fieldset>
         </div>
-        <div className="px-5 py-3 border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-t border-neutral-200 space-y-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500" htmlFor="train-video">Train</label>
+            <select
+              id="train-video"
+              value={videoId}
+              onChange={(event) => setVideoId(event.target.value)}
+              className="min-w-0 max-w-[16rem] flex-1 border border-neutral-200 rounded-md bg-white px-2 py-1.5 text-xs text-neutral-900"
+            >
+              {videos.length === 0 && <option value="">No saved video</option>}
+              {videos.map((video) => <option key={video.id} value={video.id}>{video.name}</option>)}
+            </select>
+            <button
+              type="button"
+              disabled={training || !videoId || !lookId}
+              onClick={() => {
+                setTraining(true);
+                setTrainNote('');
+                void api.trainLook({ project_id: videoId, look_id: lookId }).then((result) => {
+                  setTrainNote(result.reason);
+                }).catch((error) => {
+                  setTrainNote(error instanceof Error ? error.message : 'This look could not be trained.');
+                }).finally(() => setTraining(false));
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-50"
+            >
+              {training ? 'Training…' : 'Train this look'}
+            </button>
+          </div>
+          {trainNote && <p className="text-xs text-neutral-600">{trainNote}</p>}
+        <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-neutral-500 min-w-0 truncate">{look ? look.label : 'Choose a look'}{finishId ? ` · ${finishes.find((row) => row.id === finishId)?.label}` : ''}</p>
           <div className="flex gap-2 shrink-0">
             <button type="button" onClick={onClose} className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-200 bg-white hover:bg-neutral-50">
@@ -155,6 +195,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
               Start with this look
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

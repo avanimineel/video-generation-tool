@@ -1830,6 +1830,17 @@ export const api = {
     return res.json();
   },
 
+  async trainLook(data: { project_id: string; look_id: string }): Promise<{ promoted: boolean; reason: string; trained_briefs: number; look: string }> {
+    const res = await fetch(`${API_BASE}/training/look`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || 'This look could not be trained.');
+    return body;
+  },
+
   async chooseTranslationLine(data: {
     source_text: string;
     english: string;

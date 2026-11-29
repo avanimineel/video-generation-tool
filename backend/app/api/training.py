@@ -120,6 +120,22 @@ def keep_scene_card(req: AcceptSceneRequest):
     return saved
 
 
+class TrainLookRequest(BaseModel):
+    project_id: str
+    look_id: str
+
+
+@router.post("/look")
+def train_look_job(req: TrainLookRequest):
+    from app.services.look_training import train_project_look
+    try:
+        return train_project_look(req.project_id, req.look_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="That video is not on this server.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/run")
 def run_training_job():
     report = run_training(load_accepted_pairs())
