@@ -90,7 +90,16 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
-def test_paper_purple_draws_a_bill_and_keeps_the_camera_locked():
+def test_paper_purple_draws_the_brief_and_keeps_the_camera_locked(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.paper_purple_scenes._model_briefs",
+        lambda groups: {0: {
+            "subject": "a medical bill",
+            "action": "",
+            "setting": "a desk",
+            "entities": ["medical bill"],
+        }},
+    )
     captions = [
         _caption(0.3, 2.4, "The medical bill grows"),
         _caption(4.0, 6.0, "Hello again"),
@@ -104,13 +113,14 @@ def test_paper_purple_draws_a_bill_and_keeps_the_camera_locked():
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
     scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
-    assert scenes[0].parameters["subject"] == "bill"
+    assert scenes[0].parameters["subject"] == "a medical bill"
+    assert scenes[0].parameters["entities"] == ["medical bill"]
     assert scenes[0].start < 3
     assert scenes[0].parameters["transition"] == "cut"
     assert any(item.parameters.get("badge") for item in kept)
     assert not any(item.template_id == "source_reframe" for item in kept)
     assert report["paper_purple"]["scenes"] == 1
-    assert report["paper_purple"]["cast_scenes"] == 0
+    assert report["paper_purple"]["cast_scenes"] == 1
     assert report["emphasis"]["status"] == "locked"
     assert captions[0].text == "The medical bill grows"
     from app.services.automatic_sfx import sound_cues
@@ -119,7 +129,24 @@ def test_paper_purple_draws_a_bill_and_keeps_the_camera_locked():
     assert "click" in kinds
 
 
-def test_paper_purple_casts_the_elder_and_joins_the_goodbye():
+def test_paper_purple_uses_the_brief_for_the_room(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.paper_purple_scenes._model_briefs",
+        lambda groups: {
+            1: {
+                "subject": "people greeting",
+                "action": "wave as they leave",
+                "setting": "a room",
+                "entities": ["people"],
+            },
+            3: {
+                "subject": "an elder",
+                "action": "offers a seat",
+                "setting": "a room with an open door",
+                "entities": ["elder", "open door", "chair"],
+            },
+        },
+    )
     captions = [
         _caption(0.2, 2.4, "Here are five values"),
         _caption(9.7, 13.5, "When you walk into a room, greet everyone"),
@@ -137,11 +164,12 @@ def test_paper_purple_casts_the_elder_and_joins_the_goodbye():
     kept, report = run_shortform_agents(state, [], ["paper_purple"], True, None)
     scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
     greet = next(item for item in scenes if item.start > 9)
-    assert greet.parameters["cast"][0]["action"] == "wave"
-    assert "goodbye" in " ".join(greet.parameters["scene_card"]["lines"])
+    assert greet.parameters["action"] == "wave as they leave"
+    assert "greet" in " ".join(greet.parameters["scene_card"]["lines"])
     elder = next(item for item in scenes if item.start > 20)
-    assert elder.parameters["cast"][0]["style"] == "elder"
-    assert "chair" in elder.parameters["props"]
+    assert elder.parameters["setting"] == "a room with an open door"
+    assert "chair" in elder.parameters["entities"]
+    assert "open door" in elder.parameters["entities"]
     assert report["paper_purple"]["cast_scenes"] >= 2
 
 

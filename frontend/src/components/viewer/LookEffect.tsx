@@ -13,6 +13,8 @@ interface LookEffectProps {
   subject?: string;
   badge?: boolean;
   place?: string;
+  action?: string;
+  setting?: string;
   cast?: PaperCast[];
   props?: string[];
 }
@@ -45,7 +47,7 @@ function PaperPerson({ style, action, left, foot, tall }: { style: string; actio
   );
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, subject = '', badge = false, place = '', cast = [], props = [] }) => {
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [] }) => {
   const box: React.CSSProperties = {
     position: 'absolute',
     inset: 0,
@@ -200,70 +202,20 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
         </div>
       );
     }
-    const shape = subject || 'object';
-    const people = (cast || []).filter(member => member && member.style).slice(0, 2);
-    if (people.length) {
-      const spots = people.length === 1 ? [width * 0.38] : [width * 0.22, width * 0.52];
-      return (
-        <div style={{ ...box, background: '#F5EFEC' }}>
-          <div style={{ position: 'absolute', left: 0, top: height * 0.78, width, height: height * 0.22, background: '#E6E5EB' }} />
-          {place === 'house' && (
-            <div style={{ position: 'absolute', left: width * 0.3 + drift, top: height * 0.28, width: width * 0.4, height: height * 0.42 }}>
-              <div style={{ position: 'absolute', left: '10%', right: '10%', top: '38%', bottom: 0, background: '#BFE3DC' }} />
-              <div style={{ position: 'absolute', left: '4%', top: '8%', width: 0, height: 0, borderLeft: `${width * 0.16}px solid transparent`, borderRight: `${width * 0.16}px solid transparent`, borderBottom: `${height * 0.14}px solid #9060DE` }} />
-            </div>
-          )}
-          {props.includes('chair') && <div style={{ position: 'absolute', right: width * 0.12, top: height * 0.58, width: width * 0.12, height: height * 0.16, border: '6px solid #9060DE', borderBottom: 'none', background: '#FFFCF8' }} />}
-          {people.map((member, index) => (
-            <PaperPerson key={`${member.style}-${index}`} style={String(member.style)} action={String(member.action || 'stand')} left={spots[index] + drift} foot={height * 0.22} tall={height * 0.42} />
-          ))}
-        </div>
-      );
-    }
+    const label = subject || 'A paper scene';
+    const where = setting || place || '';
+    const doing = action || (cast && cast[0] && cast[0].action) || '';
+    const things = (props || []).filter(Boolean).slice(0, 3).join(', ');
     return (
       <div style={{ ...box, background: '#F5EFEC' }}>
         <div style={{ position: 'absolute', left: 0, top: height * 0.78, width, height: height * 0.22, background: '#E6E5EB' }} />
-        <div style={{ position: 'absolute', left: width * 0.28 + drift, top: height * 0.34, width: width * 0.44, height: height * 0.38, transformOrigin: 'center' }}>
-          {shape === 'book' && (
-            <div style={{ position: 'absolute', inset: 0, borderRadius: 16, background: '#9060DE', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)' }}>
-              <div style={{ position: 'absolute', left: '12%', top: '10%', right: '10%', bottom: '10%', borderRadius: 8, background: '#FFFCF8' }} />
-              <div style={{ position: 'absolute', right: '6%', top: 0, width: '14%', height: '28%', background: '#BFE3DC' }} />
-            </div>
-          )}
-          {shape === 'bill' && (
-            <div style={{ position: 'absolute', left: 0, right: 0, top: '12%', bottom: '12%', borderRadius: 14, background: '#FFFCF8', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)', overflow: 'hidden' }}>
-              <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '16%', background: '#9060DE' }} />
-              <div style={{ position: 'absolute', left: '28%', top: '28%', right: '12%', height: 10, background: '#BFE3DC' }} />
-            </div>
-          )}
-          {shape === 'phone' && (
-            <div style={{ position: 'absolute', left: '18%', right: '18%', top: '-8%', bottom: '-6%', borderRadius: 28, background: '#9060DE', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)' }}>
-              <div style={{ position: 'absolute', left: '8%', right: '8%', top: '8%', bottom: '10%', borderRadius: 16, background: '#FFFCF8' }} />
-              <div style={{ position: 'absolute', left: '42%', bottom: '4%', width: '16%', height: 8, borderRadius: 8, background: '#BFE3DC' }} />
-            </div>
-          )}
-          {shape === 'house' && (
-            <div style={{ position: 'absolute', inset: 0 }}>
-              <div style={{ position: 'absolute', left: '10%', right: '10%', top: '38%', bottom: 0, background: '#BFE3DC', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)' }} />
-              <div style={{ position: 'absolute', left: '4%', top: '8%', width: 0, height: 0, borderLeft: `${width * 0.18}px solid transparent`, borderRight: `${width * 0.18}px solid transparent`, borderBottom: `${height * 0.16}px solid #9060DE` }} />
-            </div>
-          )}
-          {shape === 'calendar' && (
-            <div style={{ position: 'absolute', inset: 0, borderRadius: 16, background: '#FFFCF8', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)', overflow: 'hidden' }}>
-              <div style={{ height: '18%', background: '#9060DE' }} />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, padding: 10 }}>
-                {Array.from({ length: 8 }).map((_, index) => (
-                  <div key={index} style={{ height: height * 0.045, borderRadius: 4, background: index % 2 ? '#9060DE' : '#BFE3DC' }} />
-                ))}
-              </div>
-            </div>
-          )}
-          {(shape === 'object' || shape === 'heart' || shape === 'pill' || shape === 'cup') && (
-            <div style={{ position: 'absolute', inset: 0, borderRadius: shape === 'pill' ? 999 : '46% 54% 48% 52%', background: '#9060DE', boxShadow: '8px 10px 0 rgba(79,73,71,0.16)' }}>
-              <div style={{ position: 'absolute', left: '30%', top: '32%', width: '40%', height: '36%', borderRadius: 10, background: '#BFE3DC' }} />
-            </div>
-          )}
+        <div style={{ position: 'absolute', left: width * 0.16 + drift, top: height * 0.18, width: width * 0.68, minHeight: height * 0.28, background: '#FFFCF8', border: '8px solid #9060DE', borderRadius: 16, boxShadow: '8px 10px 0 rgba(79,73,71,0.16)', padding: 12, color: '#4F4947' }}>
+          <div style={{ fontFamily: '"Special Elite", serif', fontSize: Math.max(14, width * 0.045), lineHeight: 1.25 }}>{label}</div>
+          {doing && <div style={{ marginTop: 6, fontSize: Math.max(12, width * 0.034) }}>{doing}</div>}
+          {where && <div style={{ marginTop: 4, fontSize: Math.max(12, width * 0.032), color: '#9060DE' }}>{where}</div>}
+          {things && <div style={{ marginTop: 4, fontSize: Math.max(11, width * 0.03) }}>{things}</div>}
         </div>
+        {doing && <PaperPerson style="person" action="stand" left={width * 0.58 + drift} foot={height * 0.16} tall={height * 0.36} />}
       </div>
     );
   }

@@ -1815,10 +1815,9 @@ export const api = {
 
   async acceptPaperScene(data: {
     lines: string[];
-    card: { place?: string; cast?: { style: string; action: string }[]; props?: string[] };
-    aliases?: { word: string; prop?: string; style?: string; action?: string; place?: string; cast?: number }[];
+    card: { subject?: string; action?: string; setting?: string; entities?: string[] };
     project_id?: string;
-  }): Promise<{ kept: boolean; pending: string[]; aliases?: Record<string, { prop?: string; style?: string; action?: string; place?: string; cast?: number }> }> {
+  }): Promise<{ kept: boolean; card?: { subject?: string; action?: string; setting?: string; entities?: string[] } }> {
     const res = await fetch(`${API_BASE}/training/scene-cards`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
