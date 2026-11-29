@@ -125,6 +125,44 @@ def train_lines(lines: list, look_id: str, analyze=None) -> dict:
     )
 
 
+def spoken_lines(captions) -> list:
+    rows = []
+    for caption in captions or []:
+        if isinstance(caption, dict):
+            text = caption.get("translated_text") or caption.get("text") or ""
+        else:
+            text = getattr(caption, "translated_text", "") or getattr(caption, "text", "") or ""
+        text = " ".join(str(text).split())
+        if len(text.split()) >= 3:
+            rows.append(text)
+    return rows
+
+
+def _read_speech(path: str, domain: str):
+    from app.services.transcription_service import transcription_service
+
+    _lang, captions = transcription_service.transcribe_with_whisper(path, task="translate", domain=domain)
+    return captions
+
+
+def train_media(path: str, look_id: str, domain: str = "general", transcribe=None, analyze=None) -> dict:
+    """Train a look from an uploaded video. The file is not opened as the editor project."""
+    import os
+
+    if not path or not os.path.isfile(path):
+        raise ValueError("Upload a video.")
+    reader = transcribe or _read_speech
+    try:
+        captions = reader(path, domain or "general")
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("The speech in this video could not be read.") from exc
+    report = train_lines(spoken_lines(captions), look_id, analyze)
+    report["source"] = os.path.basename(path)
+    return report
+
+
 def train_project_look(project_id: str, look_id: str, analyze=None) -> dict:
     if not str(project_id or "").strip():
         raise ValueError("Choose a video.")

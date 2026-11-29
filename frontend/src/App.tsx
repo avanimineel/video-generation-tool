@@ -1,5 +1,6 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
 import { OverlayChooser } from './components/modals/OverlayChooser';
+import { LookTrainer } from './components/modals/LookTrainer';
 import React, { useState, useEffect, useRef } from 'react';
 import { PanelRightClose, PanelRightOpen, Download, CheckCircle2, X, ExternalLink, FileVideo, RefreshCw, FolderOpen, Loader2 } from 'lucide-react';
 import { TopNavBar } from './components/layout/TopNavBar';
@@ -65,6 +66,7 @@ export const App: React.FC = () => {
   const [backendReady, setBackendReady] = useState(false);
   const [isBrandVideoOpen, setIsBrandVideoOpen] = useState(false);
   const [overlayChooserOpen, setOverlayChooserOpen] = useState(false);
+  const [lookTrainerOpen, setLookTrainerOpen] = useState(false);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [saveRetry, setSaveRetry] = useState(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -1157,6 +1159,7 @@ export const App: React.FC = () => {
         onToggleRightSidebar={toggleRightSidebar}
         onOpenFeedbackDashboard={() => setIsFeedbackModalOpen(true)}
         onOpenBrandVideo={() => setIsBrandVideoOpen(true)}
+        onOpenLookTrainer={() => setLookTrainerOpen(true)}
         onOpenStudio={() => setIsStudioOpen(true)}
         feedbackStats={feedbackStats}
       />
@@ -1551,6 +1554,7 @@ export const App: React.FC = () => {
       />
 
       {isBrandVideoOpen && <BrandVideoModal onClose={() => setIsBrandVideoOpen(false)} />}
+      <LookTrainer open={lookTrainerOpen} onClose={() => setLookTrainerOpen(false)} />
       <OverlayChooser
         open={overlayChooserOpen}
         domain={project.settings?.domain_profile}
