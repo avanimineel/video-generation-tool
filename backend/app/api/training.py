@@ -1,4 +1,8 @@
-from fastapi import APIRouter, HTTPException
+import os
+from urllib.parse import unquote
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.services.translation_service import translation_service
@@ -118,6 +122,68 @@ def keep_scene_card(req: AcceptSceneRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return saved
+
+
+class TrainLookRequest(BaseModel):
+    project_id: str
+    look_id: str
+
+
+@router.post("/look")
+def train_look_job(req: TrainLookRequest):
+    from app.services.look_training import train_project_look
+    try:
+        return train_project_look(req.project_id, req.look_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="That video is not on this server.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+
+
+async def _save_look_upload(request: Request):
+    from app.core.config import settings
+
+    raw_name = request.headers.get("x-filename", "video.mp4")
+    try:
+        name = os.path.basename(unquote(raw_name)) or "video.mp4"
+    except Exception:
+        name = os.path.basename(raw_name) or "video.mp4"
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in _VIDEO_EXT:
+        raise ValueError("Upload a video file.")
+    folder = settings.projects_dir / "look_uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{uuid4().hex[:10]}_{name}"
+    size = 0
+    with dest.open("wb") as handle:
+        async for chunk in request.stream():
+            size += len(chunk)
+            handle.write(chunk)
+    if size == 0:
+        dest.unlink(missing_ok=True)
+        raise ValueError("That video file is empty.")
+    return dest
+
+
+@router.post("/look-upload")
+async def train_look_upload(request: Request, look_id: str, domain: str = "general"):
+    """Train one look from an uploaded video. The open editor project is left alone."""
+    import asyncio
+
+    from app.services.look_training import train_media
+    from app.services.project_manager import project_domain
+
+    try:
+        path = await _save_look_upload(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        return await asyncio.to_thread(train_media, str(path), look_id, project_domain(domain))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/run")

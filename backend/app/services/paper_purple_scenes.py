@@ -159,7 +159,9 @@ def _model_briefs(groups) -> dict:
     if not beats:
         return {}
     try:
-        reply = _generate_qwen(qwen_dir(), scene_prompt(beats, load_accepted_cards(4)), 480)
+        from app.services.look_training import examples_for
+        examples = load_accepted_cards(4) + examples_for("paper_cut")
+        reply = _generate_qwen(qwen_dir(), scene_prompt(beats, examples), 480)
     except Exception:
         return {}
     return usable_model_cards(parse_scene_reply(reply), [beat["id"] for beat in beats])

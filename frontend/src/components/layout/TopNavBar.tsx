@@ -35,6 +35,7 @@ interface TopNavBarProps {
   onToggleRightSidebar?: () => void;
   onOpenFeedbackDashboard?: () => void;
   onOpenBrandVideo?: () => void;
+  onOpenLookTrainer?: () => void;
   onOpenStudio?: () => void;
   feedbackStats?: FeedbackStats | null;
 }
@@ -63,6 +64,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onToggleRightSidebar,
   onOpenFeedbackDashboard,
   onOpenBrandVideo,
+  onOpenLookTrainer,
   onOpenStudio,
   feedbackStats
 }) => {
@@ -282,6 +284,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             >
               <Clapperboard className="h-3.5 w-3.5 text-neutral-600" />
               <span className="hidden lg:inline">Brand film</span>
+            </button>
+          )}
+          {onOpenLookTrainer && (
+            <button
+              onClick={onOpenLookTrainer}
+              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200"
+              title="Train a look from a video you upload"
+            >
+              <Upload className="h-3.5 w-3.5 text-neutral-600" />
+              <span className="hidden lg:inline">Train a look</span>
             </button>
           )}
         </div>
