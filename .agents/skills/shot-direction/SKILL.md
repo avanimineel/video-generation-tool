@@ -1,0 +1,36 @@
+---
+name: shot-direction
+description: >-
+  One shot decision per spoken line for a short. Use before changing the story
+  spine, paper-purple scenes, look overlays, or the ease on a card.
+---
+
+# Shot direction
+
+Speech sets the words and the time. The story and the overlay read the same decision for that line. `shot_direction.direct_lines` writes it onto each story line. The overlay does not invent a second plan.
+
+## The decision
+
+| Field | Meaning |
+| --- | --- |
+| `draw` | The line names a thing or a number. A greeting, a filler, or a feeling stays on the speaker. |
+| `subject` | One thing, the first picture word in the line. A number stands in when the line has no thing. |
+| `extra` | A second picture word, only when the line says one. |
+| `cut` | `match` when this line shows the same thing as the previous drawn line. `cut` when the thing changes. `speaker` when nothing is drawn. |
+| `anticipation` | A few frames of wind-up, only on a hook or a number. |
+| `arc` | The path curves, only when the line says something travels or opens. |
+
+The look owns the palette. A finish is one layer for the video. The ease is the shared move: a punch settles in 12 frames, a word in 8, paper craft steps at 12 fps.
+
+## Where it is used
+
+- `build_story` writes the decision onto every line before any overlay runs.
+- Paper purple skips a beat whose lines do not draw, keeps one subject, and extends the card on a match instead of starting a second card.
+- Other picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
+- A finish (film, camera, grain, glitch) stays one layer. It is not repeated on every line.
+
+## Do not
+
+- Rewrite the spoken line to make a better subject.
+- Draw a thing from a fixed prop list. A word counts when the line says it and it is not a feeling or a setup.
+- Give every line a wind-up, a travel path, and a new finish.

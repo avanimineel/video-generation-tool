@@ -590,6 +590,48 @@ def mark_sound_hits(graphics, chosen: List[str], choice_made: bool) -> None:
             graphic.parameters["title_style"] = "bold_pop"
 
 
+_PICTURE_LOOKS = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming"}
+
+
+def _overlay_on_drawing_lines(state, graphics, picture: str):
+    """Place one picture look on the lines the story would draw. The same shot decision."""
+    from app.core.models import MotionGraphicItem
+    from app.services.shot_direction import direct_line
+    captions = getattr(state, "captions", None) or []
+    previous = ""
+    placed = 0
+    label = str(_BY_ID.get(picture, {}).get("label") or picture)
+    for caption in captions:
+        text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "")
+        start = float(getattr(caption, "start", 0) or 0)
+        decision = direct_line({"text": text, "intent": "hook" if start < 3 else "story", "viral": []}, previous)
+        if decision["draw"] and decision["subject"]:
+            previous = decision["subject"]
+        if not decision["draw"]:
+            continue
+        end = max(float(getattr(caption, "end", start) or start), start + 0.8)
+        if decision["anticipation"]:
+            start = max(0.0, start - 0.1)
+        graphics.append(MotionGraphicItem(
+            id=f"look_{picture}_{placed}",
+            start=round(start, 2),
+            end=round(min(end, start + 3.2), 2),
+            template_id="look_effect",
+            title=label,
+            parameters={
+                "editorial_generated": True,
+                "effect": picture,
+                "look_overlay": True,
+                "subject": decision["subject"],
+                "cut": decision["cut"],
+                "anticipation_frames": 3 if decision["anticipation"] else 0,
+                "arc": decision["arc"],
+            },
+        ))
+        placed += 1
+    return graphics
+
+
 def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     """Place each selected picture look on its own short span. Unselected looks stay off."""
     graphics = [g for g in graphics if getattr(g, "template_id", "") != "look_effect"]
@@ -597,8 +639,15 @@ def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     if not choice_made or not selected:
         return graphics
     from app.core.models import MotionGraphicItem
-    duration = float(getattr(state, "duration_seconds", 0) or 0)
     captions = getattr(state, "captions", None) or []
+    pictures = [key for key in selected if key in _PICTURE_LOOKS]
+    finishes = [key for key in selected if key not in _PICTURE_LOOKS]
+    if pictures and captions:
+        graphics = _overlay_on_drawing_lines(state, graphics, pictures[0])
+        selected = finishes
+        if not selected:
+            return graphics
+    duration = float(getattr(state, "duration_seconds", 0) or 0)
     if duration < 1 and captions:
         duration = max(float(getattr(caption, "end", 0) or 0) for caption in captions)
     duration = max(duration, 4.0)

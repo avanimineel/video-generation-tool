@@ -163,6 +163,8 @@ def build_story(captions, beats=None) -> dict:
         })
         for member in members:
             member["beat"] = members[0]["index"]
+    from app.services.shot_direction import direct_lines
+    direct_lines(rows)
     return {
         "spine": spine,
         "lines": rows,
@@ -465,6 +467,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
         )
     ]
     lines = story.get("lines") or []
+    directed = {row.get("index"): row for row in lines if isinstance(row, dict)}
     duration = float(getattr(state, "duration_seconds", 0) or 0)
     if duration < 1 and lines:
         duration = max(float(row["end"]) for row in lines)
@@ -478,7 +481,13 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
     covered = set()
     cast_scenes = 0
     for card in plan_paper_scenes(lines, story.get("beats")):
+        chosen_dir = [directed[index] for index in card["indexes"] if directed.get(index, {}).get("draw")]
+        if directed and not chosen_dir:
+            continue
+        lead = chosen_dir[0] if chosen_dir else {}
         start = float(card["start"])
+        if lead.get("anticipation"):
+            start = max(0.0, start - 0.1)
         if start < last_end:
             start = last_end
         end = min(float(card["end"]), start + 3.2)
@@ -489,11 +498,19 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
             continue
         if seen_scene and used + length > budget:
             continue
+        if lead.get("cut") == "match" and placed and not placed[-1].parameters.get("badge"):
+            placed[-1].end = round(max(float(placed[-1].end), end), 2)
+            placed[-1].parameters["scene_end"] = placed[-1].end
+            placed[-1].parameters["cut"] = "match"
+            used += length
+            last_end = float(placed[-1].end)
+            covered.update(card["indexes"])
+            continue
         scene_card = {
             "subject": card["subject"],
             "action": card["action"],
             "setting": card["setting"],
-            "entities": card["entities"],
+            "entities": list(card.get("entities") or []),
             "lines": card["lines"],
         }
         placed.append(_graphic(
@@ -509,9 +526,12 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
                 "subject": card["subject"],
                 "action": card["action"],
                 "setting": card["setting"],
-                "entities": card["entities"],
+                "entities": list(card.get("entities") or []),
                 "scene_card": scene_card,
                 "badge": False,
+                "cut": lead.get("cut") or "cut",
+                "anticipation_frames": 3 if lead.get("anticipation") else 0,
+                "arc": bool(lead.get("arc")),
                 "scene_start": round(start, 2),
                 "scene_end": round(end, 2),
                 "transition": "cut",

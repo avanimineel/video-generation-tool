@@ -27,6 +27,8 @@ Treat captions (text + word timings + translation) as source of truth:
 
 Industry pattern: script/transcript-driven B-roll. Stock illustrates; evidence role + Wikimedia/metadata gates only when proving identity/authenticity.
 
+The same line also gets one shot decision (`shot-direction` skill, `shot_direction.direct_lines`) before a story spine or an overlay is built. A line with nothing to show stays on the speaker. A drawn line has one subject. The overlay reads that decision and does not make a second plan.
+
 ## Code map
 
 | Piece | Location |
