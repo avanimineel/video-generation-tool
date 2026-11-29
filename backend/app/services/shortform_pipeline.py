@@ -454,11 +454,11 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
     return graphics, counts
 
 
-def paper_purple_agent(state, graphics, story, chosen, choice_made):
-    """Draw one cream paper scene per beat from the visual brief."""
+def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
+    """Draw one cream paper scene per planned picture, or per brief when no plan was handed over."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return graphics, {"status": "off", "scenes": 0, "badges": 0}
-    from app.services.paper_purple_scenes import plan_paper_scenes
+    from app.services.paper_purple_scenes import plan_paper_scenes, scenes_from_claims
     base = [
         graphic for graphic in graphics
         if not (
@@ -480,9 +480,10 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
     last_end = -1.0
     covered = set()
     cast_scenes = 0
-    for card in plan_paper_scenes(lines, story.get("beats")):
+    cards = scenes_from_claims(claims) if claims else plan_paper_scenes(lines, story.get("beats"))
+    for card in cards:
         chosen_dir = [directed[index] for index in card["indexes"] if directed.get(index, {}).get("draw")]
-        if directed and not chosen_dir:
+        if card.get("indexes") and directed and not chosen_dir:
             continue
         lead = chosen_dir[0] if chosen_dir else {}
         start = float(card["start"])
@@ -541,6 +542,9 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made):
         seen_scene = True
         last_end = end
         covered.update(card["indexes"])
+        for row in lines:
+            if float(row["start"]) < end and float(row["end"]) > start:
+                covered.add(row.get("index"))
         if card["action"] or card["entities"]:
             cast_scenes += 1
     if seen_scene and not badge:
@@ -806,7 +810,7 @@ def acceptance(graphics, story) -> dict:
     }
 
 
-def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, run_dir=None):
+def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, run_dir=None, paper_claims=None):
     """Run every short-form agent in order. A later agent may drop a beat. It may not invent words."""
     graphics = list(graphics if graphics is not None else getattr(state, "graphics", []) or [])
     chosen = list(chosen or [])
@@ -826,7 +830,7 @@ def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, r
         graphics, density_drops = density_agent(graphics)
     else:
         graphics, interrupts = interrupt_agent(graphics, story, chosen, False)
-    graphics, paper = paper_purple_agent(state, graphics, story, chosen, choice_made)
+    graphics, paper = paper_purple_agent(state, graphics, story, chosen, choice_made, paper_claims)
     motion = motion_agent(graphics)
     stock = stock_vfx_agent(graphics)
     sound = sound_agent(state, graphics, chosen, choice_made)

@@ -175,6 +175,31 @@ def test_paper_purple_uses_the_brief_for_the_room(monkeypatch):
     assert report["paper_purple"]["cast_scenes"] >= 2
 
 
+def test_paper_purple_draws_every_planned_picture():
+    from app.services.paper_purple_scenes import PAPER_OWNS_LINE, claims_for_paper
+    from app.services.shortform_pipeline import paper_purple_agent
+    captions = []
+    decisions = []
+    for index in range(12):
+        start = 2 + index * 6.0
+        captions.append(_caption(start, start + 2.0, "Welcome to my home." if index == 0 else f"Pass the plates at stop {index}"))
+        decisions.append(SimpleNamespace(
+            rationale=PAPER_OWNS_LINE,
+            anchor_phrase="home" if index == 0 else f"plates {index}",
+            start_sec=start + 0.2,
+            end_sec=start + 2.0,
+            asset=SimpleNamespace(required_action="", required_environment=""),
+        ))
+    claims = claims_for_paper(decisions)
+    assert len(claims) == 12
+    state = SimpleNamespace(captions=captions, duration_seconds=80, graphics=[], settings=SimpleNamespace(domain_profile="general"))
+    kept, report = paper_purple_agent(state, [], build_story(captions), ["paper_purple"], True, claims)
+    scenes = [item for item in kept if not item.parameters.get("badge")]
+    assert report["scenes"] >= 10
+    assert len(scenes) >= 10
+    assert scenes[0].parameters["subject"] == "home"
+
+
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():
     captions = [
         _caption(0.2, 2.0, "Hello there"),

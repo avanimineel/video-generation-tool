@@ -469,9 +469,10 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
         if "paper_purple" in chosen and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
             role = str(getattr(decision, "visual_role", "") or "illustration")
             if role not in ("identity", "evidence"):
+                from app.services.paper_purple_scenes import PAPER_OWNS_LINE
                 decision.intervene = False
                 decision.strategy = "NO_INTERVENTION"
-                decision.rationale = "Paper purple draws this line on the cream paper."
+                decision.rationale = PAPER_OWNS_LINE
                 continue
         if strategy == "MAP" and "location_maps" in chosen:
             place = (getattr(decision, "anchor_phrase", "") or getattr(decision, "display_text", "") or "the named place").strip()
