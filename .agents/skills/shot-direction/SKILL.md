@@ -25,7 +25,7 @@ The look owns the palette. A finish is one layer for the video. The ease is the 
 ## Where it is used
 
 - `build_story` writes the decision onto every line before any overlay runs.
-- Paper cut reads `tactile-explainer`. The spoken line picks a gauge, two bars, a pill, or one cut piece. The colours stay on that palette.
+- Paper cut reads `tactile-explainer`. The local model names the board. The colours stay on that palette.
 - Picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
 - A finish (film, camera, grain, glitch) stays one layer. It is not repeated on every line.
 

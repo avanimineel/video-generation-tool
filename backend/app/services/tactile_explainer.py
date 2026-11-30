@@ -1,11 +1,11 @@
 """Design tokens for the tactile paper explainer.
 
-The colours stay fixed. Each spoken line picks one animated board: a title card,
-a cover, a typed line, one paper mark, a gauge, two bars, or a pill. The words
-on the board are the spoken words. A stored wallet, house, or coin is not used.
+The local model names the board. This file checks that the name is one the
+painter can draw and that every label is copied from the spoken line.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -76,87 +76,108 @@ def spoken_sentence(captions, start: float, end: float, fallback: str = "") -> s
     return best or " ".join(str(fallback or "").split())
 
 
-def _content_words(text: str) -> list:
-    skip = {"the", "and", "for", "your", "with", "from", "this", "that", "into", "you", "our", "were"}
-    words = []
-    for word in re.findall(r"[A-Za-z0-9']+", text or ""):
-        clean = word.replace("'", "").lower()
-        if len(clean) < 3 or clean in skip:
-            continue
-        words.append(clean)
-    return words
+BOARD_KINDS = {"card", "pill", "line", "gauge", "bars", "choice"}
 
 
-def _sides(low: str, pieces: list) -> tuple:
-    if "too little" in low and "too much" in low:
-        return "too little", "too much"
-    if "expense" in low and "income" in low:
-        return "expenses", "income"
-    if re.search(r"\bor\b", low):
-        left_raw, right_raw = re.split(r"\bor\b", low, maxsplit=1)
-        left_words = _content_words(left_raw)
-        right_words = _content_words(right_raw)
-        left = left_words[-1] if left_words else (pieces[0] if pieces else "")
-        right = right_words[0] if right_words else (pieces[1] if len(pieces) > 1 else "")
-        return left, right
-    return (pieces[0] if pieces else ""), (pieces[1] if len(pieces) > 1 else "")
+def board_prompt(lines: list) -> str:
+    """Ask the local model which board one spoken line gets. The line is quoted, not rewritten."""
+    text = lines[0]["text"] if lines else ""
+    return (
+        "Choose one board for this spoken line. Copy any label from this line only. "
+        "Do not add words. Do not repeat the whole line in a field. "
+        "card keeps the speaker. pill is a short claim on the speaker. "
+        "line types the line on cream paper. gauge is a meter. bars are two amounts. "
+        "choice is two sides named in the line. "
+        'Reply with JSON only: {"kind":"card","left":"","right":"","label":""}\n\n'
+        f"Line: {text}"
+    )
 
 
-def _claim(low: str, pieces: list) -> str:
-    if "while" in low:
-        tail = re.split(r"\b(instead|so|because)\b|,", low.split("while", 1)[1])[0]
-        words = _content_words(tail)[:3]
-        return ("WHILE " + " ".join(words)).upper() if words else "WHILE"
-    for verb in ("hand over", "give", "choose"):
-        if verb in low:
-            words = _content_words(low.split(verb, 1)[0] + " " + verb + " " + low.split(verb, 1)[1])
-            start = 0
-            flat = " ".join(words)
-            head = " ".join(_content_words(verb))
-            if head and head in flat:
-                start = flat.index(head)
-                words = flat[start:].split()
-            return " ".join(words[:3]).upper()
-    strong = [piece for piece in pieces if len(piece) >= 4]
-    return " ".join((strong or pieces)[:3]).upper()
+def _copied(phrase: str, sentence: str) -> str:
+    """A label the model copied from this line. The whole line and any outside word are dropped."""
+    text = " ".join(str(phrase or "").split())
+    spoken = " ".join(str(sentence or "").split())
+    if not text or text.lower() == spoken.lower():
+        return ""
+    if text.lower() not in spoken.lower():
+        return ""
+    return text
 
 
-def choose_board(text: str, index: int = 0) -> dict:
-    """Pick the board from the whole sentence. A chart covers the speaker. Other lines stay on the person."""
-    from app.services.paper_cut_motion import spoken_pieces
-
-    raw = " ".join(str(text or "").split())
-    low = raw.lower()
-    pieces = spoken_pieces(raw)
-    left, right = _sides(low, pieces)
-    slot = int(index or 0)
-    if re.search(r"\b(enough|too much|too little)\b", low):
-        kind = "gauge"
-        if "too little" not in low or "too much" not in low:
-            left, right = "", ""
-    elif re.search(r"\b(increase|reduce)\b", low) and (len(pieces) >= 2 or ("expense" in low and "income" in low)):
-        kind = "bars"
-    elif re.search(r"\bor\b", low) and left and right:
-        kind = "choice"
-    elif re.search(r"\d", raw) and len(raw.split()) <= 6:
-        kind = "pill"
-    elif re.search(r"\b(if|most of us|instead of|hand over|while we)\b", low):
-        kind = "line"
-    else:
-        kind = "card"
-    if kind == "gauge" and "enough" in low:
-        label = "enough"
-    elif kind in ("pill", "line"):
-        label = _claim(low, pieces)
-    else:
-        label = left or (pieces[0] if pieces else raw[:42])
+def board_from_reply(raw, sentence: str, index: int = 0) -> dict | None:
+    """Keep a model board only when its kind is known and its words are in the sentence."""
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind not in BOARD_KINDS:
+        return None
+    sentence = " ".join(str(sentence or "").split())
+    left = _copied(raw.get("left"), sentence)
+    right = _copied(raw.get("right"), sentence)
+    label = _copied(raw.get("label"), sentence)
     return {
         "kind": kind,
         "left": left,
         "right": right,
         "label": label,
-        "line": raw,
-        "index": slot,
+        "line": sentence,
+        "index": int(index or 0),
         "full": kind in FULL_BOARDS,
-        "ink": PAPER_INKS[slot % len(PAPER_INKS)],
+        "ink": PAPER_INKS[int(index or 0) % len(PAPER_INKS)],
     }
+
+
+def parse_boards(text: str, lines: list) -> dict:
+    """Accept one board object, or a list of boards with ids."""
+    match = re.search(r"\{.*\}", text or "", re.S)
+    if not match:
+        return {}
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return {}
+    if isinstance(data, dict) and "kind" in data and len(lines) == 1:
+        board = board_from_reply(data, lines[0]["text"], 0)
+        return {0: board} if board else {}
+    raw_rows = data.get("boards") if isinstance(data, dict) else None
+    if not isinstance(raw_rows, list):
+        return {}
+    found = {}
+    for raw in raw_rows:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            index = int(raw.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if index < 0 or index >= len(lines) or index in found:
+            continue
+        board = board_from_reply(raw, lines[index]["text"], index)
+        if board is not None:
+            found[index] = board
+    return found
+
+
+def boards_from_model(lines: list) -> dict:
+    """The local model names each board. A line with no reply is left on the speaker."""
+    from app.services.local_story_models import _generate_qwen, models_enabled, qwen_dir, release_qwen
+
+    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
+    if not lines or not models_enabled() or qwen_dir() is None:
+        return {}
+    path = qwen_dir()
+    found = {}
+    try:
+        for index, line in enumerate(lines):
+            try:
+                reply = _generate_qwen(path, board_prompt([line]), 80)
+            except Exception:
+                continue
+            board = parse_boards(reply, [line]).get(0)
+            if board:
+                board["index"] = index
+                board["ink"] = PAPER_INKS[index % len(PAPER_INKS)]
+                found[index] = board
+    finally:
+        release_qwen()
+    return found

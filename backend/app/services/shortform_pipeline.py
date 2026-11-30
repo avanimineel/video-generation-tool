@@ -456,7 +456,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     """Build one paper cut per spoken thing. The outline is computed here, not stored."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
-    from app.services.tactile_explainer import choose_board, spoken_sentence
+    from app.services.tactile_explainer import boards_from_model, spoken_sentence
     kept = [
         graphic for graphic in (graphics or [])
         if not (
@@ -480,6 +480,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     placed = []
     last_end = -1.0
     seen = set()
+    pending = []
     for moment in moments:
         anchor = str(moment.get("text") or "").strip()
         text = spoken_sentence(
@@ -492,8 +493,14 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
         if not text or key in seen:
             continue
         seen.add(key)
+        pending.append({"moment": moment, "text": text})
+    chosen_boards = boards_from_model([{"text": item["text"]} for item in pending])
+    for index, item in enumerate(pending):
+        moment = item["moment"]
+        board = chosen_boards.get(index)
+        if not board:
+            continue
         layers = []
-        board = choose_board(text, len(placed))
         start = float(moment.get("start") or 0)
         if start < last_end:
             start = last_end

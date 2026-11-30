@@ -92,23 +92,21 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
-def test_a_comparison_is_a_gauge_and_a_number_is_a_pill():
-    from app.services.tactile_explainer import choose_board
-    assert choose_board("enough or too much")["kind"] == "gauge"
-    assert choose_board("reduce expenses and increase income")["kind"] == "bars"
-    assert choose_board("Save 15 minutes")["kind"] == "pill"
-    choice = choose_board("If somebody asked you to hand over your money or your life")
-    assert choice["kind"] == "choice"
-    assert choice["left"] == "money"
-    assert choice["right"] == "life"
-    assert choose_board("This book helps me discover what's enough for me")["label"] == "enough"
-    assert "ALIVE" in choose_board("give money away while we're alive instead of waiting")["label"]
-    assert choose_board("Most of us would choose to hand over our money")["kind"] == "line"
-    assert choose_board("This book opened my eyes")["kind"] == "card"
-    assert choose_board("This book opened my eyes")["full"] is False
+def test_a_board_is_kept_only_when_the_model_copies_the_line():
+    from app.services.tactile_explainer import board_from_reply, parse_boards
+    sentence = "This book helps me discover what's enough for me"
+    assert board_from_reply({"kind": "gauge", "left": "", "right": "", "label": "enough"}, sentence)["kind"] == "gauge"
+    assert board_from_reply({"kind": "gauge", "label": "wallet"}, sentence)["label"] == ""
+    assert board_from_reply({"kind": "house", "label": "book"}, sentence) is None
+    lines = [{"text": sentence}, {"text": "reduce expenses and increase income"}]
+    reply = '{"boards":[{"id":0,"kind":"gauge","left":"","right":"","label":"enough"},{"id":1,"kind":"bars","left":"expenses","right":"income","label":"expenses"}]}'
+    found = parse_boards(reply, lines)
+    assert found[0]["kind"] == "gauge"
+    assert found[1]["left"] == "expenses"
+    assert found[1]["full"] is True
 
 
-def test_a_one_word_anchor_uses_the_caption_sentence():
+def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
     from app.services.shortform_pipeline import paper_purple_agent
     enough = _caption(15.5, 17.8, "This book helps me discover what's enough for me")
     money = _caption(22.2, 26.5, "can reduce our expenses and increase your passive income")
@@ -118,12 +116,20 @@ def test_a_one_word_anchor_uses_the_caption_sentence():
         {"start": 22.4, "end": 24.0, "text": "expenses"},
         {"start": 24.2, "end": 25.5, "text": "passive"},
     ]
+
+    def fake_model(lines):
+        assert "enough" in lines[0]["text"]
+        assert len(lines) == 2
+        return {
+            0: {"kind": "gauge", "left": "", "right": "", "label": "enough", "line": lines[0]["text"], "index": 0, "full": True, "ink": "#3B6E9C"},
+            1: {"kind": "bars", "left": "expenses", "right": "income", "label": "expenses", "line": lines[1]["text"], "index": 1, "full": True, "ink": "#E5B83B"},
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.boards_from_model", fake_model)
     kept, _report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
     kinds = [item.parameters["board"]["kind"] for item in kept]
     assert kinds == ["gauge", "bars"]
     assert "enough" in kept[0].parameters["board"]["line"]
-    assert kept[1].parameters["board"]["left"] == "expenses"
-    assert kept[1].parameters["board"]["right"] == "income"
 
 
 def test_paper_cut_is_built_from_the_spoken_line():
@@ -142,10 +148,8 @@ def test_paper_cut_is_built_from_the_spoken_line():
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
     scenes = [item for item in kept if (item.parameters or {}).get("effect") == "paper_purple"]
-    assert len(scenes) >= 1
-    assert report["paper_purple"]["scenes"] == len(scenes)
-    assert scenes[0].parameters["subject"] == "medical"
-    assert scenes[0].parameters["cuts"] == []
+    assert scenes == []
+    assert report["paper_purple"]["scenes"] == 0
     assert outline("shoes") != outline("plates")
     assert cut_layers("shoes off")[0]["word"] == "shoes"
     assert cut_pose(0.0)["scale"] < 0.2
@@ -153,7 +157,6 @@ def test_paper_cut_is_built_from_the_spoken_line():
     assert captions[0].text == "The medical bill grows"
     assert captions[0].style.font_family == "Special Elite"
     assert captions[0].style.background_color == "#FFFFFF"
-    assert scenes[0].parameters["board"]["kind"] == "card"
 
 
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():
