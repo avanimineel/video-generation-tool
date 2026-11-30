@@ -766,10 +766,46 @@ def _paper_brief(draw, width, height, parameters, shift):
         _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
 
 
-def _paper_words(draw, x, y, text, fill):
-    shown = str(text or "")[:72]
-    if shown:
-        draw.text((x, y), shown, fill=fill)
+def _paper_font(size: int, bold: bool = False):
+    from pathlib import Path
+    from PIL import ImageFont
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    paths = []
+    try:
+        import matplotlib
+        paths.append(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / name)
+    except Exception:
+        paths = []
+    paths.append(Path("/usr/share/fonts/truetype/dejavu") / name)
+    for path in paths:
+        if path.exists():
+            return ImageFont.truetype(str(path), size)
+    return ImageFont.load_default()
+
+
+def _paper_words(draw, x, y, text, fill, width=420, size=28, bold=False):
+    shown = " ".join(str(text or "").split())
+    if not shown:
+        return
+    font = _paper_font(size, bold)
+    words = shown.split()
+    lines = []
+    current = ""
+    for word in words:
+        trial = (current + " " + word).strip()
+        try:
+            wide = draw.textlength(trial, font=font)
+        except Exception:
+            wide = len(trial) * size * 0.55
+        if current and wide > width:
+            lines.append(current)
+            current = word
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    for index, line in enumerate(lines[:4]):
+        draw.text((x, y + index * int(size * 1.28)), line, fill=fill, font=font)
 
 
 def _paper_mark(draw, width, height, cut, progress, colour):
@@ -808,9 +844,11 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
     ink_name = str(board.get("ink") or TOKENS["slate"])
     accent = rgb(ink_name) + (255,)
     line = shown_line(board.get("line") or board.get("label") or "", progress)
-    if kind in ("gauge", "bars", "line", "mark"):
+    sentence_size = max(18, int(min(width, height) * 0.042))
+    label_size = max(14, int(min(width, height) * 0.032))
+    if kind in ("gauge", "bars", "line", "mark", "choice"):
         draw.rectangle((0, 0, width, height), fill=canvas)
-        for speck, place in enumerate(((0.08, 0.08), (0.84, 0.12), (0.9, 0.78), (0.12, 0.84))):
+        for speck, place in enumerate(((0.04, 0.04), (0.9, 0.04), (0.9, 0.9), (0.04, 0.9))):
             if progress < 0.15:
                 continue
             side = max(6, int(min(width, height) * 0.035 * progress))
@@ -821,7 +859,7 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
                 int(width * place[0]) + side,
                 int(height * place[1]) + side,
             ), fill=colour)
-        _paper_words(draw, int(width * 0.1), int(height * 0.16), line, ink)
+        _paper_words(draw, int(width * 0.1), int(height * 0.12), line, ink, int(width * 0.8), sentence_size)
     if kind == "gauge":
         box = (int(width * 0.16), int(height * 0.32), int(width * 0.84), int(height * 0.78))
         draw.pieslice(box, 180, 240, fill=slate)
@@ -834,9 +872,10 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
         tip_y = centre_y + math.sin(angle) * height * 0.2
         draw.line((centre_x, centre_y, tip_x, tip_y), fill=ink, width=max(3, width // 80))
         draw.ellipse((centre_x - 10, centre_y - 10, centre_x + 10, centre_y + 10), fill=mustard)
+        _paper_words(draw, int(width * 0.38), int(height * 0.3), str(board.get("label") or ""), mustard, int(width * 0.24), label_size, True)
         if progress > 0.35:
-            _paper_words(draw, int(width * 0.12), int(height * 0.78), str(board.get("left") or "")[:16], slate)
-            _paper_words(draw, int(width * 0.62), int(height * 0.78), str(board.get("right") or "")[:16], orange)
+            _paper_words(draw, int(width * 0.08), int(height * 0.78), str(board.get("left") or ""), slate, int(width * 0.34), label_size, True)
+            _paper_words(draw, int(width * 0.58), int(height * 0.78), str(board.get("right") or ""), orange, int(width * 0.34), label_size, True)
         return
     if kind == "bars":
         floor = int(height * 0.72)
@@ -845,11 +884,29 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
         draw.rounded_rectangle((int(width * 0.22), floor - left_h, int(width * 0.42), floor), radius=14, fill=orange)
         draw.rounded_rectangle((int(width * 0.54), floor - right_h, int(width * 0.76), floor), radius=14, fill=slate)
         if progress > 0.4:
-            _paper_words(draw, int(width * 0.22), floor + 8, str(board.get("left") or "")[:14], orange)
-            _paper_words(draw, int(width * 0.54), floor + 8, str(board.get("right") or "")[:14], slate)
+            _paper_words(draw, int(width * 0.22), floor + 8, str(board.get("left") or ""), orange, int(width * 0.28), label_size, True)
+            _paper_words(draw, int(width * 0.54), floor + 8, str(board.get("right") or ""), slate, int(width * 0.28), label_size, True)
+        return
+    if kind == "choice":
+        if progress > 0.2:
+            top = int(height * 0.46)
+            card_w = int(width * 0.36)
+            gap = int(width * 0.06)
+            left_box = (int(width * 0.1), top, int(width * 0.1) + card_w, top + int(height * 0.18))
+            right_x = left_box[2] + gap
+            right_box = (right_x, top, right_x + card_w, top + int(height * 0.18))
+            draw.rounded_rectangle(left_box, radius=16, fill=card)
+            draw.rounded_rectangle(right_box, radius=16, fill=card)
+            _paper_words(draw, left_box[0] + 12, top + int(height * 0.06), str(board.get("left") or ""), slate, card_w - 24, label_size, True)
+            _paper_words(draw, right_box[0] + 12, top + int(height * 0.06), str(board.get("right") or ""), orange, card_w - 24, label_size, True)
         return
     if kind == "line":
-        _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
+        if progress > 0.35:
+            pill_w = int(width * 0.72)
+            left = (width - pill_w) // 2
+            top = int(height * 0.62)
+            draw.rounded_rectangle((left, top, left + pill_w, top + int(height * 0.1)), radius=28, fill=orange)
+            _paper_words(draw, left + 16, top + int(height * 0.025), str(board.get("label") or ""), card, pill_w - 32, label_size, True)
         return
     if kind == "mark":
         _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
@@ -858,11 +915,11 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
         return
     if kind == "card":
         top = int(height * (-0.2 + 0.32 * progress))
-        rect = (int(width * 0.08), top, int(width * 0.92), top + int(height * 0.16))
+        rect = (int(width * 0.08), top, int(width * 0.92), top + int(height * 0.2))
         draw.rounded_rectangle(rect, radius=22, fill=card)
         badge = int(min(width, height) * 0.07)
         draw.ellipse((rect[0] + 14, top + 16, rect[0] + 14 + badge, top + 16 + badge), fill=mustard if int(board.get("index") or 0) % 2 == 0 else slate)
-        _paper_words(draw, rect[0] + 14 + badge + 12, top + int(height * 0.05), line, ink)
+        _paper_words(draw, rect[0] + 14 + badge + 12, top + int(height * 0.04), line, ink, int(width * 0.62), label_size)
         return
     if kind == "cover":
         span = int(min(width, height) * 0.46 * (0.25 + 0.75 * progress))

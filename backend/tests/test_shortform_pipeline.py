@@ -97,27 +97,33 @@ def test_a_comparison_is_a_gauge_and_a_number_is_a_pill():
     assert choose_board("enough or too much")["kind"] == "gauge"
     assert choose_board("reduce expenses and increase income")["kind"] == "bars"
     assert choose_board("Save 15 minutes")["kind"] == "pill"
-    assert choose_board("Take your shoes off", 0)["kind"] == "card"
-    assert choose_board("Take your shoes off", 1)["kind"] == "cover"
-    assert choose_board("Take your shoes off", 2)["kind"] == "line"
-    assert choose_board("Take your shoes off", 3)["kind"] == "mark"
-    assert choose_board("Take your shoes off", 0)["kind"] != choose_board("Leave the plates", 1)["kind"]
+    choice = choose_board("If somebody asked you to hand over your money or your life")
+    assert choice["kind"] == "choice"
+    assert choice["left"] == "money"
+    assert choice["right"] == "life"
+    assert choose_board("This book helps me discover what's enough for me")["label"] == "enough"
+    assert "ALIVE" in choose_board("give money away while we're alive instead of waiting")["label"]
+    assert choose_board("Most of us would choose to hand over our money")["kind"] == "line"
+    assert choose_board("This book opened my eyes")["kind"] == "card"
+    assert choose_board("This book opened my eyes")["full"] is False
 
 
-def test_neighbouring_lines_take_different_boards():
+def test_a_one_word_anchor_uses_the_caption_sentence():
     from app.services.shortform_pipeline import paper_purple_agent
+    enough = _caption(15.5, 17.8, "This book helps me discover what's enough for me")
+    money = _caption(22.2, 26.5, "can reduce our expenses and increase your passive income")
+    state = SimpleNamespace(captions=[enough, money])
     claims = [
-        {"start": 0.2, "end": 2.0, "text": "Take your shoes off"},
-        {"start": 2.2, "end": 4.0, "text": "Leave the plates in the sink"},
-        {"start": 4.2, "end": 6.0, "text": "The door stays shut"},
-        {"start": 6.2, "end": 8.0, "text": "Wipe the mat"},
+        {"start": 15.7, "end": 17.1, "text": "book"},
+        {"start": 22.4, "end": 24.0, "text": "expenses"},
+        {"start": 24.2, "end": 25.5, "text": "passive"},
     ]
-    kept, _report = paper_purple_agent(SimpleNamespace(), [], {"lines": []}, ["paper_purple"], True, claims)
+    kept, _report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
     kinds = [item.parameters["board"]["kind"] for item in kept]
-    assert kinds == ["card", "cover", "line", "mark"]
-    assert kept[2].parameters["cuts"] and len(kept[2].parameters["cuts"]) == 1
-    assert kept[0].parameters["board"]["full"] is False
-    assert kept[2].parameters["board"]["full"] is True
+    assert kinds == ["gauge", "bars"]
+    assert "enough" in kept[0].parameters["board"]["line"]
+    assert kept[1].parameters["board"]["left"] == "expenses"
+    assert kept[1].parameters["board"]["right"] == "income"
 
 
 def test_paper_cut_is_built_from_the_spoken_line():

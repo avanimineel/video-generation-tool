@@ -199,8 +199,8 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
     const cream = '#F5F0E6';
     const accent = board?.ink || '#3B6E9C';
     const phrase = shownLine(board?.line || board?.label || subject, progress);
-    const full = kind === 'gauge' || kind === 'bars' || kind === 'line' || kind === 'mark';
-    const specks = [[0.08, 0.08, '#3B6E9C'], [0.84, 0.12, '#E5B83B'], [0.9, 0.78, '#D97A36'], [0.12, 0.84, '#A39E93']];
+    const full = kind === 'gauge' || kind === 'bars' || kind === 'line' || kind === 'mark' || kind === 'choice';
+    const specks = [[0.04, 0.04, '#3B6E9C'], [0.9, 0.04, '#E5B83B'], [0.9, 0.9, '#D97A36'], [0.04, 0.9, '#A39E93']];
     const mark = (cuts[0] && cuts[0].points && cuts[0].points.length >= 3) ? cuts[0] : null;
     const span = Math.min(width, height) * 0.34 * (0.2 + 0.8 * progress);
     const polygon = mark ? (mark.points || []).map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ') : '';
@@ -215,6 +215,7 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
         {kind === 'gauge' && (
           <>
             <div style={{ position: 'absolute', left: width * 0.16, top: height * 0.34, width: width * 0.68, height: width * 0.34, borderTopLeftRadius: width, borderTopRightRadius: width, background: 'linear-gradient(90deg, #3B6E9C 0 33%, #E5B83B 33% 66%, #D97A36 66% 100%)', transform: `scaleY(${0.2 + 0.8 * progress})`, transformOrigin: 'bottom center' }} />
+            <div style={{ position: 'absolute', left: width * 0.38, top: height * 0.3, width: width * 0.24, textAlign: 'center', color: '#E5B83B', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{board?.label}</div>
             <div style={{ position: 'absolute', left: width * 0.48, top: height * 0.5, width: 4, height: height * 0.18, background: '#1E1E1E', transformOrigin: 'bottom center', transform: `rotate(${-90 + 90 * progress}deg)` }} />
             <div style={{ position: 'absolute', left: width * 0.12, top: height * 0.78, color: '#3B6E9C', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.left : ''}</div>
             <div style={{ position: 'absolute', left: width * 0.62, top: height * 0.78, color: '#D97A36', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.right : ''}</div>
@@ -228,11 +229,20 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
             <div style={{ position: 'absolute', left: width * 0.54, top: height * 0.74, color: '#3B6E9C', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{progress > 0.4 ? board?.right : ''}</div>
           </>
         )}
-        {(kind === 'line' || kind === 'mark') && progress > 0.02 && (
+        {kind === 'mark' && progress > 0.02 && (
           <div style={{ position: 'absolute', left: width * 0.5 - span / 2, top: height * (0.58 - 0.06 * progress) - span / 2, width: span, height: span, background: accent, clipPath: polygon ? `polygon(${polygon})` : undefined, borderRadius: polygon ? 0 : '46% 54% 48% 52%', boxShadow: '8px 10px 0 rgba(30,30,30,0.18)' }} />
         )}
+        {kind === 'line' && progress > 0.35 && (
+          <div style={{ position: 'absolute', left: width * 0.14, top: height * 0.62, width: width * 0.72, minHeight: height * 0.09, borderRadius: 28, background: '#D97A36', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 0.5, textAlign: 'center', padding: '8px 12px', fontSize: Math.max(13, width * 0.032) }}>{board?.label}</div>
+        )}
+        {kind === 'choice' && progress > 0.2 && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.46, width: width * 0.36, minHeight: height * 0.16, borderRadius: 16, background: '#FFFFFF', color: '#3B6E9C', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 12, fontWeight: 800, fontSize: Math.max(14, width * 0.035) }}>{board?.left}</div>
+            <div style={{ position: 'absolute', left: width * 0.54, top: height * 0.46, width: width * 0.36, minHeight: height * 0.16, borderRadius: 16, background: '#FFFFFF', color: '#D97A36', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 12, fontWeight: 800, fontSize: Math.max(14, width * 0.035) }}>{board?.right}</div>
+          </>
+        )}
         {kind === 'card' && progress > 0.02 && (
-          <div style={{ position: 'absolute', left: width * 0.08, top: height * (-0.2 + 0.32 * progress), width: width * 0.84, minHeight: height * 0.14, borderRadius: 22, background: '#FFFFFF', boxShadow: '0 10px 0 rgba(30,30,30,0.08)', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', color: '#1E1E1E', fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.04) }}>
+          <div style={{ position: 'absolute', left: width * 0.08, top: height * (-0.2 + 0.32 * progress), width: width * 0.84, minHeight: height * 0.16, borderRadius: 22, background: '#FFFFFF', boxShadow: '0 10px 0 rgba(30,30,30,0.08)', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', color: '#1E1E1E', fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.038), lineHeight: 1.3 }}>
             <span style={{ width: Math.max(28, width * 0.07), height: Math.max(28, width * 0.07), borderRadius: '50%', background: (board?.index || 0) % 2 === 0 ? '#E5B83B' : '#3B6E9C', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>{(board?.index || 0) + 1}</span>
             <span>{phrase}</span>
           </div>

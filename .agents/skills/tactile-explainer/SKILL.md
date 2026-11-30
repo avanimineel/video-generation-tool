@@ -19,11 +19,11 @@ The look is drawn in code from `tactile_explainer.TOKENS`. The spoken line picks
 | `#1E1E1E` | Ink |
 | `#A39E93` | Words not yet spoken |
 
-`gauge` when the line compares two sides. The needle sweeps in. `bars` when it raises one thing and lowers another. The bars grow. `pill` when the line is a short number. The pill scales in over the speaker.
+The board is typed from the whole caption that covers that moment. A one-word anchor is only the fallback.
 
-Other lines take turns: a numbered title card, a coloured cover, a typed line with one paper mark, then one paper mark. Neighbouring lines do not use the same board. The words are not pasted onto a row of paper blobs.
+`gauge` when the sentence says enough, too little, or too much. The needle sweeps. `bars` when it reduces one thing and increases another. The bars grow. `choice` when the sentence offers A or B. Two cards sit under the sentence. `line` when the sentence is a scenario, such as handing something over or giving while alive. The sentence is typed on cream paper, with a short pill. `pill` when the line is a short number, over the speaker. Every other sentence stays on the speaker as a title card of that sentence.
 
-A card, a cover, and a pill leave the speaker visible. A gauge, the bars, a typed line, and a mark fill the frame with cream paper.
+The same caption is drawn once. A card and a pill leave the speaker visible. A gauge, the bars, a choice, and a scenario line fill the frame with cream paper.
 
 Captions on the speaker use the white strip. The words and the times stay as spoken.
 

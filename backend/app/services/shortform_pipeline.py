@@ -456,8 +456,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     """Build one paper cut per spoken thing. The outline is computed here, not stored."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
-    from app.services.paper_cut_motion import cut_layers
-    from app.services.tactile_explainer import choose_board
+    from app.services.tactile_explainer import choose_board, spoken_sentence
     kept = [
         graphic for graphic in (graphics or [])
         if not (
@@ -480,16 +479,21 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             })
     placed = []
     last_end = -1.0
+    seen = set()
     for moment in moments:
-        text = str(moment.get("text") or "").strip()
-        layers = cut_layers(text, bool(moment.get("arc")), bool(moment.get("anticipation")))
-        board = choose_board(text, len(placed))
-        if board["kind"] in ("line", "mark"):
-            layers = layers[:1]
-        else:
-            layers = []
-        if board["kind"] in ("line", "mark") and not layers:
+        anchor = str(moment.get("text") or "").strip()
+        text = spoken_sentence(
+            getattr(state, "captions", None),
+            float(moment.get("start") or 0),
+            float(moment.get("end") or 0),
+            anchor,
+        )
+        key = text.lower()
+        if not text or key in seen:
             continue
+        seen.add(key)
+        layers = []
+        board = choose_board(text, len(placed))
         start = float(moment.get("start") or 0)
         if start < last_end:
             start = last_end
