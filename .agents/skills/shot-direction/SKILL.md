@@ -25,8 +25,8 @@ The look owns the palette. A finish is one layer for the video. The ease is the 
 ## Where it is used
 
 - `build_story` writes the decision onto every line before any overlay runs.
-- Paper purple draws every picture the planner already marked for this video. A greeting the planner left alone stays on the speaker. A planned picture is not dropped because the model brief only covered the first few lines.
-- Other picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
+- A look does not replace the contextual picture. Stock search still places the image for the spoken line. Paper purple follows that same search.
+- Picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
 - A finish (film, camera, grain, glitch) stays one layer. It is not repeated on every line.
 
 ## Do not

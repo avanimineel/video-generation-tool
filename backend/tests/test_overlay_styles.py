@@ -97,30 +97,14 @@ def test_each_selected_look_is_its_own_overlay():
     assert {item.parameters["effect"] for item in kept} == {"camera"}
 
 
-def test_paper_purple_draws_the_spoken_thing_and_keeps_evidence():
-    from app.services.overlay_styles import apply_paper_purple_captions
-    style = SimpleNamespace(
-        font_family="Montserrat", font_weight="700", text_color="#FFFFFF",
-        highlight_active_color="", highlight_past_color="", highlight_future_color="",
-        has_highlight=False, highlight_bounce=True, highlight_scale=1.08, animation_type="pop",
-        has_background=True, background_color="#000000", background_opacity=0.7, corner_radius=16,
-        padding_x=8, padding_y=4, outline_width=2, has_shadow=True, shadow_blur=4,
-        is_uppercase=True, max_lines=1, contrast_block_mode="pill", letter_spacing=1,
-    )
-    caption = SimpleNamespace(style=style, text="The medical bill grows", translated_text="The medical bill grows")
-    state = SimpleNamespace(captions=[caption])
-    assert apply_paper_purple_captions(state, ["paper_purple"], True) == 1
-    assert caption.text == "The medical bill grows"
-    assert style.font_family == "Special Elite"
-    assert style.text_color == "#4F4947"
-    assert style.highlight_future_color == "#C3BCB8"
-    assert style.highlight_bounce is False
-    assert style.contrast_block_mode == "paper_purple"
-    illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="illustration", asset=SimpleNamespace())
-    evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="evidence", asset=SimpleNamespace())
-    constrain_decisions([illustrated, evidence], ["paper_purple"], True)
-    assert illustrated.strategy == "NO_INTERVENTION"
-    assert illustrated.intervene is False
+def test_paper_purple_keeps_the_same_picture_search():
+    illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="shoes at the door", visual_role="illustration", asset=SimpleNamespace())
+    video = SimpleNamespace(strategy="BROLL_VIDEO", intervene=True, rationale="welcome mat", visual_role="illustration", asset=SimpleNamespace())
+    evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="named fact", visual_role="evidence", asset=SimpleNamespace())
+    constrain_decisions([illustrated, video, evidence], ["paper_purple"], True)
+    assert illustrated.strategy == "STOCK_IMAGE"
+    assert illustrated.intervene is True
+    assert video.strategy == "BROLL_VIDEO"
     assert evidence.strategy == "STOCK_IMAGE"
 
 

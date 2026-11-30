@@ -148,7 +148,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "paper_purple",
         "label": "Paper purple",
-        "detail": "A cream paper scene with a lavender cut-paper object, typewriter words, and a torn caption strip. A concrete spoken thing is drawn here instead of searched as stock.",
+        "detail": "The same contextual picture search as every other look. A spoken thing is searched, not replaced with a card.",
         "recommended": ("general", "education", "business", "medical", "finance", "fitness"),
     },
 ]
@@ -217,7 +217,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "paper_cut",
         "label": "Paper cut",
-        "detail": "Cream paper, cut-paper people, and a torn caption strip. A spoken thing is drawn here.",
+        "detail": "The spoken thing is a searched picture. Sound marks the cut.",
         "primary": "paper_purple",
         "styles": ["paper_purple", "sfx"],
     },
@@ -443,11 +443,6 @@ def instruction(chosen: List[str], note: str = "") -> str:
     if "product_swap" in chosen:
         product = note or "the named product"
         lines.append(f"When a product is named, search stock for a hand holding {product}. Do not invent a brand screen.")
-    if "paper_purple" in chosen:
-        lines.append(
-            "Paper purple draws a concrete spoken thing as a cream paper scene with one lavender object. "
-            "Keep an evidence search for a named fact. Leave the camera locked, with no punch-in."
-        )
     looks = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple"]
     if looks:
         names = ", ".join(str(_BY_ID[key]["label"]) for key in looks)
@@ -466,14 +461,6 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
-        if "paper_purple" in chosen and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
-            role = str(getattr(decision, "visual_role", "") or "illustration")
-            if role not in ("identity", "evidence"):
-                from app.services.paper_purple_scenes import PAPER_OWNS_LINE
-                decision.intervene = False
-                decision.strategy = "NO_INTERVENTION"
-                decision.rationale = PAPER_OWNS_LINE
-                continue
         if strategy == "MAP" and "location_maps" in chosen:
             place = (getattr(decision, "anchor_phrase", "") or getattr(decision, "display_text", "") or "the named place").strip()
             decision.strategy = "STOCK_IMAGE"

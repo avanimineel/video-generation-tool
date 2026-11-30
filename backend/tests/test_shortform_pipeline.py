@@ -92,20 +92,12 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
-def test_paper_purple_draws_the_brief_and_keeps_the_camera_locked(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.paper_purple_scenes._model_briefs",
-        lambda groups: {0: {
-            "subject": "a medical bill",
-            "action": "",
-            "setting": "a desk",
-            "entities": ["medical bill"],
-        }},
-    )
+def test_paper_purple_does_not_replace_the_picture_search():
     captions = [
         _caption(0.3, 2.4, "The medical bill grows"),
         _caption(4.0, 6.0, "Hello again"),
     ]
+    captions[0].style = SimpleNamespace(font_family="Montserrat", has_highlight=False, highlight_bounce=False, highlight_active_color="", highlight_scale=1, font_weight="400", animation_type="none")
     state = SimpleNamespace(
         captions=captions,
         graphics=[],
@@ -114,90 +106,11 @@ def test_paper_purple_draws_the_brief_and_keeps_the_camera_locked(monkeypatch):
         ai_ingestion={},
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
-    scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
-    assert scenes[0].parameters["subject"] == "a medical bill"
-    assert scenes[0].parameters["entities"] == ["medical bill"]
-    assert scenes[0].start < 3
-    assert scenes[0].parameters["transition"] == "cut"
-    assert any(item.parameters.get("badge") for item in kept)
-    assert not any(item.template_id == "source_reframe" for item in kept)
-    assert report["paper_purple"]["scenes"] == 1
-    assert report["paper_purple"]["cast_scenes"] == 1
-    assert report["emphasis"]["status"] == "locked"
+    assert not any((item.parameters or {}).get("effect") == "paper_purple" for item in kept)
+    assert report["paper_purple"]["scenes"] == 0
+    assert report["emphasis"]["status"] != "locked"
     assert captions[0].text == "The medical bill grows"
-    from app.services.automatic_sfx import sound_cues
-    kinds = [cue["kind"] for cue in sound_cues(scenes, 8)]
-    assert kinds[0] == "swipe"
-    assert "click" in kinds
-
-
-def test_paper_purple_uses_the_brief_for_the_room(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.paper_purple_scenes._model_briefs",
-        lambda groups: {
-            1: {
-                "subject": "people greeting",
-                "action": "wave as they leave",
-                "setting": "a room",
-                "entities": ["people"],
-            },
-            3: {
-                "subject": "an elder",
-                "action": "offers a seat",
-                "setting": "a room with an open door",
-                "entities": ["elder", "open door", "chair"],
-            },
-        },
-    )
-    captions = [
-        _caption(0.2, 2.4, "Here are five values"),
-        _caption(9.7, 13.5, "When you walk into a room, greet everyone"),
-        _caption(13.8, 16.4, "say goodbye to everyone"),
-        _caption(20.8, 23.4, "If an elder comes into a room and you're seated"),
-        _caption(23.6, 26.8, "offer your seat"),
-    ]
-    state = SimpleNamespace(
-        captions=captions,
-        graphics=[],
-        duration_seconds=30,
-        settings=SimpleNamespace(domain_profile="general", overlay_product_note=""),
-        ai_ingestion={},
-    )
-    kept, report = run_shortform_agents(state, [], ["paper_purple"], True, None)
-    scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
-    greet = next(item for item in scenes if item.start > 9)
-    assert greet.parameters["action"] == "wave as they leave"
-    assert "greet" in " ".join(greet.parameters["scene_card"]["lines"])
-    elder = next(item for item in scenes if item.start > 20)
-    assert elder.parameters["setting"] == "a room with an open door"
-    assert "chair" in elder.parameters["entities"]
-    assert "open door" in elder.parameters["entities"]
-    assert report["paper_purple"]["cast_scenes"] >= 2
-
-
-def test_paper_purple_draws_every_planned_picture():
-    from app.services.paper_purple_scenes import PAPER_OWNS_LINE, claims_for_paper
-    from app.services.shortform_pipeline import paper_purple_agent
-    captions = []
-    decisions = []
-    for index in range(12):
-        start = 2 + index * 6.0
-        captions.append(_caption(start, start + 2.0, "Welcome to my home." if index == 0 else f"Pass the plates at stop {index}"))
-        decisions.append(SimpleNamespace(
-            rationale=PAPER_OWNS_LINE,
-            anchor_phrase="home" if index == 0 else f"plates {index}",
-            start_sec=start + 0.2,
-            end_sec=start + 2.0,
-            asset=SimpleNamespace(required_action="", required_environment=""),
-        ))
-    claims = claims_for_paper(decisions)
-    assert len(claims) == 12
-    state = SimpleNamespace(captions=captions, duration_seconds=80, graphics=[], settings=SimpleNamespace(domain_profile="general"))
-    kept, report = paper_purple_agent(state, [], build_story(captions), ["paper_purple"], True, claims)
-    scenes = [item for item in kept if not item.parameters.get("badge")]
-    assert report["scenes"] >= 10
-    assert len(scenes) >= 10
-    assert scenes[0].parameters["subject"] == "home"
+    assert captions[0].style.font_family == "Montserrat"
 
 
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():

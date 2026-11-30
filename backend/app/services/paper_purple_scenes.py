@@ -14,57 +14,6 @@ from datetime import datetime, timezone
 from app.core.config import settings
 
 
-PAPER_OWNS_LINE = "Paper purple draws this line on the cream paper."
-
-
-def claims_for_paper(decisions) -> list:
-    """The pictures the planner already chose, which paper purple then draws itself."""
-    claims = []
-    for decision in decisions or []:
-        if str(getattr(decision, "rationale", "") or "") != PAPER_OWNS_LINE:
-            continue
-        subject = _clip(getattr(decision, "anchor_phrase", ""), 80)
-        if not subject:
-            continue
-        asset = getattr(decision, "asset", None)
-        start = float(getattr(decision, "start_sec", 0) or 0)
-        end = float(getattr(decision, "end_sec", 0) or 0)
-        if end <= start:
-            continue
-        claims.append({
-            "start": start,
-            "end": end,
-            "subject": subject,
-            "action": _clip(getattr(asset, "required_action", ""), 80),
-            "setting": _clip(getattr(asset, "required_environment", ""), 80),
-        })
-    return claims
-
-
-def scenes_from_claims(claims) -> list:
-    """One paper scene for each planned picture. The spoken anchor stays the subject."""
-    scenes = []
-    for claim in claims or []:
-        subject = _clip(claim.get("subject"), 80)
-        start = float(claim.get("start") or 0)
-        end = float(claim.get("end") or 0)
-        if not subject or end <= start:
-            continue
-        scenes.append({
-            "start": start,
-            "end": end,
-            "subject": subject,
-            "action": _clip(claim.get("action"), 80),
-            "setting": _clip(claim.get("setting"), 80),
-            "entities": [subject],
-            "lines": [subject],
-            "indexes": [],
-            "claimed": True,
-        })
-    scenes.sort(key=lambda scene: (scene["start"], scene["end"]))
-    return scenes
-
-
 def ledger_path():
     return settings.projects_dir / "accepted_scene_cards.jsonl"
 

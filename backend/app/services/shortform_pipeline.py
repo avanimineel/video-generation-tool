@@ -273,7 +273,7 @@ def _graphic(item_id, start, end, template, title, parameters):
 
 def caption_agent(state, chosen, choice_made):
     """Highlight the spoken word inside the existing clause. Do not recut the line into short boxes."""
-    if not _allowed(chosen, choice_made, "kinetic_captions") and not _allowed(chosen, choice_made, "paper_purple"):
+    if not _allowed(chosen, choice_made, "kinetic_captions"):
         return {"status": "waiting" if not choice_made else "off", "sync_ms": 80}
     changed = 0
     if _allowed(chosen, choice_made, "kinetic_captions"):
@@ -289,10 +289,6 @@ def caption_agent(state, chosen, choice_made):
             style.font_weight = "900"
             style.animation_type = "pop"
             changed += 1
-    if _allowed(chosen, choice_made, "paper_purple"):
-        from app.services.overlay_styles import apply_paper_purple_captions
-        changed = apply_paper_purple_captions(state, chosen, choice_made)
-        return {"status": "paper_purple", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
     return {"status": "highlight", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
 
 
@@ -342,8 +338,6 @@ def emphasis_agent(state, graphics, story, chosen, choice_made):
     """Punch in on an emphasized spoken line, at least 3 seconds apart, at most 8 per 30 seconds."""
     graphics = [graphic for graphic in graphics if not ((getattr(graphic, "parameters", None) or {}).get("retention_camera"))]
     opening = opening_target(story)
-    if _allowed(chosen, choice_made, "paper_purple"):
-        return graphics, {"status": "locked", "added": 0, "opening": opening}
     if not _allowed(chosen, choice_made, "punch_in"):
         return graphics, {"status": "waiting" if not choice_made else "off", "added": 0, "opening": opening}
     added = []
@@ -455,137 +449,8 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
 
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """Draw one cream paper scene per planned picture, or per brief when no plan was handed over."""
-    if not _allowed(chosen, choice_made, "paper_purple"):
-        return graphics, {"status": "off", "scenes": 0, "badges": 0}
-    from app.services.paper_purple_scenes import plan_paper_scenes, scenes_from_claims
-    base = [
-        graphic for graphic in graphics
-        if not (
-            getattr(graphic, "template_id", "") == "look_effect"
-            and (getattr(graphic, "parameters", None) or {}).get("effect") == "paper_purple"
-        )
-    ]
-    lines = story.get("lines") or []
-    directed = {row.get("index"): row for row in lines if isinstance(row, dict)}
-    duration = float(getattr(state, "duration_seconds", 0) or 0)
-    if duration < 1 and lines:
-        duration = max(float(row["end"]) for row in lines)
-    duration = max(duration, 4.0)
-    budget = duration * 0.75
-    used = 0.0
-    placed = []
-    badge = False
-    seen_scene = False
-    last_end = -1.0
-    covered = set()
-    cast_scenes = 0
-    cards = scenes_from_claims(claims) if claims else plan_paper_scenes(lines, story.get("beats"))
-    for card in cards:
-        chosen_dir = [directed[index] for index in card["indexes"] if directed.get(index, {}).get("draw")]
-        if card.get("indexes") and directed and not chosen_dir:
-            continue
-        lead = chosen_dir[0] if chosen_dir else {}
-        start = float(card["start"])
-        if lead.get("anticipation"):
-            start = max(0.0, start - 0.1)
-        if start < last_end:
-            start = last_end
-        end = min(float(card["end"]), start + 3.2)
-        if end - start < 0.8:
-            end = start + 1.2
-        length = end - start
-        if start >= float(card["end"]) - 0.3:
-            continue
-        if seen_scene and used + length > budget:
-            continue
-        if lead.get("cut") == "match" and placed and not placed[-1].parameters.get("badge"):
-            placed[-1].end = round(max(float(placed[-1].end), end), 2)
-            placed[-1].parameters["scene_end"] = placed[-1].end
-            placed[-1].parameters["cut"] = "match"
-            used += length
-            last_end = float(placed[-1].end)
-            covered.update(card["indexes"])
-            continue
-        scene_card = {
-            "subject": card["subject"],
-            "action": card["action"],
-            "setting": card["setting"],
-            "entities": list(card.get("entities") or []),
-            "lines": card["lines"],
-        }
-        placed.append(_graphic(
-            f"paper_purple_{len(placed)}_{int(start * 100)}",
-            start,
-            end,
-            "look_effect",
-            "Paper purple",
-            {
-                "editorial_generated": True,
-                "effect": "paper_purple",
-                "look_overlay": True,
-                "subject": card["subject"],
-                "action": card["action"],
-                "setting": card["setting"],
-                "entities": list(card.get("entities") or []),
-                "scene_card": scene_card,
-                "badge": False,
-                "cut": lead.get("cut") or "cut",
-                "anticipation_frames": 3 if lead.get("anticipation") else 0,
-                "arc": bool(lead.get("arc")),
-                "scene_start": round(start, 2),
-                "scene_end": round(end, 2),
-                "transition": "cut",
-            },
-        ))
-        used += length
-        seen_scene = True
-        last_end = end
-        covered.update(card["indexes"])
-        for row in lines:
-            if float(row["start"]) < end and float(row["end"]) > start:
-                covered.add(row.get("index"))
-        if card["action"] or card["entities"]:
-            cast_scenes += 1
-    if seen_scene and not badge:
-        for row in lines:
-            if row.get("index") in covered:
-                continue
-            start = float(row["start"])
-            end = min(float(row["end"]), start + 1.2)
-            if end - start < 0.6:
-                end = start + 0.9
-            placed.append(_graphic(
-                f"paper_purple_badge_{int(start * 100)}",
-                start,
-                end,
-                "look_effect",
-                "Paper purple",
-                {
-                    "editorial_generated": True,
-                    "effect": "paper_purple",
-                    "look_overlay": True,
-                    "subject": "badge",
-                    "badge": True,
-                    "scene_start": round(start, 2),
-                    "scene_end": round(end, 2),
-                    "transition": "cut",
-                },
-            ))
-            badge = True
-            break
-    full = [item for item in placed if not item.parameters.get("badge")]
-
-    def _hits(graphic):
-        return getattr(graphic, "template_id", "") == "look_effect" and any(_overlaps(graphic, item) for item in full)
-
-    cleaned = [graphic for graphic in base if not _hits(graphic)]
-    return cleaned + placed, {
-        "status": "placed",
-        "scenes": len(full),
-        "badges": 1 if badge else 0,
-        "cast_scenes": cast_scenes,
-    }
+    """This look does not draw its own card. The contextual picture search places the image."""
+    return list(graphics or []), {"status": "search", "scenes": 0, "badges": 0, "cast_scenes": 0}
 
 
 def motion_agent(graphics):
