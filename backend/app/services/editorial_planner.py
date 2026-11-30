@@ -1616,8 +1616,10 @@ def run_editorial(state,media_file,protected=(),plan_only=False,start_at='unders
         graphics,logs=execute_plan(state,rows,run_dir)
         graphics=add_punch_ins(state, graphics, chosen, choice_made)
         graphics=add_look_overlays(state, graphics, chosen, choice_made)
+        from app.services.paper_cut_motion import moments_from_decisions
         from app.services.shortform_pipeline import run_shortform_agents
-        graphics, shortform = run_shortform_agents(state, graphics, chosen, choice_made, run_dir)
+        paper_moments = moments_from_decisions(decisions) if choice_made and "paper_purple" in (chosen or []) else None
+        graphics, shortform = run_shortform_agents(state, graphics, chosen, choice_made, run_dir, paper_moments)
         report['shortform'] = {'style_pack': shortform['style_pack'], 'agents': shortform['agents'], 'acceptance': shortform['acceptance'], 'hook': (shortform['story'].get('spine') or {}).get('hook', '')}
         camera={'punch_ins': shortform['acceptance']['punch_count'], 'cut_times': []}
         report['camera']=camera

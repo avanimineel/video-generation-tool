@@ -5,11 +5,22 @@ interface PaperCast {
   action?: string;
 }
 
+interface PaperCut {
+  word?: string;
+  points?: number[][];
+  ink?: number[];
+  delay?: number;
+  windup?: boolean;
+  travel?: boolean;
+  slot?: number;
+}
+
 interface LookEffectProps {
   effect: string;
   width: number;
   height: number;
   time: number;
+  start?: number;
   subject?: string;
   badge?: boolean;
   place?: string;
@@ -17,37 +28,32 @@ interface LookEffectProps {
   setting?: string;
   cast?: PaperCast[];
   props?: string[];
+  cuts?: PaperCut[];
 }
 
 const BITS = [0.08, 0.17, 0.29, 0.41, 0.53, 0.66, 0.74, 0.88, 0.13, 0.37, 0.61, 0.82];
 
-function PaperPerson({ style, action, left, foot, tall }: { style: string; action: string; left: number; foot: number; tall: number }) {
-  const height = style === 'girl' || style === 'boy' ? tall * 0.72 : style === 'elder' ? tall * 0.86 : tall;
-  const body = style === 'woman' || style === 'girl' ? '#BFE3DC' : '#9060DE';
-  const hair = style === 'elder' ? '#FFFCF8' : '#9060DE';
-  const head = height * 0.22;
-  return (
-    <div style={{ position: 'absolute', left, bottom: foot, width: height * 0.46, height }}>
-      <div style={{ position: 'absolute', left: '28%', top: 0, width: head, height: head, borderRadius: '50%', background: '#F5DCB8', boxShadow: `0 ${-head * 0.35}px 0 ${head * 0.15}px ${hair}` }} />
-      <div style={{ position: 'absolute', left: '18%', top: head * 0.85, width: '64%', height: height * 0.38, borderRadius: 8, background: body }} />
-      {action === 'wave' && <div style={{ position: 'absolute', right: -height * 0.08, top: head * 0.2, width: height * 0.08, height: height * 0.28, borderRadius: 6, background: body, transform: 'rotate(-28deg)' }} />}
-      {action === 'offer' && <div style={{ position: 'absolute', left: -height * 0.12, top: head, width: height * 0.28, height: height * 0.08, borderRadius: 6, background: body }} />}
-      {action === 'pray' && <div style={{ position: 'absolute', left: '40%', top: head * 1.1, width: height * 0.1, height: height * 0.16, borderRadius: 6, background: body }} />}
-      {action === 'walk' ? (
-        <div style={{ position: 'absolute', left: '22%', top: height * 0.55, width: '56%', height: height * 0.4, background: body, clipPath: 'polygon(20% 0, 40% 0, 70% 100%, 10% 100%)' }} />
-      ) : action === 'sit' ? (
-        <div style={{ position: 'absolute', left: '8%', top: height * 0.62, width: '84%', height: height * 0.12, borderRadius: 6, background: body }} />
-      ) : (
-        <>
-          <div style={{ position: 'absolute', left: '28%', top: height * 0.58, width: '14%', height: height * 0.4, background: body }} />
-          <div style={{ position: 'absolute', left: '56%', top: height * 0.58, width: '14%', height: height * 0.4, background: body }} />
-        </>
-      )}
-    </div>
-  );
+
+function paperPose(elapsed: number, delay = 0, windup = false, travel = false) {
+  const step = Math.floor(Math.max(0, elapsed) * 12) / 12;
+  const wind = windup ? 0.1 : 0;
+  const begin = delay + wind;
+  if (step < begin) {
+    return { scale: windup && step < wind ? 0.86 : 0, x: -0.46, y: 0, shadow: 0 };
+  }
+  const raw = Math.min(1, (step - begin) / 0.4);
+  const eased = 1 - (1 - raw) ** 3;
+  let x = -0.46 * (1 - eased);
+  let y = 0;
+  if (travel && eased > 0.85) {
+    const along = (eased - 0.85) / 0.15;
+    x += 0.2 * along;
+    y = -0.08 * along * (1 - along);
+  }
+  return { scale: 0.12 + 0.88 * eased, x, y, shadow: 0.035 * eased };
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [] }) => {
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [], cuts = [] }) => {
   const box: React.CSSProperties = {
     position: 'absolute',
     inset: 0,
@@ -193,29 +199,25 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
     );
   }
   if (effect === 'paper_purple') {
-    const drift = Math.sin(time * 0.8) * width * 0.012;
-    if (badge) {
-      return (
-        <div style={box}>
-          <div style={{ position: 'absolute', left: width * 0.08, top: height * 0.86, width: width * 0.18, height: height * 0.08, borderRadius: 10, background: '#9060DE', boxShadow: '4px 4px 0 rgba(79,73,71,0.18)' }} />
-          <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.875, width: 12, height: 12, borderRadius: '50%', background: '#BFE3DC' }} />
-        </div>
-      );
-    }
-    const label = subject || 'A paper scene';
-    const where = setting || place || '';
-    const doing = action || (cast && cast[0] && cast[0].action) || '';
-    const things = (props || []).filter(Boolean).slice(0, 3).join(', ');
+    const pieces = cuts.length ? cuts : (subject ? [{ word: subject, points: [], ink: [150, 120, 100], delay: 0, slot: 0 }] : []);
+    const slots = [0.28, 0.52, 0.74];
     return (
-      <div style={{ ...box, background: '#F5EFEC' }}>
-        <div style={{ position: 'absolute', left: 0, top: height * 0.78, width, height: height * 0.22, background: '#E6E5EB' }} />
-        <div style={{ position: 'absolute', left: width * 0.16 + drift, top: height * 0.18, width: width * 0.68, minHeight: height * 0.28, background: '#FFFCF8', border: '8px solid #9060DE', borderRadius: 16, boxShadow: '8px 10px 0 rgba(79,73,71,0.16)', padding: 12, color: '#4F4947' }}>
-          <div style={{ fontFamily: '"Special Elite", serif', fontSize: Math.max(14, width * 0.045), lineHeight: 1.25 }}>{label}</div>
-          {doing && <div style={{ marginTop: 6, fontSize: Math.max(12, width * 0.034) }}>{doing}</div>}
-          {where && <div style={{ marginTop: 4, fontSize: Math.max(12, width * 0.032), color: '#9060DE' }}>{where}</div>}
-          {things && <div style={{ marginTop: 4, fontSize: Math.max(11, width * 0.03) }}>{things}</div>}
-        </div>
-        {doing && <PaperPerson style="person" action="stand" left={width * 0.58 + drift} foot={height * 0.16} tall={height * 0.36} />}
+      <div style={box}>
+        {pieces.map((cut, index) => {
+          const pose = paperPose(time - start, Number(cut.delay || 0), Boolean(cut.windup), Boolean(cut.travel));
+          if (pose.scale <= 0) return null;
+          const slot = slots[Math.min(Number(cut.slot || 0), 2)];
+          const span = Math.min(width, height) * 0.34 * pose.scale;
+          const left = (slot + pose.x) * width - span / 2;
+          const top = (0.42 + pose.y) * height - span / 2;
+          const colour = cut.ink && cut.ink.length === 3 ? `rgb(${cut.ink.join(',')})` : '#967860';
+          const polygon = (cut.points || []).map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ');
+          return (
+            <div key={`${cut.word || index}`} style={{ position: 'absolute', left, top, width: span, height: span, background: colour, clipPath: polygon ? `polygon(${polygon})` : undefined, borderRadius: polygon ? 0 : '46% 54% 48% 52%', boxShadow: `${width * pose.shadow}px ${height * pose.shadow}px 0 rgba(70,60,54,0.35)`, color: '#fffaf4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(12, span * 0.16) }}>
+              {pose.scale > 0.4 ? cut.word : ''}
+            </div>
+          );
+        })}
       </div>
     );
   }

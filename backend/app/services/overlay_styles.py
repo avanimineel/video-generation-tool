@@ -148,7 +148,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "paper_purple",
         "label": "Paper purple",
-        "detail": "The same contextual picture search as every other look. A spoken thing is searched, not replaced with a card.",
+        "detail": "A paper cut built from the spoken words while the video plays. The piece eases in and holds. It is not a stock photo.",
         "recommended": ("general", "education", "business", "medical", "finance", "fitness"),
     },
 ]
@@ -217,7 +217,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "paper_cut",
         "label": "Paper cut",
-        "detail": "The spoken thing is a searched picture. Sound marks the cut.",
+        "detail": "Cut paper built from the spoken words. Each piece eases in, then holds.",
         "primary": "paper_purple",
         "styles": ["paper_purple", "sfx"],
     },
@@ -461,6 +461,14 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
+        if "paper_purple" in chosen and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
+            role = str(getattr(decision, "visual_role", "") or "illustration")
+            if role not in ("identity", "evidence"):
+                from app.services.paper_cut_motion import PAPER_CUT_LINE
+                decision.intervene = False
+                decision.strategy = "NO_INTERVENTION"
+                decision.rationale = PAPER_CUT_LINE
+                continue
         if strategy == "MAP" and "location_maps" in chosen:
             place = (getattr(decision, "anchor_phrase", "") or getattr(decision, "display_text", "") or "the named place").strip()
             decision.strategy = "STOCK_IMAGE"
@@ -759,34 +767,46 @@ def _paper_brief(draw, width, height, parameters, shift):
 
 
 def paint_paper_purple(image, t: float, parameters=None):
-    """Full-screen cream paper, or one small badge parked low and clear of the caption."""
-    import math
+    """Lay the runtime paper cuts on the frame. The speaker stays underneath."""
     from PIL import Image, ImageDraw
+    from app.services.paper_cut_motion import cut_layers, cut_pose
     parameters = parameters or {}
     width, height = image.size
+    cuts = parameters.get("cuts") or cut_layers(
+        str(parameters.get("subject") or ""),
+        bool(parameters.get("arc")),
+        bool(parameters.get("anticipation")),
+    )
+    if not cuts:
+        return image
+    start = float(parameters.get("scene_start") or 0)
+    elapsed = float(t) - start
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    badge = bool(parameters.get("badge"))
-    if badge:
-        mark = (int(width * 0.08), int(height * 0.86), int(width * 0.26), int(height * 0.94))
-        draw.rounded_rectangle((mark[0] + 4, mark[1] + 4, mark[2] + 4, mark[3] + 4), radius=10, fill=(79, 73, 71, 40))
-        draw.rounded_rectangle(mark, radius=10, fill=(144, 96, 222, 235))
-        draw.ellipse((mark[0] + 8, mark[1] + 6, mark[0] + 22, mark[1] + 20), fill=(191, 227, 220, 235))
-    else:
-        draw.rectangle((0, 0, width, height), fill=(245, 239, 236, 242))
-        grain = _paper_grain((width, height))
-        if grain is not None:
-            tint = Image.new("RGBA", (width, height), (245, 239, 236, 255))
-            layer.alpha_composite(Image.blend(tint, grain, 0.22))
-            draw = ImageDraw.Draw(layer)
-        else:
-            import random
-            rng = random.Random(3)
-            for _ in range(90):
-                draw.point((rng.randrange(width), rng.randrange(height)), fill=(79, 73, 71, 22))
-        draw.rectangle((0, int(height * 0.78), width, height), fill=(230, 229, 235, 255))
-        shift = int(math.sin(float(t) * 0.8) * width * 0.012)
-        _paper_brief(draw, width, height, parameters, shift)
+    slots = (0.28, 0.52, 0.74)
+    for cut in cuts:
+        pose = cut_pose(elapsed, float(cut.get("delay") or 0), bool(cut.get("windup")), bool(cut.get("travel")))
+        if pose["scale"] <= 0:
+            continue
+        slot = slots[min(int(cut.get("slot") or 0), 2)]
+        centre_x = (slot + pose["x"]) * width
+        centre_y = (0.42 + pose["y"]) * height
+        span = min(width, height) * 0.34 * pose["scale"]
+        colour = tuple(int(channel) for channel in (cut.get("ink") or [150, 120, 100]))
+        shadow = [
+            (centre_x + span * (point[0] - 0.5) + width * pose["shadow"], centre_y + span * (point[1] - 0.5) + height * pose["shadow"])
+            for point in cut.get("points") or []
+        ]
+        edge = [
+            (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
+            for point in cut.get("points") or []
+        ]
+        if len(edge) >= 3:
+            draw.polygon(shadow, fill=(70, 60, 54, 70))
+            draw.polygon(edge, fill=colour + (235,))
+        word = str(cut.get("word") or "")
+        if word and pose["scale"] > 0.4:
+            draw.text((centre_x - span * 0.2, centre_y - 6), word[:18], fill=(255, 250, 244, 255))
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image

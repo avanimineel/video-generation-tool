@@ -97,14 +97,15 @@ def test_each_selected_look_is_its_own_overlay():
     assert {item.parameters["effect"] for item in kept} == {"camera"}
 
 
-def test_paper_purple_keeps_the_same_picture_search():
+def test_paper_cut_skips_network_pictures_and_keeps_evidence():
+    from app.services.paper_cut_motion import PAPER_CUT_LINE
     illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="shoes at the door", visual_role="illustration", asset=SimpleNamespace())
     video = SimpleNamespace(strategy="BROLL_VIDEO", intervene=True, rationale="welcome mat", visual_role="illustration", asset=SimpleNamespace())
     evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="named fact", visual_role="evidence", asset=SimpleNamespace())
     constrain_decisions([illustrated, video, evidence], ["paper_purple"], True)
-    assert illustrated.strategy == "STOCK_IMAGE"
-    assert illustrated.intervene is True
-    assert video.strategy == "BROLL_VIDEO"
+    assert illustrated.strategy == "NO_INTERVENTION"
+    assert illustrated.rationale == PAPER_CUT_LINE
+    assert video.strategy == "NO_INTERVENTION"
     assert evidence.strategy == "STOCK_IMAGE"
 
 
@@ -116,22 +117,12 @@ def test_a_look_paints_onto_the_frame():
     craft = Image.new("RGB", (120, 180), (8, 8, 8))
     paint_look_effect(craft, "paper_craft", 1.0)
     assert craft.getpixel((40, 80)) != (8, 8, 8)
-    paper = Image.new("RGB", (120, 180), (8, 8, 8))
-    paint_look_effect(paper, "paper_purple", 0.4, {"subject": "bill", "badge": False})
-    corner = paper.getpixel((2, 2))
-    assert corner[0] > 180 and corner[1] > 170
-    samples = [paper.getpixel((x, y)) for x in range(0, 120, 6) for y in range(40, 140, 8)]
-    assert any(pixel[2] > pixel[0] and pixel[2] > 140 for pixel in samples)
-    people = Image.new("RGB", (160, 240), (8, 8, 8))
-    paint_look_effect(people, "paper_purple", 0.4, {
-        "subject": "house",
-        "place": "house",
-        "cast": [{"style": "elder", "action": "walk"}, {"style": "woman", "action": "offer"}],
-        "props": ["chair"],
-        "badge": False,
-    })
-    figure = [people.getpixel((x, y)) for x in range(30, 140, 4) for y in range(60, 200, 6)]
-    assert any(pixel[2] > pixel[0] + 40 and pixel[2] > 160 for pixel in figure)
+    early = Image.new("RGB", (160, 240), (8, 8, 8))
+    late = Image.new("RGB", (160, 240), (8, 8, 8))
+    paint_look_effect(early, "paper_purple", 0.0, {"subject": "shoes", "scene_start": 0, "cuts": []})
+    paint_look_effect(late, "paper_purple", 0.5, {"subject": "shoes", "scene_start": 0})
+    assert early.getpixel((45, 100)) == (8, 8, 8)
+    assert late.getpixel((45, 100)) != (8, 8, 8)
 
 
 def test_a_move_arrives_on_an_ease_out_and_then_holds():

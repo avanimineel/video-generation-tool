@@ -25,7 +25,7 @@ The look owns the palette. A finish is one layer for the video. The ease is the 
 ## Where it is used
 
 - `build_story` writes the decision onto every line before any overlay runs.
-- A look does not replace the contextual picture. Stock search still places the image for the spoken line. Paper purple follows that same search.
+- Paper cut builds its pieces from the spoken words while the video plays. It does not download a stock photo for that line, and it does not reuse a stored person or prop.
 - Picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
 - A finish (film, camera, grain, glitch) stays one layer. It is not repeated on every line.
 

@@ -449,8 +449,65 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
 
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """This look does not draw its own card. The contextual picture search places the image."""
-    return list(graphics or []), {"status": "search", "scenes": 0, "badges": 0, "cast_scenes": 0}
+    """Build one paper cut per spoken thing. The outline is computed here, not stored."""
+    if not _allowed(chosen, choice_made, "paper_purple"):
+        return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
+    from app.services.paper_cut_motion import cut_layers
+    kept = [
+        graphic for graphic in (graphics or [])
+        if not (
+            getattr(graphic, "template_id", "") == "look_effect"
+            and (getattr(graphic, "parameters", None) or {}).get("effect") == "paper_purple"
+        )
+    ]
+    moments = list(claims or [])
+    if not moments:
+        for row in story.get("lines") or []:
+            if not row.get("draw") or not row.get("subject"):
+                continue
+            text = " ".join(part for part in (row.get("subject"), row.get("extra")) if part)
+            moments.append({
+                "start": float(row["start"]),
+                "end": float(row["end"]),
+                "text": text,
+                "arc": bool(row.get("arc")),
+                "anticipation": bool(row.get("anticipation")),
+            })
+    placed = []
+    last_end = -1.0
+    for moment in moments:
+        text = str(moment.get("text") or "").strip()
+        layers = cut_layers(text, bool(moment.get("arc")), bool(moment.get("anticipation")))
+        if not layers:
+            continue
+        start = float(moment.get("start") or 0)
+        if start < last_end:
+            start = last_end
+        end = min(float(moment.get("end") or start), start + 3.2)
+        if end - start < 0.8:
+            end = start + 1.2
+        if start >= float(moment.get("end") or end) - 0.2:
+            continue
+        placed.append(_graphic(
+            f"paper_cut_{len(placed)}_{int(start * 100)}",
+            start,
+            end,
+            "look_effect",
+            layers[0]["word"],
+            {
+                "editorial_generated": True,
+                "effect": "paper_purple",
+                "look_overlay": True,
+                "subject": layers[0]["word"],
+                "cuts": layers,
+                "scene_start": round(start, 2),
+                "scene_end": round(end, 2),
+                "fps_step": 12,
+                "motion_curve": "ease_out",
+            },
+        ))
+        last_end = end
+    return kept + placed, {"status": "cut", "scenes": len(placed), "badges": 0, "cast_scenes": len(placed)}
 
 
 def motion_agent(graphics):

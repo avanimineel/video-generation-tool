@@ -92,7 +92,8 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
-def test_paper_purple_does_not_replace_the_picture_search():
+def test_paper_cut_is_built_from_the_spoken_line():
+    from app.services.paper_cut_motion import cut_layers, cut_pose, outline
     captions = [
         _caption(0.3, 2.4, "The medical bill grows"),
         _caption(4.0, 6.0, "Hello again"),
@@ -106,9 +107,15 @@ def test_paper_purple_does_not_replace_the_picture_search():
         ai_ingestion={},
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
-    assert not any((item.parameters or {}).get("effect") == "paper_purple" for item in kept)
-    assert report["paper_purple"]["scenes"] == 0
-    assert report["emphasis"]["status"] != "locked"
+    scenes = [item for item in kept if (item.parameters or {}).get("effect") == "paper_purple"]
+    assert len(scenes) >= 1
+    assert report["paper_purple"]["scenes"] == len(scenes)
+    assert scenes[0].parameters["subject"] == "medical"
+    assert scenes[0].parameters["cuts"][0]["word"] == "medical"
+    assert outline("shoes") != outline("plates")
+    assert cut_layers("shoes off")[0]["word"] == "shoes"
+    assert cut_pose(0.0)["scale"] < 0.2
+    assert cut_pose(0.4)["scale"] > 0.9
     assert captions[0].text == "The medical bill grows"
     assert captions[0].style.font_family == "Montserrat"
 
