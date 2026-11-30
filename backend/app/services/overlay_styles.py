@@ -515,16 +515,16 @@ def apply_paper_purple_captions(state, chosen: List[str], choice_made: bool) -> 
             continue
         style.font_family = "Special Elite"
         style.font_weight = "400"
-        style.text_color = "#4F4947"
-        style.highlight_active_color = "#4F4947"
-        style.highlight_past_color = "#4F4947"
-        style.highlight_future_color = "#C3BCB8"
+        style.text_color = "#1E1E1E"
+        style.highlight_active_color = "#3B6E9C"
+        style.highlight_past_color = "#1E1E1E"
+        style.highlight_future_color = "#A39E93"
         style.has_highlight = True
         style.highlight_bounce = False
         style.highlight_scale = 1.0
         style.animation_type = "none"
         style.has_background = True
-        style.background_color = "#F5EFEC"
+        style.background_color = "#FFFFFF"
         style.background_opacity = 1.0
         style.corner_radius = 2
         style.padding_x = 22
@@ -766,10 +766,63 @@ def _paper_brief(draw, width, height, parameters, shift):
         _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
 
 
+def _paper_board(draw, width, height, board, cuts, elapsed):
+    """Cream paper, then a gauge, two bars, a pill, or the cut pieces."""
+    from app.services.paper_cut_motion import cut_pose
+    from app.services.tactile_explainer import TOKENS, rgb
+    canvas = rgb(TOKENS["canvas"]) + (255,)
+    card = rgb(TOKENS["card"]) + (255,)
+    slate = rgb(TOKENS["slate"]) + (255,)
+    mustard = rgb(TOKENS["mustard"]) + (255,)
+    orange = rgb(TOKENS["orange"]) + (255,)
+    ink = rgb(TOKENS["ink"]) + (255,)
+    draw.rectangle((0, 0, width, height), fill=canvas)
+    kind = str((board or {}).get("kind") or "cut")
+    if kind == "gauge":
+        box = (int(width * 0.18), int(height * 0.34), int(width * 0.82), int(height * 0.78))
+        draw.pieslice(box, 200, 260, fill=slate)
+        draw.pieslice(box, 260, 320, fill=mustard)
+        draw.pieslice(box, 320, 340, fill=orange)
+        draw.pieslice((int(width * 0.46), int(height * 0.58), int(width * 0.54), int(height * 0.66)), 0, 360, fill=mustard)
+        return
+    if kind == "bars":
+        left = (int(width * 0.22), int(height * 0.42), int(width * 0.42), int(height * 0.72))
+        right = (int(width * 0.52), int(height * 0.30), int(width * 0.74), int(height * 0.72))
+        draw.rounded_rectangle(left, radius=12, fill=orange)
+        draw.rounded_rectangle(right, radius=12, fill=slate)
+        return
+    if kind == "pill":
+        pill = (int(width * 0.18), int(height * 0.42), int(width * 0.82), int(height * 0.52))
+        draw.rounded_rectangle(pill, radius=28, fill=mustard)
+        draw.text((pill[0] + 16, pill[1] + 10), str((board or {}).get("label") or "")[:28], fill=ink)
+        return
+    slots = (0.28, 0.52, 0.74)
+    for cut in cuts or []:
+        pose = cut_pose(elapsed, float(cut.get("delay") or 0), bool(cut.get("windup")), bool(cut.get("travel")))
+        if pose["scale"] <= 0:
+            continue
+        slot = slots[min(int(cut.get("slot") or 0), 2)]
+        centre_x = (slot + pose["x"]) * width
+        centre_y = (0.46 + pose["y"]) * height
+        span = min(width, height) * 0.34 * pose["scale"]
+        colour = tuple(int(channel) for channel in (cut.get("ink") or rgb(TOKENS["slate"]))) + (235,)
+        edge = [
+            (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
+            for point in cut.get("points") or []
+        ]
+        if len(edge) >= 3:
+            shadow = [(x + width * 0.015, y + height * 0.015) for x, y in edge]
+            draw.polygon(shadow, fill=(30, 30, 30, 40))
+            draw.polygon(edge, fill=colour)
+        word = str(cut.get("word") or "")
+        if word and pose["scale"] > 0.45:
+            draw.text((centre_x - span * 0.22, centre_y - 6), word[:18], fill=card)
+
+
 def paint_paper_purple(image, t: float, parameters=None):
-    """Lay the runtime paper cuts on the frame. The speaker stays underneath."""
+    """Lay one tactile board on the frame. The colours come from the design tokens."""
     from PIL import Image, ImageDraw
-    from app.services.paper_cut_motion import cut_layers, cut_pose
+    from app.services.paper_cut_motion import cut_layers
     parameters = parameters or {}
     width, height = image.size
     cuts = parameters.get("cuts") or cut_layers(
@@ -777,36 +830,13 @@ def paint_paper_purple(image, t: float, parameters=None):
         bool(parameters.get("arc")),
         bool(parameters.get("anticipation")),
     )
-    if not cuts:
+    board = parameters.get("board") or {"kind": "cut"}
+    if not cuts and board.get("kind") == "cut":
         return image
     start = float(parameters.get("scene_start") or 0)
-    elapsed = float(t) - start
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    slots = (0.28, 0.52, 0.74)
-    for cut in cuts:
-        pose = cut_pose(elapsed, float(cut.get("delay") or 0), bool(cut.get("windup")), bool(cut.get("travel")))
-        if pose["scale"] <= 0:
-            continue
-        slot = slots[min(int(cut.get("slot") or 0), 2)]
-        centre_x = (slot + pose["x"]) * width
-        centre_y = (0.42 + pose["y"]) * height
-        span = min(width, height) * 0.34 * pose["scale"]
-        colour = tuple(int(channel) for channel in (cut.get("ink") or [150, 120, 100]))
-        shadow = [
-            (centre_x + span * (point[0] - 0.5) + width * pose["shadow"], centre_y + span * (point[1] - 0.5) + height * pose["shadow"])
-            for point in cut.get("points") or []
-        ]
-        edge = [
-            (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
-            for point in cut.get("points") or []
-        ]
-        if len(edge) >= 3:
-            draw.polygon(shadow, fill=(70, 60, 54, 70))
-            draw.polygon(edge, fill=colour + (235,))
-        word = str(cut.get("word") or "")
-        if word and pose["scale"] > 0.4:
-            draw.text((centre_x - span * 0.2, centre_y - 6), word[:18], fill=(255, 250, 244, 255))
+    _paper_board(draw, width, height, board, cuts, float(t) - start)
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image

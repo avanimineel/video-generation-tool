@@ -121,8 +121,8 @@ def test_a_look_paints_onto_the_frame():
     late = Image.new("RGB", (160, 240), (8, 8, 8))
     paint_look_effect(early, "paper_purple", 0.0, {"subject": "shoes", "scene_start": 0, "cuts": []})
     paint_look_effect(late, "paper_purple", 0.5, {"subject": "shoes", "scene_start": 0})
-    assert early.getpixel((45, 100)) == (8, 8, 8)
-    assert late.getpixel((45, 100)) != (8, 8, 8)
+    assert early.getpixel((4, 4)) == (245, 240, 230)
+    assert late.getpixel((45, 100)) != early.getpixel((45, 100))
 
 
 def test_a_move_arrives_on_an_ease_out_and_then_holds():

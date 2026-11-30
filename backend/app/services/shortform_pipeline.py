@@ -273,6 +273,10 @@ def _graphic(item_id, start, end, template, title, parameters):
 
 def caption_agent(state, chosen, choice_made):
     """Highlight the spoken word inside the existing clause. Do not recut the line into short boxes."""
+    if _allowed(chosen, choice_made, "paper_purple"):
+        from app.services.overlay_styles import apply_paper_purple_captions
+        changed = apply_paper_purple_captions(state, chosen, choice_made)
+        return {"status": "paper", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
     if not _allowed(chosen, choice_made, "kinetic_captions"):
         return {"status": "waiting" if not choice_made else "off", "sync_ms": 80}
     changed = 0
@@ -453,6 +457,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
     from app.services.paper_cut_motion import cut_layers
+    from app.services.tactile_explainer import choose_board
     kept = [
         graphic for graphic in (graphics or [])
         if not (
@@ -478,7 +483,8 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     for moment in moments:
         text = str(moment.get("text") or "").strip()
         layers = cut_layers(text, bool(moment.get("arc")), bool(moment.get("anticipation")))
-        if not layers:
+        board = choose_board(text)
+        if not layers and board["kind"] == "cut":
             continue
         start = float(moment.get("start") or 0)
         if start < last_end:
@@ -488,18 +494,20 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             end = start + 1.2
         if start >= float(moment.get("end") or end) - 0.2:
             continue
+        title = layers[0]["word"] if layers else (board.get("label") or "paper")
         placed.append(_graphic(
             f"paper_cut_{len(placed)}_{int(start * 100)}",
             start,
             end,
             "look_effect",
-            layers[0]["word"],
+            title,
             {
                 "editorial_generated": True,
                 "effect": "paper_purple",
                 "look_overlay": True,
-                "subject": layers[0]["word"],
+                "subject": (layers[0]["word"] if layers else board["label"]),
                 "cuts": layers,
+                "board": board,
                 "scene_start": round(start, 2),
                 "scene_end": round(end, 2),
                 "fps_step": 12,

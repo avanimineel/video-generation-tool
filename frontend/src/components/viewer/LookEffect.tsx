@@ -29,6 +29,7 @@ interface LookEffectProps {
   cast?: PaperCast[];
   props?: string[];
   cuts?: PaperCut[];
+  board?: { kind?: string; label?: string; left?: string; right?: string };
 }
 
 const BITS = [0.08, 0.17, 0.29, 0.41, 0.53, 0.66, 0.74, 0.88, 0.13, 0.37, 0.61, 0.82];
@@ -53,7 +54,7 @@ function paperPose(elapsed: number, delay = 0, windup = false, travel = false) {
   return { scale: 0.12 + 0.88 * eased, x, y, shadow: 0.035 * eased };
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [], cuts = [] }) => {
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [], cuts = [], board }) => {
   const box: React.CSSProperties = {
     position: 'absolute',
     inset: 0,
@@ -199,10 +200,30 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
     );
   }
   if (effect === 'paper_purple') {
-    const pieces = cuts.length ? cuts : (subject ? [{ word: subject, points: [], ink: [150, 120, 100], delay: 0, slot: 0 }] : []);
+    const kind = board?.kind || 'cut';
+    const cream = '#F5F0E6';
+    if (kind === 'gauge' || kind === 'bars' || kind === 'pill') {
+      return (
+        <div style={{ ...box, background: cream }}>
+          {kind === 'gauge' && (
+            <div style={{ position: 'absolute', left: width * 0.18, top: height * 0.36, width: width * 0.64, height: width * 0.32, borderTopLeftRadius: width, borderTopRightRadius: width, background: 'linear-gradient(90deg, #3B6E9C 0 33%, #E5B83B 33% 66%, #D97A36 66% 100%)' }} />
+          )}
+          {kind === 'bars' && (
+            <>
+              <div style={{ position: 'absolute', left: width * 0.22, top: height * 0.42, width: width * 0.2, height: height * 0.28, borderRadius: 12, background: '#D97A36' }} />
+              <div style={{ position: 'absolute', left: width * 0.52, top: height * 0.3, width: width * 0.22, height: height * 0.4, borderRadius: 12, background: '#3B6E9C' }} />
+            </>
+          )}
+          {kind === 'pill' && (
+            <div style={{ position: 'absolute', left: width * 0.16, top: height * 0.42, width: width * 0.68, height: height * 0.1, borderRadius: 28, background: '#E5B83B', color: '#1E1E1E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 1 }}>{board?.label}</div>
+          )}
+        </div>
+      );
+    }
+    const pieces = cuts.length ? cuts : (subject ? [{ word: subject, points: [], ink: [59, 110, 156], delay: 0, slot: 0 }] : []);
     const slots = [0.28, 0.52, 0.74];
     return (
-      <div style={box}>
+      <div style={{ ...box, background: cream }}>
         {pieces.map((cut, index) => {
           const pose = paperPose(time - start, Number(cut.delay || 0), Boolean(cut.windup), Boolean(cut.travel));
           if (pose.scale <= 0) return null;

@@ -92,6 +92,14 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
+def test_a_comparison_is_a_gauge_and_a_number_is_a_pill():
+    from app.services.tactile_explainer import choose_board
+    assert choose_board("enough or too much")["kind"] == "gauge"
+    assert choose_board("reduce expenses and increase income")["kind"] == "bars"
+    assert choose_board("Save 15 minutes")["kind"] == "pill"
+    assert choose_board("Take your shoes off")["kind"] == "cut"
+
+
 def test_paper_cut_is_built_from_the_spoken_line():
     from app.services.paper_cut_motion import cut_layers, cut_pose, outline
     captions = [
@@ -117,7 +125,9 @@ def test_paper_cut_is_built_from_the_spoken_line():
     assert cut_pose(0.0)["scale"] < 0.2
     assert cut_pose(0.4)["scale"] > 0.9
     assert captions[0].text == "The medical bill grows"
-    assert captions[0].style.font_family == "Montserrat"
+    assert captions[0].style.font_family == "Special Elite"
+    assert captions[0].style.background_color == "#FFFFFF"
+    assert scenes[0].parameters["board"]["kind"] == "cut"
 
 
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():

@@ -57,10 +57,11 @@ def ink(word: str) -> list:
 def cut_layers(text: str, arc: bool = False, anticipation: bool = False) -> list:
     layers = []
     for index, word in enumerate(spoken_pieces(text)):
+        from app.services.tactile_explainer import PAPER_INKS, rgb
         layers.append({
             "word": word,
             "points": outline(word),
-            "ink": ink(word),
+            "ink": list(rgb(PAPER_INKS[index % len(PAPER_INKS)])),
             "delay": round(index * 0.12, 3),
             "windup": bool(anticipation and index == 0),
             "travel": bool(arc and index == 0),
