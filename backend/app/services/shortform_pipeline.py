@@ -483,8 +483,12 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     for moment in moments:
         text = str(moment.get("text") or "").strip()
         layers = cut_layers(text, bool(moment.get("arc")), bool(moment.get("anticipation")))
-        board = choose_board(text)
-        if not layers and board["kind"] == "cut":
+        board = choose_board(text, len(placed))
+        if board["kind"] in ("line", "mark"):
+            layers = layers[:1]
+        else:
+            layers = []
+        if board["kind"] in ("line", "mark") and not layers:
             continue
         start = float(moment.get("start") or 0)
         if start < last_end:

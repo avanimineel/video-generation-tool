@@ -29,29 +29,23 @@ interface LookEffectProps {
   cast?: PaperCast[];
   props?: string[];
   cuts?: PaperCut[];
-  board?: { kind?: string; label?: string; left?: string; right?: string };
+  board?: { kind?: string; label?: string; left?: string; right?: string; line?: string; index?: number; ink?: string; full?: boolean };
 }
 
 const BITS = [0.08, 0.17, 0.29, 0.41, 0.53, 0.66, 0.74, 0.88, 0.13, 0.37, 0.61, 0.82];
 
 
-function paperPose(elapsed: number, delay = 0, windup = false, travel = false) {
+function boardProgress(elapsed: number) {
   const step = Math.floor(Math.max(0, elapsed) * 12) / 12;
-  const wind = windup ? 0.1 : 0;
-  const begin = delay + wind;
-  if (step < begin) {
-    return { scale: windup && step < wind ? 0.86 : 0, x: -0.46, y: 0, shadow: 0 };
-  }
-  const raw = Math.min(1, (step - begin) / 0.4);
-  const eased = 1 - (1 - raw) ** 3;
-  let x = -0.46 * (1 - eased);
-  let y = 0;
-  if (travel && eased > 0.85) {
-    const along = (eased - 0.85) / 0.15;
-    x += 0.2 * along;
-    y = -0.08 * along * (1 - along);
-  }
-  return { scale: 0.12 + 0.88 * eased, x, y, shadow: 0.035 * eased };
+  const raw = Math.min(1, step / 0.45);
+  return 1 - (1 - raw) ** 3;
+}
+
+function shownLine(text: string, progress: number) {
+  const words = (text || '').split(/\s+/).filter(Boolean);
+  if (!words.length || progress <= 0) return '';
+  const count = Math.max(1, Math.ceil(Math.min(1, progress) * words.length));
+  return words.slice(0, count).join(' ');
 }
 
 export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [], cuts = [], board }) => {
@@ -200,45 +194,55 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
     );
   }
   if (effect === 'paper_purple') {
-    const kind = board?.kind || 'cut';
+    const kind = board?.kind === 'cut' || !board?.kind ? 'mark' : board.kind;
+    const progress = boardProgress(time - start);
     const cream = '#F5F0E6';
-    if (kind === 'gauge' || kind === 'bars' || kind === 'pill') {
-      return (
-        <div style={{ ...box, background: cream }}>
-          {kind === 'gauge' && (
-            <div style={{ position: 'absolute', left: width * 0.18, top: height * 0.36, width: width * 0.64, height: width * 0.32, borderTopLeftRadius: width, borderTopRightRadius: width, background: 'linear-gradient(90deg, #3B6E9C 0 33%, #E5B83B 33% 66%, #D97A36 66% 100%)' }} />
-          )}
-          {kind === 'bars' && (
-            <>
-              <div style={{ position: 'absolute', left: width * 0.22, top: height * 0.42, width: width * 0.2, height: height * 0.28, borderRadius: 12, background: '#D97A36' }} />
-              <div style={{ position: 'absolute', left: width * 0.52, top: height * 0.3, width: width * 0.22, height: height * 0.4, borderRadius: 12, background: '#3B6E9C' }} />
-            </>
-          )}
-          {kind === 'pill' && (
-            <div style={{ position: 'absolute', left: width * 0.16, top: height * 0.42, width: width * 0.68, height: height * 0.1, borderRadius: 28, background: '#E5B83B', color: '#1E1E1E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 1 }}>{board?.label}</div>
-          )}
-        </div>
-      );
-    }
-    const pieces = cuts.length ? cuts : (subject ? [{ word: subject, points: [], ink: [59, 110, 156], delay: 0, slot: 0 }] : []);
-    const slots = [0.28, 0.52, 0.74];
+    const accent = board?.ink || '#3B6E9C';
+    const phrase = shownLine(board?.line || board?.label || subject, progress);
+    const full = kind === 'gauge' || kind === 'bars' || kind === 'line' || kind === 'mark';
+    const specks = [[0.08, 0.08, '#3B6E9C'], [0.84, 0.12, '#E5B83B'], [0.9, 0.78, '#D97A36'], [0.12, 0.84, '#A39E93']];
+    const mark = (cuts[0] && cuts[0].points && cuts[0].points.length >= 3) ? cuts[0] : null;
+    const span = Math.min(width, height) * 0.34 * (0.2 + 0.8 * progress);
+    const polygon = mark ? (mark.points || []).map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ') : '';
     return (
-      <div style={{ ...box, background: cream }}>
-        {pieces.map((cut, index) => {
-          const pose = paperPose(time - start, Number(cut.delay || 0), Boolean(cut.windup), Boolean(cut.travel));
-          if (pose.scale <= 0) return null;
-          const slot = slots[Math.min(Number(cut.slot || 0), 2)];
-          const span = Math.min(width, height) * 0.34 * pose.scale;
-          const left = (slot + pose.x) * width - span / 2;
-          const top = (0.42 + pose.y) * height - span / 2;
-          const colour = cut.ink && cut.ink.length === 3 ? `rgb(${cut.ink.join(',')})` : '#967860';
-          const polygon = (cut.points || []).map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ');
-          return (
-            <div key={`${cut.word || index}`} style={{ position: 'absolute', left, top, width: span, height: span, background: colour, clipPath: polygon ? `polygon(${polygon})` : undefined, borderRadius: polygon ? 0 : '46% 54% 48% 52%', boxShadow: `${width * pose.shadow}px ${height * pose.shadow}px 0 rgba(70,60,54,0.35)`, color: '#fffaf4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(12, span * 0.16) }}>
-              {pose.scale > 0.4 ? cut.word : ''}
-            </div>
-          );
-        })}
+      <div style={{ ...box, background: full ? cream : 'transparent' }}>
+        {full && progress > 0.15 && specks.map((speck, index) => (
+          <div key={index} style={{ position: 'absolute', left: width * Number(speck[0]), top: height * Number(speck[1]), width: Math.max(6, Math.min(width, height) * 0.035 * progress), height: Math.max(6, Math.min(width, height) * 0.035 * progress), background: String(speck[2]) }} />
+        ))}
+        {full && (
+          <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.14, width: width * 0.8, color: '#1E1E1E', fontFamily: 'Courier New, monospace', fontSize: Math.max(16, width * 0.045), lineHeight: 1.35 }}>{phrase}</div>
+        )}
+        {kind === 'gauge' && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.16, top: height * 0.34, width: width * 0.68, height: width * 0.34, borderTopLeftRadius: width, borderTopRightRadius: width, background: 'linear-gradient(90deg, #3B6E9C 0 33%, #E5B83B 33% 66%, #D97A36 66% 100%)', transform: `scaleY(${0.2 + 0.8 * progress})`, transformOrigin: 'bottom center' }} />
+            <div style={{ position: 'absolute', left: width * 0.48, top: height * 0.5, width: 4, height: height * 0.18, background: '#1E1E1E', transformOrigin: 'bottom center', transform: `rotate(${-90 + 90 * progress}deg)` }} />
+            <div style={{ position: 'absolute', left: width * 0.12, top: height * 0.78, color: '#3B6E9C', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.left : ''}</div>
+            <div style={{ position: 'absolute', left: width * 0.62, top: height * 0.78, color: '#D97A36', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.right : ''}</div>
+          </>
+        )}
+        {kind === 'bars' && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.22, bottom: height * 0.28, width: width * 0.2, height: height * 0.22 * progress, borderRadius: 14, background: '#D97A36' }} />
+            <div style={{ position: 'absolute', left: width * 0.54, bottom: height * 0.28, width: width * 0.22, height: height * 0.38 * progress, borderRadius: 14, background: '#3B6E9C' }} />
+            <div style={{ position: 'absolute', left: width * 0.22, top: height * 0.74, color: '#D97A36', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{progress > 0.4 ? board?.left : ''}</div>
+            <div style={{ position: 'absolute', left: width * 0.54, top: height * 0.74, color: '#3B6E9C', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{progress > 0.4 ? board?.right : ''}</div>
+          </>
+        )}
+        {(kind === 'line' || kind === 'mark') && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - span / 2, top: height * (0.58 - 0.06 * progress) - span / 2, width: span, height: span, background: accent, clipPath: polygon ? `polygon(${polygon})` : undefined, borderRadius: polygon ? 0 : '46% 54% 48% 52%', boxShadow: '8px 10px 0 rgba(30,30,30,0.18)' }} />
+        )}
+        {kind === 'card' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.08, top: height * (-0.2 + 0.32 * progress), width: width * 0.84, minHeight: height * 0.14, borderRadius: 22, background: '#FFFFFF', boxShadow: '0 10px 0 rgba(30,30,30,0.08)', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', color: '#1E1E1E', fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.04) }}>
+            <span style={{ width: Math.max(28, width * 0.07), height: Math.max(28, width * 0.07), borderRadius: '50%', background: (board?.index || 0) % 2 === 0 ? '#E5B83B' : '#3B6E9C', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>{(board?.index || 0) + 1}</span>
+            <span>{phrase}</span>
+          </div>
+        )}
+        {kind === 'cover' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - (Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress)) / 2, top: height * 0.32, width: Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress), height: Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress), borderRadius: 24, background: accent, color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 16, fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.04) }}>{board?.label}</div>
+        )}
+        {kind === 'pill' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - (width * 0.7 * (0.3 + 0.7 * progress)) / 2, top: height * 0.62, width: width * 0.7 * (0.3 + 0.7 * progress), height: height * 0.09, borderRadius: 28, background: '#E5B83B', color: '#1E1E1E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 1, fontSize: Math.max(13, width * 0.032) }}>{board?.label}</div>
+        )}
       </div>
     );
   }

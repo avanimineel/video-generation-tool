@@ -148,7 +148,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "paper_purple",
         "label": "Paper purple",
-        "detail": "A paper cut built from the spoken words while the video plays. The piece eases in and holds. It is not a stock photo.",
+        "detail": "Animated paper boards from the spoken line: a title card, a cover, a typed line, one paper mark, a gauge, two bars, or a pill.",
         "recommended": ("general", "education", "business", "medical", "finance", "fitness"),
     },
 ]
@@ -217,7 +217,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "paper_cut",
         "label": "Paper cut",
-        "detail": "Cut paper built from the spoken words. Each piece eases in, then holds.",
+        "detail": "Animated paper boards from the spoken line. A card, a cover, a typed line, a gauge, bars, or a pill. Each one eases in, then holds.",
         "primary": "paper_purple",
         "styles": ["paper_purple", "sfx"],
     },
@@ -766,57 +766,116 @@ def _paper_brief(draw, width, height, parameters, shift):
         _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
 
 
+def _paper_words(draw, x, y, text, fill):
+    shown = str(text or "")[:72]
+    if shown:
+        draw.text((x, y), shown, fill=fill)
+
+
+def _paper_mark(draw, width, height, cut, progress, colour):
+    """One paper shape, eased in. The word stays off the shape."""
+    if not cut or progress <= 0.02:
+        return
+    span = min(width, height) * 0.34 * (0.2 + 0.8 * progress)
+    centre_x = width * 0.5
+    centre_y = height * (0.58 - 0.06 * progress)
+    edge = [
+        (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
+        for point in (cut.get("points") or [])
+    ]
+    if len(edge) < 3:
+        return
+    shadow = [(x + width * 0.012, y + height * 0.012) for x, y in edge]
+    draw.polygon(shadow, fill=(30, 30, 30, 50))
+    draw.polygon(edge, fill=colour)
+
+
 def _paper_board(draw, width, height, board, cuts, elapsed):
-    """Cream paper, then a gauge, two bars, a pill, or the cut pieces."""
-    from app.services.paper_cut_motion import cut_pose
-    from app.services.tactile_explainer import TOKENS, rgb
+    """Draw one animated paper board. A card, cover, or pill leaves the speaker visible."""
+    import math
+    from app.services.tactile_explainer import TOKENS, board_motion, rgb, shown_line
+
+    board = board or {}
+    kind = str(board.get("kind") or "mark")
+    progress = board_motion(elapsed)
     canvas = rgb(TOKENS["canvas"]) + (255,)
     card = rgb(TOKENS["card"]) + (255,)
     slate = rgb(TOKENS["slate"]) + (255,)
     mustard = rgb(TOKENS["mustard"]) + (255,)
     orange = rgb(TOKENS["orange"]) + (255,)
     ink = rgb(TOKENS["ink"]) + (255,)
-    draw.rectangle((0, 0, width, height), fill=canvas)
-    kind = str((board or {}).get("kind") or "cut")
+    muted = rgb(TOKENS["muted"]) + (255,)
+    ink_name = str(board.get("ink") or TOKENS["slate"])
+    accent = rgb(ink_name) + (255,)
+    line = shown_line(board.get("line") or board.get("label") or "", progress)
+    if kind in ("gauge", "bars", "line", "mark"):
+        draw.rectangle((0, 0, width, height), fill=canvas)
+        for speck, place in enumerate(((0.08, 0.08), (0.84, 0.12), (0.9, 0.78), (0.12, 0.84))):
+            if progress < 0.15:
+                continue
+            side = max(6, int(min(width, height) * 0.035 * progress))
+            colour = (slate, mustard, orange, muted)[speck]
+            draw.rectangle((
+                int(width * place[0]),
+                int(height * place[1]),
+                int(width * place[0]) + side,
+                int(height * place[1]) + side,
+            ), fill=colour)
+        _paper_words(draw, int(width * 0.1), int(height * 0.16), line, ink)
     if kind == "gauge":
-        box = (int(width * 0.18), int(height * 0.34), int(width * 0.82), int(height * 0.78))
-        draw.pieslice(box, 200, 260, fill=slate)
-        draw.pieslice(box, 260, 320, fill=mustard)
-        draw.pieslice(box, 320, 340, fill=orange)
-        draw.pieslice((int(width * 0.46), int(height * 0.58), int(width * 0.54), int(height * 0.66)), 0, 360, fill=mustard)
+        box = (int(width * 0.16), int(height * 0.32), int(width * 0.84), int(height * 0.78))
+        draw.pieslice(box, 180, 240, fill=slate)
+        draw.pieslice(box, 240, 300, fill=mustard)
+        draw.pieslice(box, 300, 360, fill=orange)
+        centre_x = width * 0.5
+        centre_y = height * 0.55
+        angle = math.radians(180 + 90 * progress)
+        tip_x = centre_x + math.cos(angle) * width * 0.24
+        tip_y = centre_y + math.sin(angle) * height * 0.2
+        draw.line((centre_x, centre_y, tip_x, tip_y), fill=ink, width=max(3, width // 80))
+        draw.ellipse((centre_x - 10, centre_y - 10, centre_x + 10, centre_y + 10), fill=mustard)
+        if progress > 0.35:
+            _paper_words(draw, int(width * 0.12), int(height * 0.78), str(board.get("left") or "")[:16], slate)
+            _paper_words(draw, int(width * 0.62), int(height * 0.78), str(board.get("right") or "")[:16], orange)
         return
     if kind == "bars":
-        left = (int(width * 0.22), int(height * 0.42), int(width * 0.42), int(height * 0.72))
-        right = (int(width * 0.52), int(height * 0.30), int(width * 0.74), int(height * 0.72))
-        draw.rounded_rectangle(left, radius=12, fill=orange)
-        draw.rounded_rectangle(right, radius=12, fill=slate)
+        floor = int(height * 0.72)
+        left_h = int(height * 0.22 * progress)
+        right_h = int(height * 0.38 * progress)
+        draw.rounded_rectangle((int(width * 0.22), floor - left_h, int(width * 0.42), floor), radius=14, fill=orange)
+        draw.rounded_rectangle((int(width * 0.54), floor - right_h, int(width * 0.76), floor), radius=14, fill=slate)
+        if progress > 0.4:
+            _paper_words(draw, int(width * 0.22), floor + 8, str(board.get("left") or "")[:14], orange)
+            _paper_words(draw, int(width * 0.54), floor + 8, str(board.get("right") or "")[:14], slate)
         return
-    if kind == "pill":
-        pill = (int(width * 0.18), int(height * 0.42), int(width * 0.82), int(height * 0.52))
-        draw.rounded_rectangle(pill, radius=28, fill=mustard)
-        draw.text((pill[0] + 16, pill[1] + 10), str((board or {}).get("label") or "")[:28], fill=ink)
+    if kind == "line":
+        _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
         return
-    slots = (0.28, 0.52, 0.74)
-    for cut in cuts or []:
-        pose = cut_pose(elapsed, float(cut.get("delay") or 0), bool(cut.get("windup")), bool(cut.get("travel")))
-        if pose["scale"] <= 0:
-            continue
-        slot = slots[min(int(cut.get("slot") or 0), 2)]
-        centre_x = (slot + pose["x"]) * width
-        centre_y = (0.46 + pose["y"]) * height
-        span = min(width, height) * 0.34 * pose["scale"]
-        colour = tuple(int(channel) for channel in (cut.get("ink") or rgb(TOKENS["slate"]))) + (235,)
-        edge = [
-            (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
-            for point in cut.get("points") or []
-        ]
-        if len(edge) >= 3:
-            shadow = [(x + width * 0.015, y + height * 0.015) for x, y in edge]
-            draw.polygon(shadow, fill=(30, 30, 30, 40))
-            draw.polygon(edge, fill=colour)
-        word = str(cut.get("word") or "")
-        if word and pose["scale"] > 0.45:
-            draw.text((centre_x - span * 0.22, centre_y - 6), word[:18], fill=card)
+    if kind == "mark":
+        _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
+        return
+    if progress <= 0.02:
+        return
+    if kind == "card":
+        top = int(height * (-0.2 + 0.32 * progress))
+        rect = (int(width * 0.08), top, int(width * 0.92), top + int(height * 0.16))
+        draw.rounded_rectangle(rect, radius=22, fill=card)
+        badge = int(min(width, height) * 0.07)
+        draw.ellipse((rect[0] + 14, top + 16, rect[0] + 14 + badge, top + 16 + badge), fill=mustard if int(board.get("index") or 0) % 2 == 0 else slate)
+        _paper_words(draw, rect[0] + 14 + badge + 12, top + int(height * 0.05), line, ink)
+        return
+    if kind == "cover":
+        span = int(min(width, height) * 0.46 * (0.25 + 0.75 * progress))
+        left = (width - span) // 2
+        top = int(height * 0.34)
+        draw.rounded_rectangle((left, top, left + span, top + span), radius=24, fill=accent)
+        _paper_words(draw, left + 16, top + span // 3, str(board.get("label") or "")[:22], card)
+        return
+    span = int(width * 0.7 * (0.3 + 0.7 * progress))
+    left = (width - span) // 2
+    top = int(height * 0.62)
+    draw.rounded_rectangle((left, top, left + span, top + int(height * 0.09)), radius=28, fill=mustard)
+    _paper_words(draw, left + 14, top + 8, str(board.get("label") or "")[:28], ink)
 
 
 def paint_paper_purple(image, t: float, parameters=None):
@@ -830,8 +889,16 @@ def paint_paper_purple(image, t: float, parameters=None):
         bool(parameters.get("arc")),
         bool(parameters.get("anticipation")),
     )
-    board = parameters.get("board") or {"kind": "cut"}
-    if not cuts and board.get("kind") == "cut":
+    board = dict(parameters.get("board") or {
+        "kind": "mark",
+        "line": str(parameters.get("subject") or ""),
+        "label": str(parameters.get("subject") or ""),
+        "ink": "#3B6E9C",
+        "full": True,
+    })
+    if board.get("kind") == "cut":
+        board["kind"] = "mark"
+    if board.get("kind") in ("line", "mark") and not cuts:
         return image
     start = float(parameters.get("scene_start") or 0)
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))

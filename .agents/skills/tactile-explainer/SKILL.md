@@ -19,7 +19,11 @@ The look is drawn in code from `tactile_explainer.TOKENS`. The spoken line picks
 | `#1E1E1E` | Ink |
 | `#A39E93` | Words not yet spoken |
 
-`gauge` when the line compares two sides. `bars` when it raises one thing and lowers another. `pill` when the line is a short number. Otherwise one cut piece of the spoken thing.
+`gauge` when the line compares two sides. The needle sweeps in. `bars` when it raises one thing and lowers another. The bars grow. `pill` when the line is a short number. The pill scales in over the speaker.
+
+Other lines take turns: a numbered title card, a coloured cover, a typed line with one paper mark, then one paper mark. Neighbouring lines do not use the same board. The words are not pasted onto a row of paper blobs.
+
+A card, a cover, and a pill leave the speaker visible. A gauge, the bars, a typed line, and a mark fill the frame with cream paper.
 
 Captions on the speaker use the white strip. The words and the times stay as spoken.
 

@@ -97,7 +97,27 @@ def test_a_comparison_is_a_gauge_and_a_number_is_a_pill():
     assert choose_board("enough or too much")["kind"] == "gauge"
     assert choose_board("reduce expenses and increase income")["kind"] == "bars"
     assert choose_board("Save 15 minutes")["kind"] == "pill"
-    assert choose_board("Take your shoes off")["kind"] == "cut"
+    assert choose_board("Take your shoes off", 0)["kind"] == "card"
+    assert choose_board("Take your shoes off", 1)["kind"] == "cover"
+    assert choose_board("Take your shoes off", 2)["kind"] == "line"
+    assert choose_board("Take your shoes off", 3)["kind"] == "mark"
+    assert choose_board("Take your shoes off", 0)["kind"] != choose_board("Leave the plates", 1)["kind"]
+
+
+def test_neighbouring_lines_take_different_boards():
+    from app.services.shortform_pipeline import paper_purple_agent
+    claims = [
+        {"start": 0.2, "end": 2.0, "text": "Take your shoes off"},
+        {"start": 2.2, "end": 4.0, "text": "Leave the plates in the sink"},
+        {"start": 4.2, "end": 6.0, "text": "The door stays shut"},
+        {"start": 6.2, "end": 8.0, "text": "Wipe the mat"},
+    ]
+    kept, _report = paper_purple_agent(SimpleNamespace(), [], {"lines": []}, ["paper_purple"], True, claims)
+    kinds = [item.parameters["board"]["kind"] for item in kept]
+    assert kinds == ["card", "cover", "line", "mark"]
+    assert kept[2].parameters["cuts"] and len(kept[2].parameters["cuts"]) == 1
+    assert kept[0].parameters["board"]["full"] is False
+    assert kept[2].parameters["board"]["full"] is True
 
 
 def test_paper_cut_is_built_from_the_spoken_line():
@@ -119,7 +139,7 @@ def test_paper_cut_is_built_from_the_spoken_line():
     assert len(scenes) >= 1
     assert report["paper_purple"]["scenes"] == len(scenes)
     assert scenes[0].parameters["subject"] == "medical"
-    assert scenes[0].parameters["cuts"][0]["word"] == "medical"
+    assert scenes[0].parameters["cuts"] == []
     assert outline("shoes") != outline("plates")
     assert cut_layers("shoes off")[0]["word"] == "shoes"
     assert cut_pose(0.0)["scale"] < 0.2
@@ -127,7 +147,7 @@ def test_paper_cut_is_built_from_the_spoken_line():
     assert captions[0].text == "The medical bill grows"
     assert captions[0].style.font_family == "Special Elite"
     assert captions[0].style.background_color == "#FFFFFF"
-    assert scenes[0].parameters["board"]["kind"] == "cut"
+    assert scenes[0].parameters["board"]["kind"] == "card"
 
 
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():
