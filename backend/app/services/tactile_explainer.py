@@ -76,7 +76,7 @@ def spoken_sentence(captions, start: float, end: float, fallback: str = "") -> s
     return best or " ".join(str(fallback or "").split())
 
 
-BOARD_KINDS = {"card", "pill", "line", "gauge", "bars", "choice"}
+BOARD_KINDS = {"speaker", "card", "pill", "line", "gauge", "bars", "choice"}
 
 
 def board_prompt(lines: list) -> str:
@@ -156,6 +156,38 @@ def parse_boards(text: str, lines: list) -> dict:
         if board is not None:
             found[index] = board
     return found
+
+
+def story_prompt(lines: list) -> str:
+    """Ask Gemini for one plan of the whole talk. A greeting stays on the speaker."""
+    rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
+    return (
+        "Plan the pictures for this whole talk before you answer. "
+        "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
+        "A greeting, a filler, and a repeated idea get kind speaker and no picture. "
+        "Keep the speaker, then a comparison or a chart, then return to the speaker. "
+        "The two sides of the argument keep the same words whenever they return. "
+        "Kinds: speaker, card, pill, line, gauge, bars, choice. "
+        "left, right, and label are short copies from that same line, or empty. Do not invent words. "
+        'Reply with JSON only: {"boards":[{"id":0,"kind":"speaker","left":"","right":"","label":""}]}\n\n'
+        "Lines:\n" + "\n".join(rows)
+    )
+
+
+def story_boards(lines: list) -> dict:
+    """Gemini names the boards for the whole talk. A missing reply leaves the speaker."""
+    from app.services.editorial_planner import gemini_json
+
+    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
+    if not lines:
+        return {}
+    try:
+        data = gemini_json(story_prompt(lines), timeout=90)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return parse_boards(json.dumps(data), lines)
 
 
 def boards_from_model(lines: list) -> dict:

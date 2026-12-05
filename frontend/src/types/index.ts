@@ -100,6 +100,7 @@ export interface ProjectSettings {
   domain_profile?: ProjectDomain;
   caption_overlay?: boolean;
   overlay_styles?: string[];
+  picture_plan?: 'story' | 'caption';
   overlay_choice_made?: boolean;
   overlay_product_note?: string;
 }

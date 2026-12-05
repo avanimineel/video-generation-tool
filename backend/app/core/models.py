@@ -125,6 +125,7 @@ class ProjectSettings(BaseModel):
     domain_profile: str = "general"
     caption_overlay: bool = True
     overlay_styles: List[str] = Field(default_factory=list)
+    picture_plan: str = "story"
     overlay_choice_made: bool = False
     overlay_product_note: str = ""
     punch_scale: float = 1.12

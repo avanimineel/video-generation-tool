@@ -452,11 +452,33 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
     return graphics, counts
 
 
+def picture_plan(state) -> str:
+    """Story reads the whole talk. Caption names one board per line."""
+    plan = str(getattr(getattr(state, "settings", None), "picture_plan", "") or "story").strip().lower()
+    return plan if plan in ("story", "caption") else "story"
+
+
+def _caption_lines(state) -> list:
+    rows = []
+    for caption in getattr(state, "captions", None) or []:
+        text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "").strip()
+        text = " ".join(text.split())
+        if not text:
+            continue
+        rows.append({
+            "text": text,
+            "start": float(getattr(caption, "start", 0) or 0),
+            "end": float(getattr(caption, "end", 0) or 0),
+        })
+    return rows
+
+
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """Build one paper cut per spoken thing. The outline is computed here, not stored."""
+    """Build paper boards from the selected plan. Story uses Gemini. Caption uses the local model."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
-    from app.services.tactile_explainer import boards_from_model, spoken_sentence
+    from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_boards
+    plan = picture_plan(state)
     kept = [
         graphic for graphic in (graphics or [])
         if not (
@@ -494,11 +516,16 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             continue
         seen.add(key)
         pending.append({"moment": moment, "text": text})
-    chosen_boards = boards_from_model([{"text": item["text"]} for item in pending])
+    if plan == "story":
+        talk = _caption_lines(state)
+        chosen_boards = story_boards(talk)
+        pending = [{"moment": {"start": line["start"], "end": line["end"], "text": line["text"]}, "text": line["text"]} for line in talk]
+    else:
+        chosen_boards = boards_from_model([{"text": item["text"]} for item in pending])
     for index, item in enumerate(pending):
         moment = item["moment"]
         board = chosen_boards.get(index)
-        if not board:
+        if not board or board.get("kind") == "speaker":
             continue
         layers = []
         start = float(moment.get("start") or 0)
@@ -527,10 +554,11 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
                 "scene_end": round(end, 2),
                 "fps_step": 12,
                 "motion_curve": "ease_out",
+                "picture_plan": plan,
             },
         ))
         last_end = end
-    return kept + placed, {"status": "cut", "scenes": len(placed), "badges": 0, "cast_scenes": len(placed)}
+    return kept + placed, {"status": plan, "scenes": len(placed), "badges": 0, "cast_scenes": len(placed)}
 
 
 def motion_agent(graphics):

@@ -174,13 +174,14 @@ export const App: React.FC = () => {
     }
   };
 
-  const startWithOverlays = async (styles: string[], note: string) => {
+  const startWithOverlays = async (styles: string[], note: string, plan: 'story' | 'caption') => {
     if (!project?.id || isAutoProducing) return;
     const next = {
       ...project,
       settings: {
         ...project.settings,
         overlay_styles: styles,
+        picture_plan: plan,
         overlay_choice_made: true,
         overlay_product_note: note,
       },
@@ -1560,10 +1561,11 @@ export const App: React.FC = () => {
         domain={project.settings?.domain_profile}
         initialStyles={project.settings?.overlay_styles || []}
         initialNote={project.settings?.overlay_product_note || ''}
+        initialPlan={project.settings?.picture_plan === 'caption' ? 'caption' : 'story'}
         choiceMade={Boolean(project.settings?.overlay_choice_made)}
         busy={isAutoProducing}
         onClose={() => setOverlayChooserOpen(false)}
-        onStart={(styles, note) => { void startWithOverlays(styles, note); }}
+        onStart={(styles, note, plan) => { void startWithOverlays(styles, note, plan); }}
       />
       {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} />}
 

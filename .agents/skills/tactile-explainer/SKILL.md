@@ -19,7 +19,7 @@ The look is drawn in code from `tactile_explainer.TOKENS`. The spoken line picks
 | `#1E1E1E` | Ink |
 | `#A39E93` | Words not yet spoken |
 
-The local model names the board for each caption. The code does not decide that a word such as enough, or, or income becomes a chart. It draws the kind the model named, and only when every label is copied from that caption. No reply leaves the speaker with no board.
+The studio choice `picture_plan` selects the plan. `story` sends every caption to the editorial Gemini model in one pass. It groups one idea, leaves a greeting on the speaker, and orders a comparison or a chart before the speaker returns. `caption` asks the local Qwen model to name one board per line. The code does not decide that a word becomes a chart. It draws the kind the selected model named, and only when every label is copied from that caption. No reply leaves the speaker with no board.
 
 The painter can draw `card`, `pill`, `line`, `gauge`, `bars`, and `choice`. A card and a pill leave the speaker visible. A gauge, the bars, a choice, and a line fill the frame with cream paper.
 

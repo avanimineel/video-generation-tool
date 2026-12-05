@@ -92,6 +92,27 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
+def test_a_story_drops_a_greeting_and_keeps_one_chart(monkeypatch):
+    from app.services.shortform_pipeline import paper_purple_agent
+    hello = _caption(0.2, 1.2, "Hello there")
+    enough = _caption(2.0, 5.0, "This book helps me discover what's enough for me")
+    state = SimpleNamespace(captions=[hello, enough], settings=SimpleNamespace(picture_plan="story"))
+
+    def fake_story(lines):
+        assert [line["text"] for line in lines] == ["Hello there", "This book helps me discover what's enough for me"]
+        return {
+            0: {"kind": "speaker", "left": "", "right": "", "label": "", "line": lines[0]["text"], "index": 0, "full": False, "ink": "#3B6E9C"},
+            1: {"kind": "gauge", "left": "", "right": "", "label": "enough", "line": lines[1]["text"], "index": 1, "full": True, "ink": "#E5B83B"},
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.story_boards", fake_story)
+    kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, [{"start": 0.2, "end": 1.0, "text": "hello"}])
+    assert report["status"] == "story"
+    assert len(kept) == 1
+    assert kept[0].parameters["board"]["kind"] == "gauge"
+    assert kept[0].start == 2.0
+
+
 def test_a_board_is_kept_only_when_the_model_copies_the_line():
     from app.services.tactile_explainer import board_from_reply, parse_boards
     sentence = "This book helps me discover what's enough for me"
@@ -110,7 +131,7 @@ def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
     from app.services.shortform_pipeline import paper_purple_agent
     enough = _caption(15.5, 17.8, "This book helps me discover what's enough for me")
     money = _caption(22.2, 26.5, "can reduce our expenses and increase your passive income")
-    state = SimpleNamespace(captions=[enough, money])
+    state = SimpleNamespace(captions=[enough, money], settings=SimpleNamespace(picture_plan="caption"))
     claims = [
         {"start": 15.7, "end": 17.1, "text": "book"},
         {"start": 22.4, "end": 24.0, "text": "expenses"},
@@ -143,7 +164,7 @@ def test_paper_cut_is_built_from_the_spoken_line():
         captions=captions,
         graphics=[],
         duration_seconds=8,
-        settings=SimpleNamespace(domain_profile="medical", overlay_product_note=""),
+        settings=SimpleNamespace(domain_profile="medical", overlay_product_note="", picture_plan="caption"),
         ai_ingestion={},
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
