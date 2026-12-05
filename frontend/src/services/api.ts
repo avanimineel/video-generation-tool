@@ -554,6 +554,17 @@ export const api = {
     return `${API_BASE}/media/${projectId}/download-mp4?subtitles_only=${subtitlesOnly}${saved}`;
   },
 
+  async saveStoryline(projectId: string, body: { action: 'update' | 'retry'; story?: string; why?: string; beats?: Array<Record<string, unknown>> }): Promise<ProjectState> {
+    const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/storyline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The story line could not be saved.');
+    return data as ProjectState;
+  },
+
   async getOverlayStyles(domain: string = 'general'): Promise<{ domain: string; styles: { id: string; label: string; detail: string; recommended: boolean }[]; recommended: string[]; preset?: { styles?: string[] }; looks?: { id: string; label: string; detail: string; primary: string; styles: string[]; fits: boolean }[]; finishes?: { id: string; label: string; detail: string; style: string; kind: 'frame' | 'hit'; fits: boolean }[]; default_look?: string; default_finish?: string }> {
     const res = await fetch(`${API_BASE}/projects/overlay-styles?domain=${encodeURIComponent(domain)}`);
     if (!res.ok) return { domain, styles: [], recommended: [] };

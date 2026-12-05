@@ -101,16 +101,23 @@ def test_a_story_drops_a_greeting_and_keeps_one_chart(monkeypatch):
     def fake_story(lines):
         assert [line["text"] for line in lines] == ["Hello there", "This book helps me discover what's enough for me"]
         return {
-            0: {"kind": "speaker", "left": "", "right": "", "label": "", "line": lines[0]["text"], "index": 0, "full": False, "ink": "#3B6E9C"},
-            1: {"kind": "gauge", "left": "", "right": "", "label": "enough", "line": lines[1]["text"], "index": 1, "full": True, "ink": "#E5B83B"},
+            "story": "Enough is the point of the talk.",
+            "why": "The greeting stays on the speaker, then the gauge.",
+            "boards": {
+                0: {"kind": "speaker", "left": "", "right": "", "label": "", "reason": "A greeting stays on the speaker.", "line": lines[0]["text"], "index": 0, "full": False, "ink": "#3B6E9C"},
+                1: {"kind": "gauge", "left": "", "right": "", "label": "enough", "reason": "The line is about enough.", "line": lines[1]["text"], "index": 1, "full": True, "ink": "#E5B83B"},
+            },
         }
 
-    monkeypatch.setattr("app.services.tactile_explainer.story_boards", fake_story)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_story)
     kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, [{"start": 0.2, "end": 1.0, "text": "hello"}])
     assert report["status"] == "story"
     assert len(kept) == 1
     assert kept[0].parameters["board"]["kind"] == "gauge"
     assert kept[0].start == 2.0
+    assert state.ai_ingestion["storyline"]["story"] == "Enough is the point of the talk."
+    assert state.ai_ingestion["storyline"]["beats"][0]["kind"] == "speaker"
+    assert "greeting" in state.ai_ingestion["storyline"]["beats"][0]["reason"]
 
 
 def test_a_board_is_kept_only_when_the_model_copies_the_line():
@@ -120,11 +127,27 @@ def test_a_board_is_kept_only_when_the_model_copies_the_line():
     assert board_from_reply({"kind": "gauge", "label": "wallet"}, sentence)["label"] == ""
     assert board_from_reply({"kind": "house", "label": "book"}, sentence) is None
     lines = [{"text": sentence}, {"text": "reduce expenses and increase income"}]
-    reply = '{"boards":[{"id":0,"kind":"gauge","left":"","right":"","label":"enough"},{"id":1,"kind":"bars","left":"expenses","right":"income","label":"expenses"}]}'
+    reply = '{"story":"Enough against income.","why":"The meter comes first.","boards":[{"id":0,"kind":"gauge","left":"","right":"","label":"enough","reason":"The line is about enough."},{"id":1,"kind":"bars","left":"expenses","right":"income","label":"expenses","reason":"The line names two amounts."}]}'
     found = parse_boards(reply, lines)
     assert found[0]["kind"] == "gauge"
+    assert found[0]["reason"] == "The line is about enough."
     assert found[1]["left"] == "expenses"
     assert found[1]["full"] is True
+
+
+def test_an_edited_story_replaces_the_paper_board():
+    from app.services.shortform_pipeline import place_storyline, storyline_document
+    document = storyline_document("story", "Money or life.", "The choice follows the greeting.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "kind": "speaker", "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "which one would you choose", "kind": "choice", "left": "money", "right": "life", "reason": "The line names two sides."},
+    ])
+    old = SimpleNamespace(id="old", template_id="look_effect", parameters={"effect": "paper_purple"})
+    other = SimpleNamespace(id="keep", template_id="youtube_insert", parameters={})
+    kept, count = place_storyline([old, other], document)
+    assert count == 1
+    assert [item.id for item in kept][0] == "keep"
+    assert kept[1].parameters["board"]["kind"] == "choice"
+    assert kept[1].parameters["board"]["reason"].startswith("The line names")
 
 
 def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):

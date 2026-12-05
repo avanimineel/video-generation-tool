@@ -88,7 +88,8 @@ def board_prompt(lines: list) -> str:
         "card keeps the speaker. pill is a short claim on the speaker. "
         "line types the line on cream paper. gauge is a meter. bars are two amounts. "
         "choice is two sides named in the line. "
-        'Reply with JSON only: {"kind":"card","left":"","right":"","label":""}\n\n'
+        "reason is one short sentence saying why this picture. "
+        'Reply with JSON only: {"kind":"card","left":"","right":"","label":"","reason":""}\n\n'
         f"Line: {text}"
     )
 
@@ -115,11 +116,13 @@ def board_from_reply(raw, sentence: str, index: int = 0) -> dict | None:
     left = _copied(raw.get("left"), sentence)
     right = _copied(raw.get("right"), sentence)
     label = _copied(raw.get("label"), sentence)
+    reason = " ".join(str(raw.get("reason") or "").split())[:280]
     return {
         "kind": kind,
         "left": left,
         "right": right,
         "label": label,
+        "reason": reason,
         "line": sentence,
         "index": int(index or 0),
         "full": kind in FULL_BOARDS,
@@ -169,25 +172,40 @@ def story_prompt(lines: list) -> str:
         "The two sides of the argument keep the same words whenever they return. "
         "Kinds: speaker, card, pill, line, gauge, bars, choice. "
         "left, right, and label are short copies from that same line, or empty. Do not invent words. "
-        'Reply with JSON only: {"boards":[{"id":0,"kind":"speaker","left":"","right":"","label":""}]}\n\n'
+        "story is one sentence for the whole talk. why is one sentence for this order. "
+        "reason is one sentence for that line. "
+        'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"kind":"speaker","left":"","right":"","label":"","reason":""}]}\n\n'
         "Lines:\n" + "\n".join(rows)
     )
 
 
-def story_boards(lines: list) -> dict:
-    """Gemini names the boards for the whole talk. A missing reply leaves the speaker."""
+def _brief(value, limit: int = 400) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def story_plan(lines: list) -> dict:
+    """Gemini names the boards for the whole talk and says why. A missing reply leaves the speaker."""
     from app.services.editorial_planner import gemini_json
 
     lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
-    if not lines:
-        return {}
-    try:
-        data = gemini_json(story_prompt(lines), timeout=90)
-    except Exception:
-        return {}
+    data = {}
+    if lines:
+        try:
+            data = gemini_json(story_prompt(lines), timeout=90)
+        except Exception:
+            data = {}
     if not isinstance(data, dict):
-        return {}
-    return parse_boards(json.dumps(data), lines)
+        data = {}
+    return {
+        "story": _brief(data.get("story")),
+        "why": _brief(data.get("why")),
+        "boards": parse_boards(json.dumps(data), lines) if data else {},
+    }
+
+
+def story_boards(lines: list) -> dict:
+    """The boards from one story plan."""
+    return story_plan(lines).get("boards") or {}
 
 
 def boards_from_model(lines: list) -> dict:
