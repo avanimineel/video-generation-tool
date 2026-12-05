@@ -26,10 +26,11 @@ interface OverlayChooserProps {
   domain?: string;
   initialStyles: string[];
   initialNote: string;
+  initialPlan?: 'story' | 'caption';
   choiceMade: boolean;
   busy?: boolean;
   onClose: () => void;
-  onStart: (styles: string[], note: string) => void;
+  onStart: (styles: string[], note: string, plan: 'story' | 'caption') => void;
 }
 
 export const OverlayChooser: React.FC<OverlayChooserProps> = ({
@@ -37,6 +38,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
   domain,
   initialStyles,
   initialNote,
+  initialPlan = 'story',
   choiceMade,
   busy = false,
   onClose,
@@ -46,6 +48,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
   const [finishes, setFinishes] = useState<FinishOption[]>([]);
   const [lookId, setLookId] = useState('');
   const [finishId, setFinishId] = useState('');
+  const [plan, setPlan] = useState<'story' | 'caption'>(initialPlan === 'caption' ? 'caption' : 'story');
   const domainName = domainLabel(domain as ProjectDomain);
 
   useEffect(() => {
@@ -66,9 +69,10 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
       const fromFinish = finishRows.find((finish) => saved.includes(finish.style) && !packageStyles.has(finish.style));
       setLookId(nextLook);
       setFinishId(fromFinish?.id || (!choiceMade ? payload.default_finish || '' : ''));
+      setPlan(initialPlan === 'caption' ? 'caption' : 'story');
     });
     return () => { stop = true; };
-  }, [open, domain, choiceMade, initialStyles]);
+  }, [open, domain, choiceMade, initialStyles, initialPlan]);
 
   if (!open) return null;
 
@@ -79,7 +83,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
     const selected = [...(look?.styles || [])];
     const finish = finishes.find((row) => row.id === finishId);
     if (finish && !selected.includes(finish.style)) selected.push(finish.style);
-    onStart(selected, initialNote);
+    onStart(selected, initialNote, plan);
   };
 
   return (
@@ -96,6 +100,25 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
             <X className="h-4 w-4" />
           </button>
         </div>
+        <fieldset className="px-5 py-3 border-b border-neutral-200">
+          <legend className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 mb-2">Pictures</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className={`flex gap-3 p-3 rounded-lg border cursor-pointer ${plan === 'story' ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
+              <input type="radio" name="picture-plan" className="mt-1" checked={plan === 'story'} onChange={() => setPlan('story')} />
+              <span>
+                <span className="text-sm font-semibold">Story line</span>
+                <span className="block text-xs text-neutral-600 mt-1">One plan for the whole talk. Greetings stay on the speaker. A comparison or a chart follows, then the speaker returns.</span>
+              </span>
+            </label>
+            <label className={`flex gap-3 p-3 rounded-lg border cursor-pointer ${plan === 'caption' ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
+              <input type="radio" name="picture-plan" className="mt-1" checked={plan === 'caption'} onChange={() => setPlan('caption')} />
+              <span>
+                <span className="text-sm font-semibold">Each caption</span>
+                <span className="block text-xs text-neutral-600 mt-1">One picture for each spoken line. The local model names that picture on its own.</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
         <div className="grid grid-cols-1 md:grid-cols-[1.3fr_0.9fr] min-h-0 overflow-y-auto">
           <fieldset className="px-5 py-4 space-y-2 border-b md:border-b-0 md:border-r border-neutral-200">
             <legend className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 mb-2">Look</legend>
@@ -141,7 +164,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
           </fieldset>
         </div>
         <div className="px-5 py-3 border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
-          <p className="text-xs text-neutral-500 min-w-0 truncate">{look ? look.label : 'Choose a look'}{finishId ? ` · ${finishes.find((row) => row.id === finishId)?.label}` : ''}</p>
+          <p className="text-xs text-neutral-500 min-w-0 truncate">{plan === 'story' ? 'Story line' : 'Each caption'} · {look ? look.label : 'Choose a look'}{finishId ? ` · ${finishes.find((row) => row.id === finishId)?.label}` : ''}</p>
           <div className="flex gap-2 shrink-0">
             <button type="button" onClick={onClose} className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-200 bg-white hover:bg-neutral-50">
               Cancel

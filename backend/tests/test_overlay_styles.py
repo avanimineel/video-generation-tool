@@ -97,30 +97,15 @@ def test_each_selected_look_is_its_own_overlay():
     assert {item.parameters["effect"] for item in kept} == {"camera"}
 
 
-def test_paper_purple_draws_the_spoken_thing_and_keeps_evidence():
-    from app.services.overlay_styles import apply_paper_purple_captions
-    style = SimpleNamespace(
-        font_family="Montserrat", font_weight="700", text_color="#FFFFFF",
-        highlight_active_color="", highlight_past_color="", highlight_future_color="",
-        has_highlight=False, highlight_bounce=True, highlight_scale=1.08, animation_type="pop",
-        has_background=True, background_color="#000000", background_opacity=0.7, corner_radius=16,
-        padding_x=8, padding_y=4, outline_width=2, has_shadow=True, shadow_blur=4,
-        is_uppercase=True, max_lines=1, contrast_block_mode="pill", letter_spacing=1,
-    )
-    caption = SimpleNamespace(style=style, text="The medical bill grows", translated_text="The medical bill grows")
-    state = SimpleNamespace(captions=[caption])
-    assert apply_paper_purple_captions(state, ["paper_purple"], True) == 1
-    assert caption.text == "The medical bill grows"
-    assert style.font_family == "Special Elite"
-    assert style.text_color == "#4F4947"
-    assert style.highlight_future_color == "#C3BCB8"
-    assert style.highlight_bounce is False
-    assert style.contrast_block_mode == "paper_purple"
-    illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="illustration", asset=SimpleNamespace())
-    evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="evidence", asset=SimpleNamespace())
-    constrain_decisions([illustrated, evidence], ["paper_purple"], True)
+def test_paper_cut_skips_network_pictures_and_keeps_evidence():
+    from app.services.paper_cut_motion import PAPER_CUT_LINE
+    illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="shoes at the door", visual_role="illustration", asset=SimpleNamespace())
+    video = SimpleNamespace(strategy="BROLL_VIDEO", intervene=True, rationale="welcome mat", visual_role="illustration", asset=SimpleNamespace())
+    evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="named fact", visual_role="evidence", asset=SimpleNamespace())
+    constrain_decisions([illustrated, video, evidence], ["paper_purple"], True)
     assert illustrated.strategy == "NO_INTERVENTION"
-    assert illustrated.intervene is False
+    assert illustrated.rationale == PAPER_CUT_LINE
+    assert video.strategy == "NO_INTERVENTION"
     assert evidence.strategy == "STOCK_IMAGE"
 
 
@@ -132,22 +117,12 @@ def test_a_look_paints_onto_the_frame():
     craft = Image.new("RGB", (120, 180), (8, 8, 8))
     paint_look_effect(craft, "paper_craft", 1.0)
     assert craft.getpixel((40, 80)) != (8, 8, 8)
-    paper = Image.new("RGB", (120, 180), (8, 8, 8))
-    paint_look_effect(paper, "paper_purple", 0.4, {"subject": "bill", "badge": False})
-    corner = paper.getpixel((2, 2))
-    assert corner[0] > 180 and corner[1] > 170
-    samples = [paper.getpixel((x, y)) for x in range(0, 120, 6) for y in range(40, 140, 8)]
-    assert any(pixel[2] > pixel[0] and pixel[2] > 140 for pixel in samples)
-    people = Image.new("RGB", (160, 240), (8, 8, 8))
-    paint_look_effect(people, "paper_purple", 0.4, {
-        "subject": "house",
-        "place": "house",
-        "cast": [{"style": "elder", "action": "walk"}, {"style": "woman", "action": "offer"}],
-        "props": ["chair"],
-        "badge": False,
-    })
-    figure = [people.getpixel((x, y)) for x in range(30, 140, 4) for y in range(60, 200, 6)]
-    assert any(pixel[2] > pixel[0] + 40 and pixel[2] > 160 for pixel in figure)
+    early = Image.new("RGB", (160, 240), (8, 8, 8))
+    late = Image.new("RGB", (160, 240), (8, 8, 8))
+    paint_look_effect(early, "paper_purple", 0.0, {"subject": "shoes", "scene_start": 0, "cuts": []})
+    paint_look_effect(late, "paper_purple", 0.5, {"subject": "shoes", "scene_start": 0})
+    assert early.getpixel((4, 4)) == (245, 240, 230)
+    assert late.getpixel((80, 112)) != early.getpixel((80, 112))
 
 
 def test_a_move_arrives_on_an_ease_out_and_then_holds():

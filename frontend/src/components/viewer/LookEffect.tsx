@@ -5,11 +5,22 @@ interface PaperCast {
   action?: string;
 }
 
+interface PaperCut {
+  word?: string;
+  points?: number[][];
+  ink?: number[];
+  delay?: number;
+  windup?: boolean;
+  travel?: boolean;
+  slot?: number;
+}
+
 interface LookEffectProps {
   effect: string;
   width: number;
   height: number;
   time: number;
+  start?: number;
   subject?: string;
   badge?: boolean;
   place?: string;
@@ -17,37 +28,27 @@ interface LookEffectProps {
   setting?: string;
   cast?: PaperCast[];
   props?: string[];
+  cuts?: PaperCut[];
+  board?: { kind?: string; label?: string; left?: string; right?: string; line?: string; index?: number; ink?: string; full?: boolean };
 }
 
 const BITS = [0.08, 0.17, 0.29, 0.41, 0.53, 0.66, 0.74, 0.88, 0.13, 0.37, 0.61, 0.82];
 
-function PaperPerson({ style, action, left, foot, tall }: { style: string; action: string; left: number; foot: number; tall: number }) {
-  const height = style === 'girl' || style === 'boy' ? tall * 0.72 : style === 'elder' ? tall * 0.86 : tall;
-  const body = style === 'woman' || style === 'girl' ? '#BFE3DC' : '#9060DE';
-  const hair = style === 'elder' ? '#FFFCF8' : '#9060DE';
-  const head = height * 0.22;
-  return (
-    <div style={{ position: 'absolute', left, bottom: foot, width: height * 0.46, height }}>
-      <div style={{ position: 'absolute', left: '28%', top: 0, width: head, height: head, borderRadius: '50%', background: '#F5DCB8', boxShadow: `0 ${-head * 0.35}px 0 ${head * 0.15}px ${hair}` }} />
-      <div style={{ position: 'absolute', left: '18%', top: head * 0.85, width: '64%', height: height * 0.38, borderRadius: 8, background: body }} />
-      {action === 'wave' && <div style={{ position: 'absolute', right: -height * 0.08, top: head * 0.2, width: height * 0.08, height: height * 0.28, borderRadius: 6, background: body, transform: 'rotate(-28deg)' }} />}
-      {action === 'offer' && <div style={{ position: 'absolute', left: -height * 0.12, top: head, width: height * 0.28, height: height * 0.08, borderRadius: 6, background: body }} />}
-      {action === 'pray' && <div style={{ position: 'absolute', left: '40%', top: head * 1.1, width: height * 0.1, height: height * 0.16, borderRadius: 6, background: body }} />}
-      {action === 'walk' ? (
-        <div style={{ position: 'absolute', left: '22%', top: height * 0.55, width: '56%', height: height * 0.4, background: body, clipPath: 'polygon(20% 0, 40% 0, 70% 100%, 10% 100%)' }} />
-      ) : action === 'sit' ? (
-        <div style={{ position: 'absolute', left: '8%', top: height * 0.62, width: '84%', height: height * 0.12, borderRadius: 6, background: body }} />
-      ) : (
-        <>
-          <div style={{ position: 'absolute', left: '28%', top: height * 0.58, width: '14%', height: height * 0.4, background: body }} />
-          <div style={{ position: 'absolute', left: '56%', top: height * 0.58, width: '14%', height: height * 0.4, background: body }} />
-        </>
-      )}
-    </div>
-  );
+
+function boardProgress(elapsed: number) {
+  const step = Math.floor(Math.max(0, elapsed) * 12) / 12;
+  const raw = Math.min(1, step / 0.45);
+  return 1 - (1 - raw) ** 3;
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [] }) => {
+function shownLine(text: string, progress: number) {
+  const words = (text || '').split(/\s+/).filter(Boolean);
+  if (!words.length || progress <= 0) return '';
+  const count = Math.max(1, Math.ceil(Math.min(1, progress) * words.length));
+  return words.slice(0, count).join(' ');
+}
+
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, subject = '', badge = false, place = '', action = '', setting = '', cast = [], props = [], cuts = [], board }) => {
   const box: React.CSSProperties = {
     position: 'absolute',
     inset: 0,
@@ -193,29 +194,65 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
     );
   }
   if (effect === 'paper_purple') {
-    const drift = Math.sin(time * 0.8) * width * 0.012;
-    if (badge) {
-      return (
-        <div style={box}>
-          <div style={{ position: 'absolute', left: width * 0.08, top: height * 0.86, width: width * 0.18, height: height * 0.08, borderRadius: 10, background: '#9060DE', boxShadow: '4px 4px 0 rgba(79,73,71,0.18)' }} />
-          <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.875, width: 12, height: 12, borderRadius: '50%', background: '#BFE3DC' }} />
-        </div>
-      );
-    }
-    const label = subject || 'A paper scene';
-    const where = setting || place || '';
-    const doing = action || (cast && cast[0] && cast[0].action) || '';
-    const things = (props || []).filter(Boolean).slice(0, 3).join(', ');
+    const kind = board?.kind === 'cut' || !board?.kind ? 'mark' : board.kind;
+    const progress = boardProgress(time - start);
+    const cream = '#F5F0E6';
+    const accent = board?.ink || '#3B6E9C';
+    const phrase = shownLine(board?.line || board?.label || subject, progress);
+    const full = kind === 'gauge' || kind === 'bars' || kind === 'line' || kind === 'mark' || kind === 'choice';
+    const specks = [[0.04, 0.04, '#3B6E9C'], [0.9, 0.04, '#E5B83B'], [0.9, 0.9, '#D97A36'], [0.04, 0.9, '#A39E93']];
+    const mark = (cuts[0] && cuts[0].points && cuts[0].points.length >= 3) ? cuts[0] : null;
+    const span = Math.min(width, height) * 0.34 * (0.2 + 0.8 * progress);
+    const polygon = mark ? (mark.points || []).map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ') : '';
     return (
-      <div style={{ ...box, background: '#F5EFEC' }}>
-        <div style={{ position: 'absolute', left: 0, top: height * 0.78, width, height: height * 0.22, background: '#E6E5EB' }} />
-        <div style={{ position: 'absolute', left: width * 0.16 + drift, top: height * 0.18, width: width * 0.68, minHeight: height * 0.28, background: '#FFFCF8', border: '8px solid #9060DE', borderRadius: 16, boxShadow: '8px 10px 0 rgba(79,73,71,0.16)', padding: 12, color: '#4F4947' }}>
-          <div style={{ fontFamily: '"Special Elite", serif', fontSize: Math.max(14, width * 0.045), lineHeight: 1.25 }}>{label}</div>
-          {doing && <div style={{ marginTop: 6, fontSize: Math.max(12, width * 0.034) }}>{doing}</div>}
-          {where && <div style={{ marginTop: 4, fontSize: Math.max(12, width * 0.032), color: '#9060DE' }}>{where}</div>}
-          {things && <div style={{ marginTop: 4, fontSize: Math.max(11, width * 0.03) }}>{things}</div>}
-        </div>
-        {doing && <PaperPerson style="person" action="stand" left={width * 0.58 + drift} foot={height * 0.16} tall={height * 0.36} />}
+      <div style={{ ...box, background: full ? cream : 'transparent' }}>
+        {full && progress > 0.15 && specks.map((speck, index) => (
+          <div key={index} style={{ position: 'absolute', left: width * Number(speck[0]), top: height * Number(speck[1]), width: Math.max(6, Math.min(width, height) * 0.035 * progress), height: Math.max(6, Math.min(width, height) * 0.035 * progress), background: String(speck[2]) }} />
+        ))}
+        {full && (
+          <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.14, width: width * 0.8, color: '#1E1E1E', fontFamily: 'Courier New, monospace', fontSize: Math.max(16, width * 0.045), lineHeight: 1.35 }}>{phrase}</div>
+        )}
+        {kind === 'gauge' && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.16, top: height * 0.34, width: width * 0.68, height: width * 0.34, borderTopLeftRadius: width, borderTopRightRadius: width, background: 'linear-gradient(90deg, #3B6E9C 0 33%, #E5B83B 33% 66%, #D97A36 66% 100%)', transform: `scaleY(${0.2 + 0.8 * progress})`, transformOrigin: 'bottom center' }} />
+            <div style={{ position: 'absolute', left: width * 0.38, top: height * 0.3, width: width * 0.24, textAlign: 'center', color: '#E5B83B', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{board?.label}</div>
+            <div style={{ position: 'absolute', left: width * 0.48, top: height * 0.5, width: 4, height: height * 0.18, background: '#1E1E1E', transformOrigin: 'bottom center', transform: `rotate(${-90 + 90 * progress}deg)` }} />
+            <div style={{ position: 'absolute', left: width * 0.12, top: height * 0.78, color: '#3B6E9C', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.left : ''}</div>
+            <div style={{ position: 'absolute', left: width * 0.62, top: height * 0.78, color: '#D97A36', fontSize: Math.max(12, width * 0.035), fontWeight: 800 }}>{progress > 0.35 ? board?.right : ''}</div>
+          </>
+        )}
+        {kind === 'bars' && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.22, bottom: height * 0.28, width: width * 0.2, height: height * 0.22 * progress, borderRadius: 14, background: '#D97A36' }} />
+            <div style={{ position: 'absolute', left: width * 0.54, bottom: height * 0.28, width: width * 0.22, height: height * 0.38 * progress, borderRadius: 14, background: '#3B6E9C' }} />
+            <div style={{ position: 'absolute', left: width * 0.22, top: height * 0.74, color: '#D97A36', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{progress > 0.4 ? board?.left : ''}</div>
+            <div style={{ position: 'absolute', left: width * 0.54, top: height * 0.74, color: '#3B6E9C', fontWeight: 800, fontSize: Math.max(12, width * 0.032) }}>{progress > 0.4 ? board?.right : ''}</div>
+          </>
+        )}
+        {kind === 'mark' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - span / 2, top: height * (0.58 - 0.06 * progress) - span / 2, width: span, height: span, background: accent, clipPath: polygon ? `polygon(${polygon})` : undefined, borderRadius: polygon ? 0 : '46% 54% 48% 52%', boxShadow: '8px 10px 0 rgba(30,30,30,0.18)' }} />
+        )}
+        {kind === 'line' && progress > 0.35 && (
+          <div style={{ position: 'absolute', left: width * 0.14, top: height * 0.62, width: width * 0.72, minHeight: height * 0.09, borderRadius: 28, background: '#D97A36', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 0.5, textAlign: 'center', padding: '8px 12px', fontSize: Math.max(13, width * 0.032) }}>{board?.label}</div>
+        )}
+        {kind === 'choice' && progress > 0.2 && (
+          <>
+            <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.46, width: width * 0.36, minHeight: height * 0.16, borderRadius: 16, background: '#FFFFFF', color: '#3B6E9C', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 12, fontWeight: 800, fontSize: Math.max(14, width * 0.035) }}>{board?.left}</div>
+            <div style={{ position: 'absolute', left: width * 0.54, top: height * 0.46, width: width * 0.36, minHeight: height * 0.16, borderRadius: 16, background: '#FFFFFF', color: '#D97A36', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 12, fontWeight: 800, fontSize: Math.max(14, width * 0.035) }}>{board?.right}</div>
+          </>
+        )}
+        {kind === 'card' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.08, top: height * (-0.2 + 0.32 * progress), width: width * 0.84, minHeight: height * 0.16, borderRadius: 22, background: '#FFFFFF', boxShadow: '0 10px 0 rgba(30,30,30,0.08)', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', color: '#1E1E1E', fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.038), lineHeight: 1.3 }}>
+            <span style={{ width: Math.max(28, width * 0.07), height: Math.max(28, width * 0.07), borderRadius: '50%', background: (board?.index || 0) % 2 === 0 ? '#E5B83B' : '#3B6E9C', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>{(board?.index || 0) + 1}</span>
+            <span>{phrase}</span>
+          </div>
+        )}
+        {kind === 'cover' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - (Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress)) / 2, top: height * 0.32, width: Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress), height: Math.min(width, height) * 0.42 * (0.25 + 0.75 * progress), borderRadius: 24, background: accent, color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 16, fontFamily: 'Georgia, serif', fontWeight: 700, fontSize: Math.max(16, width * 0.04) }}>{board?.label}</div>
+        )}
+        {kind === 'pill' && progress > 0.02 && (
+          <div style={{ position: 'absolute', left: width * 0.5 - (width * 0.7 * (0.3 + 0.7 * progress)) / 2, top: height * 0.62, width: width * 0.7 * (0.3 + 0.7 * progress), height: height * 0.09, borderRadius: 28, background: '#E5B83B', color: '#1E1E1E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, letterSpacing: 1, fontSize: Math.max(13, width * 0.032) }}>{board?.label}</div>
+        )}
       </div>
     );
   }

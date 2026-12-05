@@ -94,9 +94,9 @@ def scene_prompt(beats, examples) -> str:
     return (
         "You write the visual brief for a paper-cut scene. "
         "You never rewrite, translate, or add words. "
-        "subject is the thing the line shows. action is what it does. "
-        "setting is where it happens. entities are the visible things, in the line's own words. "
-        "Leave a field empty when the line shows nothing. "
+        "subject is the one thing the line shows. action is what it does. "
+        "setting is where it happens. Add a second entity only when the line names a second thing. "
+        "Leave every field empty when the line shows nothing. "
         'Reply with JSON only: {"cards":[{"id":0,"subject":"","action":"","setting":"","entities":[]}]}\n\n'
         + ("\n\n".join(shown) + "\n\n" if shown else "")
         + "Beats:\n"

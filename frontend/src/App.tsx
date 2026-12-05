@@ -1,4 +1,5 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
+import {StoryReview} from './components/modals/StoryReview';
 import { OverlayChooser } from './components/modals/OverlayChooser';
 import { LookTrainer } from './components/modals/LookTrainer';
 import React, { useState, useEffect, useRef } from 'react';
@@ -113,6 +114,7 @@ export const App: React.FC = () => {
   });
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
+  const [storyOpen, setStoryOpen] = useState(false);
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed((prev) => {
@@ -174,13 +176,14 @@ export const App: React.FC = () => {
     }
   };
 
-  const startWithOverlays = async (styles: string[], note: string) => {
+  const startWithOverlays = async (styles: string[], note: string, plan: 'story' | 'caption') => {
     if (!project?.id || isAutoProducing) return;
     const next = {
       ...project,
       settings: {
         ...project.settings,
         overlay_styles: styles,
+        picture_plan: plan,
         overlay_choice_made: true,
         overlay_product_note: note,
       },
@@ -1250,6 +1253,15 @@ export const App: React.FC = () => {
                 View captions
               </button>
             )}
+            {project.captions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setStoryOpen(true)}
+                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
+              >
+                View story
+              </button>
+            )}
             {!captionsOnly && (
               <button
                 type="button"
@@ -1555,15 +1567,24 @@ export const App: React.FC = () => {
 
       {isBrandVideoOpen && <BrandVideoModal onClose={() => setIsBrandVideoOpen(false)} />}
       <LookTrainer open={lookTrainerOpen} onClose={() => setLookTrainerOpen(false)} />
+      <StoryReview
+        open={storyOpen}
+        project={project}
+        busy={isAutoProducing}
+        onClose={() => setStoryOpen(false)}
+        onSeek={setCurrentTime}
+        onSaved={(next) => { setProject(next); pushHistory(next); }}
+      />
       <OverlayChooser
         open={overlayChooserOpen}
         domain={project.settings?.domain_profile}
         initialStyles={project.settings?.overlay_styles || []}
         initialNote={project.settings?.overlay_product_note || ''}
+        initialPlan={project.settings?.picture_plan === 'caption' ? 'caption' : 'story'}
         choiceMade={Boolean(project.settings?.overlay_choice_made)}
         busy={isAutoProducing}
         onClose={() => setOverlayChooserOpen(false)}
-        onStart={(styles, note) => { void startWithOverlays(styles, note); }}
+        onStart={(styles, note, plan) => { void startWithOverlays(styles, note, plan); }}
       />
       {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} />}
 

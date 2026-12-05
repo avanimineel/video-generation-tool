@@ -1589,7 +1589,6 @@ def run_editorial(state,media_file,protected=(),plan_only=False,start_at='unders
             add_look_overlays,
             add_punch_ins,
             apply_kinetic_captions,
-            apply_paper_purple_captions,
             constrain_decisions,
             instruction,
             selection_from_state,
@@ -1597,7 +1596,6 @@ def run_editorial(state,media_file,protected=(),plan_only=False,start_at='unders
         choice_made, chosen, product_note = selection_from_state(state)
         report['overlay_styles'] = chosen if choice_made else None
         apply_kinetic_captions(state, chosen, choice_made)
-        apply_paper_purple_captions(state, chosen, choice_made)
         decisions=editorial_decisions(segments,feedback,finish_brief, instruction(chosen, product_note) if choice_made else '')
         decisions=preserve_number_enumerations(segments,decisions)
         decisions=add_spoken_figures(segments,decisions,state.captions)
@@ -1618,8 +1616,10 @@ def run_editorial(state,media_file,protected=(),plan_only=False,start_at='unders
         graphics,logs=execute_plan(state,rows,run_dir)
         graphics=add_punch_ins(state, graphics, chosen, choice_made)
         graphics=add_look_overlays(state, graphics, chosen, choice_made)
+        from app.services.paper_cut_motion import moments_from_decisions
         from app.services.shortform_pipeline import run_shortform_agents
-        graphics, shortform = run_shortform_agents(state, graphics, chosen, choice_made, run_dir)
+        paper_moments = moments_from_decisions(decisions) if choice_made and "paper_purple" in (chosen or []) else None
+        graphics, shortform = run_shortform_agents(state, graphics, chosen, choice_made, run_dir, paper_moments)
         report['shortform'] = {'style_pack': shortform['style_pack'], 'agents': shortform['agents'], 'acceptance': shortform['acceptance'], 'hook': (shortform['story'].get('spine') or {}).get('hook', '')}
         camera={'punch_ins': shortform['acceptance']['punch_count'], 'cut_times': []}
         report['camera']=camera

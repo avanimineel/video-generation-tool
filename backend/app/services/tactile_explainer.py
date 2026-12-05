@@ -1,0 +1,233 @@
+"""Design tokens for the tactile paper explainer.
+
+The local model names the board. This file checks that the name is one the
+painter can draw and that every label is copied from the spoken line.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+
+TOKENS = {
+    "canvas": "#F5F0E6",
+    "card": "#FFFFFF",
+    "mustard": "#E5B83B",
+    "slate": "#3B6E9C",
+    "orange": "#D97A36",
+    "ink": "#1E1E1E",
+    "muted": "#A39E93",
+}
+
+PAPER_INKS = (TOKENS["slate"], TOKENS["mustard"], TOKENS["orange"])
+# Cream boards cover the speaker. A card and a pill stay on top of the person.
+FULL_BOARDS = {"gauge", "bars", "choice", "line"}
+
+
+def rgb(value: str) -> tuple:
+    text = str(value or "").lstrip("#")
+    return tuple(int(text[index:index + 2], 16) for index in (0, 2, 4))
+
+
+def board_motion(elapsed: float) -> float:
+    """How far this board has arrived. It steps at 12 frames a second, then eases out and holds."""
+    from app.services.overlay_styles import PAPER_STEP_FPS, ease_out
+
+    step = math.floor(max(0.0, float(elapsed)) * PAPER_STEP_FPS) / PAPER_STEP_FPS
+    return ease_out(min(1.0, step / 0.45))
+
+
+def shown_line(text: str, progress: float) -> str:
+    """The words revealed so far. Later words stay off the board until the line catches up."""
+    words = str(text or "").split()
+    if not words or progress <= 0:
+        return ""
+    count = max(1, math.ceil(min(1.0, progress) * len(words)))
+    return " ".join(words[:count])
+
+
+def _caption_span(caption):
+    if isinstance(caption, dict):
+        start = float(caption.get("start") or 0)
+        end = float(caption.get("end") or 0)
+        text = str(caption.get("translated_text") or caption.get("text") or "")
+        return start, end, text
+    start = float(getattr(caption, "start", 0) or 0)
+    end = float(getattr(caption, "end", 0) or 0)
+    text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "")
+    return start, end, text
+
+
+def spoken_sentence(captions, start: float, end: float, fallback: str = "") -> str:
+    """The caption that covers this moment. The board types this sentence, not the one-word anchor."""
+    best = ""
+    best_score = 0.0
+    for caption in captions or []:
+        c0, c1, text = _caption_span(caption)
+        text = " ".join(text.split())
+        if not text or c1 <= c0:
+            continue
+        overlap = min(c1, float(end)) - max(c0, float(start))
+        if c0 <= float(start) < c1:
+            overlap = max(overlap, 0.01)
+        if overlap > best_score:
+            best_score = overlap
+            best = text
+    return best or " ".join(str(fallback or "").split())
+
+
+BOARD_KINDS = {"speaker", "card", "pill", "line", "gauge", "bars", "choice"}
+
+
+def board_prompt(lines: list) -> str:
+    """Ask the local model which board one spoken line gets. The line is quoted, not rewritten."""
+    text = lines[0]["text"] if lines else ""
+    return (
+        "Choose one board for this spoken line. Copy any label from this line only. "
+        "Do not add words. Do not repeat the whole line in a field. "
+        "card keeps the speaker. pill is a short claim on the speaker. "
+        "line types the line on cream paper. gauge is a meter. bars are two amounts. "
+        "choice is two sides named in the line. "
+        "reason is one short sentence saying why this picture. "
+        'Reply with JSON only: {"kind":"card","left":"","right":"","label":"","reason":""}\n\n'
+        f"Line: {text}"
+    )
+
+
+def _copied(phrase: str, sentence: str) -> str:
+    """A label the model copied from this line. The whole line and any outside word are dropped."""
+    text = " ".join(str(phrase or "").split())
+    spoken = " ".join(str(sentence or "").split())
+    if not text or text.lower() == spoken.lower():
+        return ""
+    if text.lower() not in spoken.lower():
+        return ""
+    return text
+
+
+def board_from_reply(raw, sentence: str, index: int = 0) -> dict | None:
+    """Keep a model board only when its kind is known and its words are in the sentence."""
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind not in BOARD_KINDS:
+        return None
+    sentence = " ".join(str(sentence or "").split())
+    left = _copied(raw.get("left"), sentence)
+    right = _copied(raw.get("right"), sentence)
+    label = _copied(raw.get("label"), sentence)
+    reason = " ".join(str(raw.get("reason") or "").split())[:280]
+    return {
+        "kind": kind,
+        "left": left,
+        "right": right,
+        "label": label,
+        "reason": reason,
+        "line": sentence,
+        "index": int(index or 0),
+        "full": kind in FULL_BOARDS,
+        "ink": PAPER_INKS[int(index or 0) % len(PAPER_INKS)],
+    }
+
+
+def parse_boards(text: str, lines: list) -> dict:
+    """Accept one board object, or a list of boards with ids."""
+    match = re.search(r"\{.*\}", text or "", re.S)
+    if not match:
+        return {}
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return {}
+    if isinstance(data, dict) and "kind" in data and len(lines) == 1:
+        board = board_from_reply(data, lines[0]["text"], 0)
+        return {0: board} if board else {}
+    raw_rows = data.get("boards") if isinstance(data, dict) else None
+    if not isinstance(raw_rows, list):
+        return {}
+    found = {}
+    for raw in raw_rows:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            index = int(raw.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if index < 0 or index >= len(lines) or index in found:
+            continue
+        board = board_from_reply(raw, lines[index]["text"], index)
+        if board is not None:
+            found[index] = board
+    return found
+
+
+def story_prompt(lines: list) -> str:
+    """Ask Gemini for one plan of the whole talk. A greeting stays on the speaker."""
+    rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
+    return (
+        "Plan the pictures for this whole talk before you answer. "
+        "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
+        "A greeting, a filler, and a repeated idea get kind speaker and no picture. "
+        "Keep the speaker, then a comparison or a chart, then return to the speaker. "
+        "The two sides of the argument keep the same words whenever they return. "
+        "Kinds: speaker, card, pill, line, gauge, bars, choice. "
+        "left, right, and label are short copies from that same line, or empty. Do not invent words. "
+        "story is one sentence for the whole talk. why is one sentence for this order. "
+        "reason is one sentence for that line. "
+        'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"kind":"speaker","left":"","right":"","label":"","reason":""}]}\n\n'
+        "Lines:\n" + "\n".join(rows)
+    )
+
+
+def _brief(value, limit: int = 400) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def story_plan(lines: list) -> dict:
+    """Gemini names the boards for the whole talk and says why. A missing reply leaves the speaker."""
+    from app.services.editorial_planner import gemini_json
+
+    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
+    data = {}
+    if lines:
+        try:
+            data = gemini_json(story_prompt(lines), timeout=90)
+        except Exception:
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {
+        "story": _brief(data.get("story")),
+        "why": _brief(data.get("why")),
+        "boards": parse_boards(json.dumps(data), lines) if data else {},
+    }
+
+
+def story_boards(lines: list) -> dict:
+    """The boards from one story plan."""
+    return story_plan(lines).get("boards") or {}
+
+
+def boards_from_model(lines: list) -> dict:
+    """The local model names each board. A line with no reply is left on the speaker."""
+    from app.services.local_story_models import _generate_qwen, models_enabled, qwen_dir, release_qwen
+
+    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
+    if not lines or not models_enabled() or qwen_dir() is None:
+        return {}
+    path = qwen_dir()
+    found = {}
+    try:
+        for index, line in enumerate(lines):
+            try:
+                reply = _generate_qwen(path, board_prompt([line]), 80)
+            except Exception:
+                continue
+            board = parse_boards(reply, [line]).get(0)
+            if board:
+                board["index"] = index
+                board["ink"] = PAPER_INKS[index % len(PAPER_INKS)]
+                found[index] = board
+    finally:
+        release_qwen()
+    return found

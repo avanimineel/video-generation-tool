@@ -132,6 +132,36 @@ async def autosave_project(project_id: str, state: ProjectState):
     masks={g.id:{k:g.parameters[k] for k in ('subject_mask','subject_mask_error') if k in g.parameters} for g in state.graphics if g.parameters.get('title_style') in ('behind_subject', 'cards_broll')}
     return {'success': True, 'autosaved_at': state.updated_at, 'subject_masks': masks}
 
+class StorylineRequest(BaseModel):
+    action: str = "update"
+    story: str = ""
+    why: str = ""
+    beats: list = []
+
+
+@router.post("/{project_id}/storyline")
+async def update_storyline(project_id: str, req: StorylineRequest):
+    """Save an edited story line, or ask the selected model to write it again."""
+    from starlette.concurrency import run_in_threadpool
+    from app.services.auto_jobs import active
+    from app.services.shortform_pipeline import picture_plan, place_storyline, refresh_storyline, remember_storyline, storyline_document
+
+    if active(project_id):
+        raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then try the story again.")
+    state = project_manager.get_project(project_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Project not found")
+    action = str(req.action or "update").strip().lower()
+    if action == "retry":
+        await run_in_threadpool(refresh_storyline, state)
+    else:
+        document = storyline_document(picture_plan(state), req.story, req.why, req.beats or [])
+        remember_storyline(state, document)
+        state.graphics, _count = place_storyline(list(state.graphics or []), document)
+    project_manager.save_project(state)
+    return project_manager.get_project(project_id)
+
+
 @router.post("/{project_id}/rename")
 async def rename_project(project_id: str, req: RenameProjectRequest):
     updated = project_manager.rename_project(project_id, req.new_name)
