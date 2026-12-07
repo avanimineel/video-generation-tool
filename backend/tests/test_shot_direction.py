@@ -36,6 +36,30 @@ def test_the_story_keeps_the_shot_decision():
     assert story["lines"][1]["subject"] == "shoes"
 
 
+def test_each_new_thing_gets_its_own_moving_board():
+    from app.services.tactile_explainer import boards_for_lines
+    boards = boards_for_lines([
+        {"text": "Welcome to my home."},
+        {"text": "Take your shoes off."},
+        {"text": "Leave your shoes by the door."},
+        {"text": "Save 20 percent."},
+        {"text": "Open the door for the guest."},
+        {"text": "Cook together and clean together."},
+    ])
+    assert boards[0]["show"] is False
+    assert boards[1]["kind"] == "card"
+    assert boards[1]["label"] == "shoes"
+    assert boards[2]["show"] is False
+    assert boards[3]["kind"] == "gauge"
+    assert boards[3]["label"] == "20"
+    assert boards[4]["kind"] == "picture"
+    assert boards[4]["characters"] == "door"
+    assert boards[4]["action"] == "Open"
+    assert boards[5]["kind"] == "choice"
+    assert boards[5]["left"] == "Cook"
+    assert boards[5]["right"] == "clean"
+
+
 def test_a_fixed_chart_does_not_land_on_the_spoken_line():
     captions = [
         SimpleNamespace(start=0.2, end=1.2, text="Welcome to my home.", translated_text=""),

@@ -709,14 +709,15 @@ def place_storyline(graphics, document: dict):
     """Replace paper boards with the saved story. A speaker line keeps the person on screen."""
     from app.services.tactile_explainer import FULL_BOARDS, PAPER_INKS
 
-    kept = [
-        graphic for graphic in (graphics or [])
-        if not (
-            getattr(graphic, "template_id", "") == "look_effect"
-            and (getattr(graphic, "parameters", None) or {}).get("effect") == "paper_purple"
-        )
-    ]
-    from app.services.overlay_styles import _hits, _occupied
+    from app.services.overlay_styles import _RETIRED, _hits, _occupied
+
+    def _same_chart(graphic) -> bool:
+        if getattr(graphic, "template_id", "") != "look_effect":
+            return False
+        effect = (getattr(graphic, "parameters", None) or {}).get("effect")
+        return effect == "paper_purple" or effect in _RETIRED
+
+    kept = [graphic for graphic in (graphics or []) if not _same_chart(graphic)]
     spans = _occupied(kept)
     placed = []
     last_end = -1.0
@@ -858,7 +859,23 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             "why": "Each caption was planned on its own.",
             "boards": boards_from_model([{"text": item["text"]} for item in pending]),
         }
-    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
+    boards = planned.get("boards") or {}
+
+    def _planned_picture(board) -> bool:
+        if not isinstance(board, dict) or board.get("show") is False:
+            return False
+        if str(board.get("kind") or "").lower() == "speaker":
+            return False
+        if board.get("show") is True:
+            return True
+        return bool(board.get("kind") or board.get("characters") or board.get("action") or board.get("label") or board.get("left") or board.get("right"))
+
+    if not any(_planned_picture(board) for board in boards.values()):
+        from app.services.tactile_explainer import boards_for_lines
+        boards = boards_for_lines(lines)
+        planned["story"] = planned.get("story") or "Each new thing in the talk gets its own picture."
+        planned["why"] = planned.get("why") or "A repeated thing stays on the speaker. A new thing eases on, then holds."
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=True, always_new=True)
     remember_storyline(state, full)
