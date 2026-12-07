@@ -23,11 +23,11 @@ def test_a_look_is_one_package_and_a_finish_is_one_extra():
     assert "confetti" in styles
     assert "flat_vector" not in styles
     assert "film" not in styles
-    documentary = package_styles("documentary", "glitch", "legal")
-    assert documentary == ["film", "glitch"]
+    framed = package_styles("paper_cut", "streaming", "general")
+    assert framed == ["paper_purple", "sfx", "streaming"]
     assert look_from_styles(["paper_purple", "film", "sfx"]) == "paper_cut"
     assert finish_from_styles(["paper_purple", "film", "sfx"], "paper_cut") == "film"
-    assert "location_maps" in package_styles("infographic", "", "real_estate")
+    assert look_from_styles(["film"]) == ""
 
 
 def test_finance_recommends_numbers_and_not_a_product_shot():
@@ -76,16 +76,18 @@ def test_looks_stay_separate_and_follow_the_domain():
     assert "space" in education and "glitch" not in education
 
 
-def test_explainer_styles_are_separate_overlay_choices():
+def test_a_fixed_chart_is_not_offered_as_a_look():
+    from app.services.overlay_styles import finishes_for_domain, looks_for_domain
     ids = {row["id"] for row in styles_for_domain("education")}
     for key in ("flat_vector", "scrapbook", "flat_infographic", "paper_craft"):
         assert key in ids
-    education = set(recommended_ids("education"))
-    sports = set(recommended_ids("sports"))
-    legal = set(recommended_ids("legal"))
-    assert {"flat_vector", "scrapbook", "flat_infographic", "paper_craft"} <= education
-    assert "flat_infographic" in sports and "scrapbook" not in sports
-    assert "flat_infographic" in legal and "paper_craft" not in legal
+    offered = {row["id"] for row in looks_for_domain("education")}
+    assert offered == {"paper_cut", "kinetic"}
+    assert {row["club"] for row in looks_for_domain("education")} == {"picture", "type"}
+    assert {row["motion"] for row in looks_for_domain("education")} == {"both"}
+    finish_ids = {row["id"] for row in finishes_for_domain("education")}
+    assert {"film", "camera", "streaming", "confetti", "storm", "glitch", "light_leak"} <= finish_ids
+    assert "fog" not in finish_ids and "paper" not in finish_ids and "flat_vector" not in finish_ids
 
 
 def test_a_second_layer_does_not_cover_the_first():
@@ -103,20 +105,20 @@ def test_a_second_layer_does_not_cover_the_first():
     illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="illustration", asset=SimpleNamespace())
     evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="evidence", asset=SimpleNamespace())
     constrain_decisions([illustrated, evidence], ["flat_vector"], True)
-    assert illustrated.strategy == "NO_INTERVENTION"
+    assert illustrated.strategy == "STOCK_IMAGE"
     assert evidence.strategy == "STOCK_IMAGE"
 
 
-def test_two_picture_looks_take_different_lines():
+def test_a_fixed_chart_is_not_repeated_on_every_caption():
     captions = [
         SimpleNamespace(start=1.0, end=3.0, text="Take your shoes off.", translated_text=""),
         SimpleNamespace(start=4.0, end=6.5, text="Open the door.", translated_text=""),
     ]
     state = SimpleNamespace(duration_seconds=12, captions=captions)
-    graphics = add_look_overlays(state, [], ["paper_craft", "flat_vector"], True)
-    looks = [item for item in graphics if item.template_id == "look_effect"]
-    assert [item.parameters["effect"] for item in looks] == ["flat_vector", "paper_craft"]
-    assert looks[0].end <= looks[1].start
+    graphics = add_look_overlays(state, [], ["paper_craft", "flat_vector", "scrapbook", "flat_infographic"], True)
+    assert graphics == []
+    frame = add_look_overlays(state, [], ["streaming"], True)
+    assert [item.parameters["effect"] for item in frame] == ["streaming"]
 
 
 def test_each_finish_is_placed_once():

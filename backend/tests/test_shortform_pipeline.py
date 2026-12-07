@@ -326,14 +326,15 @@ def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():
     assert all(item.start < 7 or item.start >= 12 for item in punches)
 
 
-def test_a_look_in_a_pause_is_dropped_and_a_long_gap_gets_a_speech_look():
+def test_a_look_in_a_pause_is_dropped_and_the_gap_stays_clear():
     captions = [_caption(0.2, 1.4, "Hello there"), _caption(9.0, 11.0, "Then the family waited")]
     state = SimpleNamespace(captions=captions, graphics=[], duration_seconds=12, settings=SimpleNamespace(domain_profile="general"), ai_ingestion={})
     look = SimpleNamespace(id="paper-gap", start=4.0, end=6.0, template_id="look_effect", title="Crumpled paper", parameters={"effect": "paper"})
     kept, report = run_shortform_agents(state, [look], ["paper", "film"], True, None)
     assert "paper-gap" not in [item.id for item in kept]
-    assert any(getattr(item, "parameters", {}).get("interrupt") for item in kept)
+    assert not any((getattr(item, "parameters", None) or {}).get("interrupt") for item in kept)
     assert report["interrupt"]["dropped"][0]["reason"] == "pause"
+    assert report["interrupt"]["added"] == 0
 
 
 def test_pause_tighten_closes_the_gap_and_keeps_the_words():

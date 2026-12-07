@@ -52,8 +52,6 @@ PACK_BY_DOMAIN = {
 GAP_SECONDS = 0.7
 MAX_PUNCH_PER_30S = 8
 OPENING_SECONDS = 7.0
-INTERRUPT_SECONDS = 6.0
-SPEECH_LOOKS = ("camera", "paper", "film", "streaming", "flat_vector", "scrapbook", "flat_infographic", "paper_craft")
 
 
 def _text(caption) -> str:
@@ -903,7 +901,7 @@ def _overlaps(item, other) -> bool:
 
 
 def interrupt_agent(graphics, story, chosen, choice_made):
-    """Keep a picture change on the speech. A look that sits only in a pause is removed."""
+    """Remove a look that sits only in a pause. A gap is not filled with another chart."""
     captions = story.get("lines") or []
     dropped = []
     kept = []
@@ -916,36 +914,7 @@ def interrupt_agent(graphics, story, chosen, choice_made):
         kept.append(graphic)
     if not choice_made:
         return kept, {"status": "waiting", "dropped": dropped, "added": 0}
-    allowed = [key for key in SPEECH_LOOKS if key in (chosen or [])]
-    added = 0
-    last_visual = -INTERRUPT_SECONDS
-    cursor = 0
-    from app.services.overlay_styles import _hits, _occupied
-    for row in captions:
-        covering = [graphic for graphic in kept if graphic.start <= row["end"] and graphic.end >= row["start"]]
-        if covering:
-            last_visual = max(last_visual, max(float(graphic.start) for graphic in covering))
-            continue
-        if not allowed or row["start"] - last_visual < INTERRUPT_SECONDS:
-            continue
-        effect = allowed[cursor % len(allowed)]
-        cursor += 1
-        end = min(row["end"], row["start"] + 2.2)
-        if end - row["start"] < 0.8:
-            end = row["start"] + 1.2
-        if _hits(row["start"], end, _occupied(kept)):
-            continue
-        kept.append(_graphic(
-            f"interrupt_{effect}_{int(row['start'] * 100)}",
-            row["start"],
-            end,
-            "look_effect",
-            effect,
-            {"editorial_generated": True, "effect": effect, "look_overlay": True, "interrupt": True},
-        ))
-        last_visual = row["start"]
-        added += 1
-    return kept, {"status": "placed", "dropped": dropped, "added": added}
+    return kept, {"status": "placed", "dropped": dropped, "added": 0}
 
 
 class SimpleLine:

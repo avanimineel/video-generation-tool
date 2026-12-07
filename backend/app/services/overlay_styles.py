@@ -213,74 +213,37 @@ def recommended_ids(domain: str | None) -> List[str]:
     return [row["id"] for row in styles_for_domain(domain) if row["recommended"]]
 
 
+# Two looks. Each one moves, then holds. A fixed chart is not a look.
 LOOKS: List[Dict[str, object]] = [
     {
         "id": "paper_cut",
         "label": "Paper cut",
-        "detail": "Animated paper boards from the spoken line. A card, a cover, a typed line, a gauge, bars, or a pill. Each one eases in, then holds.",
+        "detail": "The spoken line eases on as paper, then holds. The words stay what was said.",
         "primary": "paper_purple",
         "styles": ["paper_purple", "sfx"],
+        "club": "picture",
+        "motion": "both",
     },
     {
         "id": "kinetic",
         "label": "Kinetic captions",
-        "detail": "The spoken word is the picture. It eases out over 8 frames. A punch eases to 1.12x in 12 frames and holds.",
+        "detail": "The spoken word eases out over 8 frames, then holds. A number eases to 1.12x in 12 frames and holds.",
         "primary": "kinetic_captions",
         "styles": ["kinetic_captions", "punch_in", "sfx"],
-    },
-    {
-        "id": "flat_vector",
-        "label": "Flat vector",
-        "detail": "Solid shapes for one spoken idea. The shapes do not cover another picture.",
-        "primary": "flat_vector",
-        "styles": ["flat_vector"],
-    },
-    {
-        "id": "collage",
-        "label": "Collage",
-        "detail": "Tape, a photo card, and one scrap. The label is the spoken line.",
-        "primary": "scrapbook",
-        "styles": ["scrapbook"],
-    },
-    {
-        "id": "infographic",
-        "label": "Editorial infographic",
-        "detail": "A spoken number becomes a bar or a counter on a flat card.",
-        "primary": "flat_infographic",
-        "styles": ["flat_infographic", "data_callouts"],
-    },
-    {
-        "id": "paper_craft",
-        "label": "Paper craft",
-        "detail": "Layered cut paper with a soft shadow.",
-        "primary": "paper_craft",
-        "styles": ["paper_craft"],
-    },
-    {
-        "id": "documentary",
-        "label": "Documentary",
-        "detail": "The speaker stays in frame. A letterbox holds the film.",
-        "primary": "film",
-        "styles": ["film"],
-    },
-    {
-        "id": "interface",
-        "label": "Interface",
-        "detail": "A live frame and a lower bar, like a stream, while the line is about a screen.",
-        "primary": "streaming",
-        "styles": ["streaming"],
+        "club": "type",
+        "motion": "both",
     },
 ]
 
+# One finish. A frame is a still. A hit is one short move. Neither is repeated on every caption.
 FINISHES: List[Dict[str, object]] = [
-    {"id": "film", "label": "Film letterbox", "detail": "Bars and light grain across the whole video.", "style": "film", "kind": "frame"},
-    {"id": "camera", "label": "Camera viewfinder", "detail": "Focus marks around the speaker.", "style": "camera", "kind": "frame"},
-    {"id": "confetti", "label": "Confetti", "detail": "A short burst on a win.", "style": "confetti", "kind": "hit"},
-    {"id": "storm", "label": "Rain and lightning", "detail": "A short burst on a weather line.", "style": "storm", "kind": "hit"},
-    {"id": "fog", "label": "Fog", "detail": "A short bank on a hard-effort line.", "style": "fog", "kind": "hit"},
-    {"id": "glitch", "label": "Glitch", "detail": "A short tear on a digital line.", "style": "glitch", "kind": "hit"},
-    {"id": "light_leak", "label": "Light leak", "detail": "A warm flare on a story line.", "style": "light_leak", "kind": "hit"},
-    {"id": "paper", "label": "Paper texture", "detail": "A crease on a document line.", "style": "paper", "kind": "hit"},
+    {"id": "film", "label": "Film letterbox", "detail": "Still bars and light grain across the video.", "style": "film", "kind": "frame", "motion": "still"},
+    {"id": "camera", "label": "Camera viewfinder", "detail": "Still focus marks around the speaker.", "style": "camera", "kind": "frame", "motion": "still"},
+    {"id": "streaming", "label": "Live frame", "detail": "A still border and a lower bar, once on the video.", "style": "streaming", "kind": "frame", "motion": "still"},
+    {"id": "confetti", "label": "Confetti", "detail": "One short burst on a win.", "style": "confetti", "kind": "hit", "motion": "move"},
+    {"id": "storm", "label": "Rain and lightning", "detail": "One short burst on a weather line.", "style": "storm", "kind": "hit", "motion": "move"},
+    {"id": "glitch", "label": "Glitch", "detail": "One short tear on a digital line.", "style": "glitch", "kind": "hit", "motion": "move"},
+    {"id": "light_leak", "label": "Light leak", "detail": "One warm flare, then it holds.", "style": "light_leak", "kind": "hit", "motion": "still"},
 ]
 
 _LOOK_BY_ID = {str(item["id"]): item for item in LOOKS}
@@ -299,6 +262,8 @@ def looks_for_domain(domain: str | None) -> List[dict]:
             "primary": primary,
             "styles": package_styles(str(item["id"]), "", domain),
             "fits": primary in recommended,
+            "club": item.get("club") or "picture",
+            "motion": item.get("motion") or "both",
         })
     return rows
 
@@ -312,6 +277,7 @@ def finishes_for_domain(domain: str | None) -> List[dict]:
             "detail": item["detail"],
             "style": item["style"],
             "kind": item["kind"],
+            "motion": item.get("motion") or "still",
             "fits": str(item["style"]) in recommended,
         }
         for item in FINISHES
@@ -328,14 +294,10 @@ def default_look(domain: str | None) -> str:
 def look_from_styles(styles: Iterable[str] | None) -> str:
     chosen = set(normalize_styles(styles))
     for item in LOOKS:
-        if str(item["primary"]) in chosen and item["id"] != "documentary":
+        if str(item["primary"]) in chosen:
             return str(item["id"])
     if "kinetic_captions" in chosen:
         return "kinetic"
-    if "film" in chosen:
-        return "documentary"
-    if "streaming" in chosen:
-        return "interface"
     return ""
 
 
@@ -358,8 +320,6 @@ def package_styles(look_id: str, finish_id: str = "", domain: str | None = None)
     if look is None:
         look = _LOOK_BY_ID[default_look(domain)]
     styles = [str(item) for item in look["styles"]]
-    if look["id"] == "infographic" and domain and "location_maps" in recommended_ids(domain):
-        styles.append("location_maps")
     finish = _FINISH_BY_ID.get(str(finish_id or "").strip())
     if finish and str(finish["style"]) not in styles:
         styles.append(str(finish["style"]))
@@ -443,7 +403,7 @@ def instruction(chosen: List[str], note: str = "") -> str:
     if "product_swap" in chosen:
         product = note or "the named product"
         lines.append(f"When a product is named, search stock for a hand holding {product}. Do not invent a brand screen.")
-    looks = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple"]
+    looks = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple" and key not in _RETIRED]
     if looks:
         names = ", ".join(str(_BY_ID[key]["label"]) for key in looks)
         lines.append(f"Picture looks already placed on the timeline: {names}. Do not search stock for those textures.")
@@ -461,7 +421,7 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
-        picture_looks = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming", "paper_purple"}
+        picture_looks = {"paper_purple"}
         if picture_looks.intersection(chosen) and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
             role = str(getattr(decision, "visual_role", "") or "illustration")
             if role not in ("identity", "evidence"):
@@ -587,7 +547,9 @@ def mark_sound_hits(graphics, chosen: List[str], choice_made: bool) -> None:
             graphic.parameters["title_style"] = "bold_pop"
 
 
-_PICTURE_LOOKS = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming"}
+# These paint one fixed chart. They stay drawable for an old video, and they are not placed again.
+_RETIRED = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "space", "fog", "paper"}
+_PICTURE_LOOKS: set = set()
 _OCCUPIED = {"look_effect", "youtube_insert", "split_screen_vertical"}
 
 
@@ -681,7 +643,7 @@ def _overlay_on_drawing_lines(state, graphics, pictures: list):
 def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     """Place each selected picture look on its own short span. Unselected looks stay off."""
     graphics = [g for g in graphics if getattr(g, "template_id", "") != "look_effect"]
-    selected = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple"]
+    selected = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple" and key not in _RETIRED]
     if not choice_made or not selected:
         return graphics
     from app.core.models import MotionGraphicItem

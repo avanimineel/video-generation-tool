@@ -36,14 +36,11 @@ def test_the_story_keeps_the_shot_decision():
     assert story["lines"][1]["subject"] == "shoes"
 
 
-def test_a_picture_look_lands_on_the_same_lines():
+def test_a_fixed_chart_does_not_land_on_the_spoken_line():
     captions = [
         SimpleNamespace(start=0.2, end=1.2, text="Welcome to my home.", translated_text=""),
         SimpleNamespace(start=5.5, end=8.0, text="Take your shoes off.", translated_text=""),
     ]
     state = SimpleNamespace(duration_seconds=10, captions=captions)
     graphics = add_look_overlays(state, [], ["paper_craft"], True)
-    assert len(graphics) == 1
-    assert graphics[0].parameters["effect"] == "paper_craft"
-    assert graphics[0].parameters["subject"] == "shoes"
-    assert graphics[0].parameters["cut"] == "cut"
+    assert graphics == []
