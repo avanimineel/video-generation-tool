@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ProjectState } from '../../types';
 import { api } from '../../services/api';
 import { CopyableNotice } from '../common/CopyableNotice';
@@ -70,8 +70,10 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
   const [status, setStatus] = useState('');
   const [working, setWorking] = useState<'keep' | 'apply' | 'retry' | ''>('');
   const [confirmRetry, setConfirmRetry] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [seen, setSeen] = useState(saved);
   const [seenId, setSeenId] = useState(project.id);
+  const startedSave = useRef(false);
 
   if (seen !== saved || seenId !== project.id) {
     setSeen(saved);
@@ -81,8 +83,22 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
     setBeats(planned ? saved.beats : beatsFromCaptions(project));
     setEditing(null);
     setConfirmRetry(false);
-    if (seenId !== project.id) setStatus('');
+    if (seenId !== project.id) {
+      setStatus('');
+      startedSave.current = false;
+    }
   }
+
+  useEffect(() => {
+    if (!open || planned || startedSave.current || beats.length === 0) return;
+    startedSave.current = true;
+    void save(
+      beats,
+      story.trim() || 'The pictures follow the spoken lines.',
+      why.trim() || 'Each line stays on the speaker until a picture is named.',
+      false,
+    );
+  }, [open, planned, project.id, beats.length]);
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -107,9 +123,11 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
         beats: nextBeats,
       });
       onSaved({ ...updated, video_url: project.video_url });
+      setSaveFailed(false);
       setStatus(apply ? 'Updated on this video.' : 'Saved with this project. Open this video later to edit the same story.');
       setEditing(null);
     } catch (err) {
+      setSaveFailed(true);
       setStatus(err instanceof Error ? err.message : String(err));
     } finally {
       setWorking('');
@@ -163,10 +181,10 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
         </header>
 
         <div className="overflow-y-auto px-5 py-4 space-y-3">
-          {!planned && (
+          {!planned && saveFailed && (
             <CopyableNotice
               className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
-              text="This video has no saved story line. Save story keeps the plan on this project so it can be edited later. Try again asks the model to write it."
+              text={status || 'The story could not be saved on this project. Use Save story.'}
             />
           )}
           {confirmRetry && (
