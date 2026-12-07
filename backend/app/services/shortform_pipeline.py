@@ -210,6 +210,14 @@ def relevance_agent(graphics, captions, story):
     return kept, dropped
 
 
+def _picture_layer(graphic) -> bool:
+    return getattr(graphic, "template_id", "") in ("look_effect", "youtube_insert", "split_screen_vertical")
+
+
+def _time_hit(item, other) -> bool:
+    return float(item.start) < float(other.end) - 0.05 and float(other.start) < float(item.end) - 0.05
+
+
 def _rank(graphic) -> int:
     template = getattr(graphic, "template_id", "")
     if template in ("kinetic_typography", "mixed_typography_title"):
@@ -229,7 +237,11 @@ def density_agent(graphics):
     kept = []
     dropped = []
     for graphic in ordered:
-        conflict = [other for other in kept if abs(float(graphic.start) - float(other.start)) < GAP_SECONDS]
+        conflict = [
+            other for other in kept
+            if abs(float(graphic.start) - float(other.start)) < GAP_SECONDS
+            or (_picture_layer(graphic) and _picture_layer(other) and _time_hit(graphic, other))
+        ]
         if not conflict:
             kept.append(graphic)
             continue
@@ -551,6 +563,8 @@ def place_storyline(graphics, document: dict):
             and (getattr(graphic, "parameters", None) or {}).get("effect") == "paper_purple"
         )
     ]
+    from app.services.overlay_styles import _hits, _occupied
+    spans = _occupied(kept)
     placed = []
     last_end = -1.0
     plan = document.get("plan") or "story"
@@ -564,6 +578,8 @@ def place_storyline(graphics, document: dict):
         if end - start < 0.8:
             end = start + 1.2
         if start >= float(beat.get("end") or end) - 0.2:
+            continue
+        if _hits(start, end, spans):
             continue
         index = int(beat.get("index") or 0)
         kind = beat["kind"]
@@ -605,6 +621,7 @@ def place_storyline(graphics, document: dict):
             },
         ))
         last_end = end
+        spans.append((start, end))
     return kept + placed, len(placed)
 
 
@@ -745,6 +762,7 @@ def interrupt_agent(graphics, story, chosen, choice_made):
     added = 0
     last_visual = -INTERRUPT_SECONDS
     cursor = 0
+    from app.services.overlay_styles import _hits, _occupied
     for row in captions:
         covering = [graphic for graphic in kept if graphic.start <= row["end"] and graphic.end >= row["start"]]
         if covering:
@@ -757,6 +775,8 @@ def interrupt_agent(graphics, story, chosen, choice_made):
         end = min(row["end"], row["start"] + 2.2)
         if end - row["start"] < 0.8:
             end = row["start"] + 1.2
+        if _hits(row["start"], end, _occupied(kept)):
+            continue
         kept.append(_graphic(
             f"interrupt_{effect}_{int(row['start'] * 100)}",
             row["start"],

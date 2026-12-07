@@ -123,8 +123,8 @@ OVERLAYS: List[Dict[str, object]] = [
     },
     {
         "id": "flat_vector",
-        "label": "Flat vector with paper",
-        "detail": "Flat shapes and simple bars on a paper ground, like a vector explainer.",
+        "label": "Flat vector",
+        "detail": "Flat shapes for one spoken idea. The shapes do not cover another picture.",
         "recommended": ("general", "finance", "education", "business", "medical"),
     },
     {
@@ -231,7 +231,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "flat_vector",
         "label": "Flat vector",
-        "detail": "Solid shapes and simple people on a paper ground, one idea at a time.",
+        "detail": "Solid shapes for one spoken idea. The shapes do not cover another picture.",
         "primary": "flat_vector",
         "styles": ["flat_vector"],
     },
@@ -461,13 +461,14 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
-        if "paper_purple" in chosen and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
+        picture_looks = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming", "paper_purple"}
+        if picture_looks.intersection(chosen) and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
             role = str(getattr(decision, "visual_role", "") or "illustration")
             if role not in ("identity", "evidence"):
                 from app.services.paper_cut_motion import PAPER_CUT_LINE
                 decision.intervene = False
                 decision.strategy = "NO_INTERVENTION"
-                decision.rationale = PAPER_CUT_LINE
+                decision.rationale = PAPER_CUT_LINE if "paper_purple" in chosen else "The chosen look draws this line. A second picture is not added."
                 continue
         if strategy == "MAP" and "location_maps" in chosen:
             place = (getattr(decision, "anchor_phrase", "") or getattr(decision, "display_text", "") or "the named place").strip()
@@ -587,16 +588,60 @@ def mark_sound_hits(graphics, chosen: List[str], choice_made: bool) -> None:
 
 
 _PICTURE_LOOKS = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming"}
+_OCCUPIED = {"look_effect", "youtube_insert", "split_screen_vertical"}
 
 
-def _overlay_on_drawing_lines(state, graphics, picture: str):
-    """Place one picture look on the lines the story would draw. The same shot decision."""
+def _occupied(graphics) -> list:
+    """Times already holding a picture. A second layer must not cover these."""
+    spans = []
+    for graphic in graphics or []:
+        if getattr(graphic, "template_id", "") not in _OCCUPIED:
+            continue
+        start = float(getattr(graphic, "start", 0) or 0)
+        end = float(getattr(graphic, "end", start) or start)
+        if end > start:
+            spans.append((start, end))
+    spans.sort()
+    return spans
+
+
+def _hits(start: float, end: float, spans: list) -> bool:
+    return any(min(end, stop) - max(start, begin) > 0.05 for begin, stop in spans)
+
+
+def _open_span(duration: float, spans: list, length: float, earliest: float = 0.4):
+    """The first gap long enough for one layer. Nothing is placed on top of another."""
+    cursor = earliest
+    limit = max(duration - 0.15, earliest)
+    for begin, stop in spans:
+        if begin - cursor >= length:
+            return cursor, min(cursor + length, begin)
+        cursor = max(cursor, stop)
+    if limit - cursor >= length:
+        return cursor, cursor + length
+    return None
+
+
+def _speech_window(captions, spans, length: float = 2.2):
+    """One spoken stretch with no picture on it. A finish sits here, or it is left out."""
+    for caption in captions or []:
+        start = float(getattr(caption, "start", 0) or 0)
+        spoken = float(getattr(caption, "end", start) or start)
+        end = min(max(spoken, start + 1.0), start + length)
+        if end - start < 0.8 or _hits(start, end, spans):
+            continue
+        return start, end
+    return None
+
+
+def _overlay_on_drawing_lines(state, graphics, pictures: list):
+    """Place each picture look on its own spoken line. A busy line is left alone."""
     from app.core.models import MotionGraphicItem
     from app.services.shot_direction import direct_line
     captions = getattr(state, "captions", None) or []
     previous = ""
     placed = 0
-    label = str(_BY_ID.get(picture, {}).get("label") or picture)
+    spans = _occupied(graphics)
     for caption in captions:
         text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "")
         start = float(getattr(caption, "start", 0) or 0)
@@ -605,13 +650,17 @@ def _overlay_on_drawing_lines(state, graphics, picture: str):
             previous = decision["subject"]
         if not decision["draw"]:
             continue
-        end = max(float(getattr(caption, "end", start) or start), start + 0.8)
+        picture = pictures[placed % len(pictures)]
+        end = min(max(float(getattr(caption, "end", start) or start), start + 0.8), start + 3.2)
         if decision["anticipation"]:
             start = max(0.0, start - 0.1)
+        if _hits(start, end, spans):
+            continue
+        label = str(_BY_ID.get(picture, {}).get("label") or picture)
         graphics.append(MotionGraphicItem(
             id=f"look_{picture}_{placed}",
             start=round(start, 2),
-            end=round(min(end, start + 3.2), 2),
+            end=round(end, 2),
             template_id="look_effect",
             title=label,
             parameters={
@@ -624,6 +673,7 @@ def _overlay_on_drawing_lines(state, graphics, picture: str):
                 "arc": decision["arc"],
             },
         ))
+        spans.append((graphics[-1].start, graphics[-1].end))
         placed += 1
     return graphics
 
@@ -639,36 +689,29 @@ def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     pictures = [key for key in selected if key in _PICTURE_LOOKS]
     finishes = [key for key in selected if key not in _PICTURE_LOOKS]
     if pictures and captions:
-        graphics = _overlay_on_drawing_lines(state, graphics, pictures[0])
-        selected = finishes
-        if not selected:
-            return graphics
+        graphics = _overlay_on_drawing_lines(state, graphics, pictures)
+    if not finishes:
+        return graphics
     duration = float(getattr(state, "duration_seconds", 0) or 0)
     if duration < 1 and captions:
         duration = max(float(getattr(caption, "end", 0) or 0) for caption in captions)
     duration = max(duration, 4.0)
-    beat = 2.2
-    gap = 1.4
-    cursor = 0.6
-    plan = selected + selected
-    placed = 0
-    for effect in plan:
-        end = min(duration - 0.15, cursor + beat)
-        if end - cursor < 1.0 or cursor >= duration - 1.1:
-            break
+    spans = _occupied(graphics)
+    for effect in finishes:
+        window = _speech_window(captions, spans) if captions else _open_span(duration, spans, 2.2)
+        if window is None:
+            continue
+        start, end = window
         label = str(_BY_ID[effect]["label"])
         graphics.append(MotionGraphicItem(
-            id=f"look_{effect}_{placed}",
-            start=round(cursor, 2),
+            id=f"look_{effect}_{len(graphics)}",
+            start=round(start, 2),
             end=round(end, 2),
             template_id="look_effect",
             title=label,
             parameters={"editorial_generated": True, "effect": effect, "look_overlay": True},
         ))
-        placed += 1
-        cursor = end + gap
-        if placed >= len(selected) and cursor > duration * 0.72:
-            break
+        spans.append((start, end))
     return graphics
 
 
@@ -1072,7 +1115,6 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
         draw.ellipse((-int(width * 0.15), -int(height * 0.1), int(width * 0.55), int(height * 0.42)), fill=(255, 140, 40, 78))
         draw.ellipse((int(width * 0.45), int(height * 0.58), int(width * 1.15), int(height * 1.1)), fill=(255, 50, 90, 48))
     elif effect == "flat_vector":
-        draw.rectangle((0, 0, width, height), fill=(236, 228, 210, 70))
         shift = int((t * 12) % 10)
         draw.ellipse((int(width * 0.08), int(height * 0.18) + shift, int(width * 0.28), int(height * 0.34) + shift), fill=(20, 140, 150, 210))
         draw.rectangle((int(width * 0.34), int(height * 0.22), int(width * 0.62), int(height * 0.34)), fill=(230, 90, 70, 210))

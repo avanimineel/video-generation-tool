@@ -145,6 +145,18 @@ def test_a_board_is_kept_only_when_the_model_copies_the_line():
     assert found[1]["full"] is True
 
 
+def test_a_story_picture_does_not_cover_a_stock_clip():
+    from app.services.shortform_pipeline import place_storyline, storyline_document
+    document = storyline_document("story", "A door.", "The picture follows the greeting.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "Open the door", "show": True, "characters": "you", "action": "open", "motion": "The figure eases in.", "reason": "The line names a door."},
+    ])
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=2.0, end=5.0, parameters={})
+    kept, count = place_storyline([stock], document)
+    assert count == 0
+    assert [item.id for item in kept] == ["stock"]
+
+
 def test_an_edited_story_replaces_the_paper_board():
     from app.services.shortform_pipeline import place_storyline, storyline_document
     document = storyline_document("story", "Money or life.", "The picture follows the greeting.", [

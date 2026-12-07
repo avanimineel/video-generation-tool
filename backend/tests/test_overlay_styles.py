@@ -88,6 +88,44 @@ def test_explainer_styles_are_separate_overlay_choices():
     assert "flat_infographic" in legal and "paper_craft" not in legal
 
 
+def test_a_second_layer_does_not_cover_the_first():
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=5.5, end=8.0, parameters={})
+    captions = [
+        SimpleNamespace(start=0.2, end=1.2, text="Welcome to my home.", translated_text=""),
+        SimpleNamespace(start=5.5, end=8.0, text="Take your shoes off.", translated_text=""),
+    ]
+    state = SimpleNamespace(duration_seconds=12, captions=captions)
+    graphics = add_look_overlays(state, [stock], ["paper_craft", "film"], True)
+    looks = [item for item in graphics if item.template_id == "look_effect"]
+    assert [item.parameters["effect"] for item in looks] == ["film"]
+    film = looks[0]
+    assert film.end <= 5.5 or film.start >= 8.0
+    illustrated = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="illustration", asset=SimpleNamespace())
+    evidence = SimpleNamespace(strategy="STOCK_IMAGE", intervene=True, rationale="", visual_role="evidence", asset=SimpleNamespace())
+    constrain_decisions([illustrated, evidence], ["flat_vector"], True)
+    assert illustrated.strategy == "NO_INTERVENTION"
+    assert evidence.strategy == "STOCK_IMAGE"
+
+
+def test_two_picture_looks_take_different_lines():
+    captions = [
+        SimpleNamespace(start=1.0, end=3.0, text="Take your shoes off.", translated_text=""),
+        SimpleNamespace(start=4.0, end=6.5, text="Open the door.", translated_text=""),
+    ]
+    state = SimpleNamespace(duration_seconds=12, captions=captions)
+    graphics = add_look_overlays(state, [], ["paper_craft", "flat_vector"], True)
+    looks = [item for item in graphics if item.template_id == "look_effect"]
+    assert [item.parameters["effect"] for item in looks] == ["flat_vector", "paper_craft"]
+    assert looks[0].end <= looks[1].start
+
+
+def test_each_finish_is_placed_once():
+    state = SimpleNamespace(duration_seconds=24, captions=[])
+    graphics = add_look_overlays(state, [], ["film", "camera"], True)
+    effects = [item.parameters["effect"] for item in graphics]
+    assert effects == ["camera", "film"]
+
+
 def test_each_selected_look_is_its_own_overlay():
     state = SimpleNamespace(duration_seconds=24, captions=[])
     graphics = add_look_overlays(state, [], ["film", "camera"], True)

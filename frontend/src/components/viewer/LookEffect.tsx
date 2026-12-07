@@ -162,7 +162,7 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
   if (effect === 'flat_vector') {
     const rise = (time * 8) % 8;
     return (
-      <div style={{ ...box, background: 'rgba(236,228,210,0.35)' }}>
+      <div style={box}>
         <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.2 + rise, width: width * 0.16, height: width * 0.16, borderRadius: '50%', background: '#148c96' }} />
         <div style={{ position: 'absolute', left: width * 0.32, top: height * 0.24, width: width * 0.24, height: height * 0.1, background: '#e65a46' }} />
         {[0.22, 0.38, 0.16].map((level, index) => (
