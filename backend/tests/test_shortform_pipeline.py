@@ -157,6 +157,29 @@ def test_a_story_picture_does_not_cover_a_stock_clip():
     assert [item.id for item in kept] == ["stock"]
 
 
+def test_saving_a_story_keeps_it_on_the_project_and_leaves_the_pictures():
+    from app.services.shortform_pipeline import carry_storyline, store_story
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=2.0, end=5.0, parameters={})
+    state = SimpleNamespace(
+        graphics=[stock],
+        settings=SimpleNamespace(picture_plan="story"),
+        ai_ingestion={"status": "completed"},
+    )
+    document, count = store_story(state, "A door.", "The greeting stays, then the door.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "Open the door", "show": True, "characters": "you", "action": "open", "motion": "The figure eases in.", "reason": "The line names a door."},
+    ], False)
+    assert count == 0
+    assert state.graphics == [stock]
+    assert state.ai_ingestion["status"] == "completed"
+    assert state.ai_ingestion["storyline"]["story"] == "A door."
+    assert document["beats"][1]["characters"] == "you"
+    kept = carry_storyline({"status": "completed"}, state.ai_ingestion)
+    assert kept["storyline"]["story"] == "A door."
+    replaced = carry_storyline({"storyline": {"story": "A new reading."}}, state.ai_ingestion)
+    assert replaced["storyline"]["story"] == "A new reading."
+
+
 def test_an_edited_story_replaces_the_paper_board():
     from app.services.shortform_pipeline import place_storyline, storyline_document
     document = storyline_document("story", "Money or life.", "The picture follows the greeting.", [

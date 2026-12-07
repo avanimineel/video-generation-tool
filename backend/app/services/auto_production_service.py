@@ -548,8 +548,10 @@ class AutoProductionService:
             report['shortform'] = summary['shortform']
             write_json(pdir / 'editorial' / 'latest.json', report)
             write_json(pdir / 'thumbnails' / 'visual_reasoning_log.json', [])
-            shortform_block = (state.ai_ingestion or {}).get('shortform')
-            state.ai_ingestion = {
+            previous_ingestion = state.ai_ingestion or {}
+            shortform_block = previous_ingestion.get('shortform')
+            from app.services.shortform_pipeline import carry_storyline
+            state.ai_ingestion = carry_storyline({
                 'caption_layout_note': caption_note,
                 'status': 'completed',
                 'video_hash': video_hash,
@@ -559,7 +561,7 @@ class AutoProductionService:
                 'errors': report['errors'],
                 'auto_produce_mode': produce_mode,
                 'shortform': shortform_block,
-            }
+            }, previous_ingestion)
             project_manager.save_project(state)
             return {
                 'success': True,
@@ -620,7 +622,9 @@ class AutoProductionService:
         # On a cloud failure retain all existing graphics; successfully generated captions remain usable.
         write_json(pdir/'thumbnails'/'visual_reasoning_log.json',reasoning_log)
         summary={'captions_count':len(state.captions),'graphics_count':len(state.graphics),'inserted':len(state.graphics),'needs_review':report.get('needs_review',0),'outcome':report.get('outcome'),'scorecard':report.get('scorecard'),'auto_produce_mode':produce_mode,**mode_meta}
-        state.ai_ingestion={'caption_layout_note':caption_note,'status':{'needs_attention':'needs_review','complete_with_gaps':'completed_with_gaps'}.get(report.get('outcome'),'needs_review' if report.get('needs_review') and not report.get('inserted') else 'completed') if report['status']=='complete' else 'needs_configuration','video_hash':video_hash,'completed_at':datetime.now().isoformat(),'summary':summary,'editorial_run':report['run_id'],'errors':report['errors'],'auto_produce_mode':produce_mode}
+        from app.services.shortform_pipeline import carry_storyline
+        previous_ingestion = state.ai_ingestion or {}
+        state.ai_ingestion = carry_storyline({'caption_layout_note':caption_note,'status':{'needs_attention':'needs_review','complete_with_gaps':'completed_with_gaps'}.get(report.get('outcome'),'needs_review' if report.get('needs_review') and not report.get('inserted') else 'completed') if report['status']=='complete' else 'needs_configuration','video_hash':video_hash,'completed_at':datetime.now().isoformat(),'summary':summary,'editorial_run':report['run_id'],'errors':report['errors'],'auto_produce_mode':produce_mode}, previous_ingestion)
         project_manager.save_project(state)
         return {'success':True,'project':state.model_dump(),'ingestion':state.ai_ingestion,'summary':summary,'reasoning_log':reasoning_log,'editorial_report':report}
 

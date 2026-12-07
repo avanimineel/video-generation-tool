@@ -531,6 +531,26 @@ def remember_storyline(state, document: dict) -> None:
     state.ai_ingestion = ingestion
 
 
+def carry_storyline(fresh: dict, previous) -> dict:
+    """Keep a story the project already saved when a later save does not send one."""
+    stored = previous.get("storyline") if isinstance(previous, dict) else None
+    if stored and "storyline" not in (fresh or {}):
+        fresh = dict(fresh or {})
+        fresh["storyline"] = stored
+    return fresh or {}
+
+
+def store_story(state, story: str, why: str, beats: list, apply_pictures: bool = False):
+    """Write the story onto the project. Pictures change only when the editor applies them."""
+    document = storyline_document(picture_plan(state), story, why, beats)
+    remember_storyline(state, document)
+    count = 0
+    if apply_pictures:
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), document)
+        state.graphics = graphics
+    return document, count
+
+
 def beats_from_lines(lines: list, boards: dict) -> list:
     rows = []
     for index, line in enumerate(lines or []):

@@ -68,7 +68,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
   const [editing, setEditing] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
-  const [working, setWorking] = useState<'save' | 'retry' | ''>('');
+  const [working, setWorking] = useState<'keep' | 'apply' | 'retry' | ''>('');
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [seen, setSeen] = useState(saved);
   const [seenId, setSeenId] = useState(project.id);
@@ -81,7 +81,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
     setBeats(planned ? saved.beats : beatsFromCaptions(project));
     setEditing(null);
     setConfirmRetry(false);
-    setStatus('');
+    if (seenId !== project.id) setStatus('');
   }
 
   const rows = useMemo(() => {
@@ -96,18 +96,18 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
 
   const pictures = beats.filter((beat) => !onSpeaker(beat)).length;
 
-  async function save(nextBeats: StoryBeat[], nextStory = story, nextWhy = why) {
-    setWorking('save');
+  async function save(nextBeats: StoryBeat[], nextStory = story, nextWhy = why, apply = false) {
+    setWorking(apply ? 'apply' : 'keep');
     setStatus('');
     try {
       const updated = await api.saveStoryline(project.id, {
-        action: 'update',
+        action: apply ? 'update' : 'save',
         story: nextStory,
         why: nextWhy,
         beats: nextBeats,
       });
       onSaved({ ...updated, video_url: project.video_url });
-      setStatus('Updated on this video.');
+      setStatus(apply ? 'Updated on this video.' : 'Saved with this project. Open this video later to edit the same story.');
       setEditing(null);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
@@ -144,7 +144,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
           <div>
             <h2 className="text-base font-semibold">{plan === 'story' ? 'Story line' : 'Each caption'}</h2>
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">
-              {pictures} pictures · {beats.length - pictures} stay on the speaker. Read the reason, change a line, then update this video.
+              {pictures} pictures · {beats.length - pictures} stay on the speaker. Save story keeps this plan on the project.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -166,7 +166,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
           {!planned && (
             <CopyableNotice
               className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
-              text="This video has no saved story line. The pictures on it were not planned from the talk, and no reason was kept. Try again to write the story, or edit a line and update this video."
+              text="This video has no saved story line. Save story keeps the plan on this project so it can be edited later. Try again asks the model to write it."
             />
           )}
           {confirmRetry && (
@@ -208,10 +208,18 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
               <button
                 type="button"
                 disabled={busy || working !== ''}
-                onClick={() => { void save(beats); }}
+                onClick={() => { void save(beats, story, why, false); }}
                 className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
               >
-                {working === 'save' ? 'Updating…' : 'Update this video'}
+                {working === 'keep' ? 'Saving…' : 'Save story'}
+              </button>
+              <button
+                type="button"
+                disabled={busy || working !== ''}
+                onClick={() => { void save(beats, story, why, true); }}
+                className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50"
+              >
+                {working === 'apply' ? 'Updating…' : 'Update this video'}
               </button>
               {status && <CopyableNotice text={status} className="text-[11px] text-neutral-700" />}
             </div>
@@ -295,10 +303,10 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
                       <button
                         type="button"
                         disabled={busy || working !== ''}
-                        onClick={() => { void save(beats); }}
+                        onClick={() => { void save(beats, story, why, false); }}
                         className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
                       >
-                        Update this video
+                        {working === 'keep' ? 'Saving…' : 'Save story'}
                       </button>
                     </div>
                   )}

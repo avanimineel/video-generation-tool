@@ -554,7 +554,7 @@ export const api = {
     return `${API_BASE}/media/${projectId}/download-mp4?subtitles_only=${subtitlesOnly}${saved}`;
   },
 
-  async saveStoryline(projectId: string, body: { action: 'update' | 'retry'; story?: string; why?: string; beats?: Array<Record<string, unknown>> }): Promise<ProjectState> {
+  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'save'; story?: string; why?: string; beats?: Array<Record<string, unknown>> }): Promise<ProjectState> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/storyline`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -103,7 +103,10 @@ async def save_project(project_id: str, state: ProjectState):
         state.id = project_id
     from app.services.auto_jobs import active
     if active(project_id):raise HTTPException(status_code=409,detail='Automatic editing is running. Saved results are protected from stale browser state.')
-    if not project_manager.get_project(project_id):raise HTTPException(404, 'Project not found')
+    latest = project_manager.get_project(project_id)
+    if not latest:raise HTTPException(404, 'Project not found')
+    from app.services.shortform_pipeline import carry_storyline
+    state.ai_ingestion = carry_storyline(dict(state.ai_ingestion or {}), latest.ai_ingestion or {})
     project_manager.save_project(state)
     from app.services.overlay_styles import save_creator_preset
     save_creator_preset(state)
@@ -122,6 +125,8 @@ async def autosave_project(project_id: str, state: ProjectState):
         return {'success': True, 'autosaved_at': latest.updated_at, 'subject_masks': {}}
     if state.updated_at != latest.updated_at:
         raise HTTPException(status_code=409,detail='A newer project version is saved. Reload it before editing.')
+    from app.services.shortform_pipeline import carry_storyline
+    state.ai_ingestion = carry_storyline(dict(state.ai_ingestion or {}), latest.ai_ingestion or {})
     from starlette.concurrency import run_in_threadpool
     from app.services.subject_layers import prepare_subject_layers
     await run_in_threadpool(prepare_subject_layers,state,state.graphics)
@@ -144,7 +149,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     """Save an edited story line, or ask the selected model to write it again."""
     from starlette.concurrency import run_in_threadpool
     from app.services.auto_jobs import active
-    from app.services.shortform_pipeline import picture_plan, place_storyline, refresh_storyline, remember_storyline, storyline_document
+    from app.services.shortform_pipeline import refresh_storyline, store_story
 
     if active(project_id):
         raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then try the story again.")
@@ -155,9 +160,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     if action == "retry":
         await run_in_threadpool(refresh_storyline, state)
     else:
-        document = storyline_document(picture_plan(state), req.story, req.why, req.beats or [])
-        remember_storyline(state, document)
-        state.graphics, _count = place_storyline(list(state.graphics or []), document)
+        await run_in_threadpool(store_story, state, req.story, req.why, req.beats or [], action != "save")
     project_manager.save_project(state)
     return project_manager.get_project(project_id)
 
