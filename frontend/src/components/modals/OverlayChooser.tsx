@@ -10,6 +10,8 @@ interface LookOption {
   primary: string;
   styles: string[];
   fits: boolean;
+  club?: 'picture' | 'type';
+  motion?: 'still' | 'move' | 'both';
 }
 
 interface FinishOption {
@@ -18,7 +20,15 @@ interface FinishOption {
   detail: string;
   style: string;
   kind: 'frame' | 'hit';
+  motion?: 'still' | 'move' | 'both';
   fits: boolean;
+}
+
+function motionLabel(motion?: string) {
+  if (motion === 'both') return 'Still and motion';
+  if (motion === 'move') return 'Motion';
+  if (motion === 'still') return 'Still';
+  return '';
 }
 
 interface OverlayChooserProps {
@@ -93,7 +103,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
           <div>
             <h2 className="text-base font-semibold">Choose the look</h2>
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">
-              One look for this {domainName} video. A finish is optional and stays on top of that look.
+              One look for this {domainName} video. It moves, then holds. A finish is one still frame or one short move.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded-md text-neutral-500 hover:bg-neutral-100" aria-label="Close">
@@ -120,23 +130,35 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
           </div>
         </fieldset>
         <div className="grid grid-cols-1 md:grid-cols-[1.3fr_0.9fr] min-h-0 overflow-y-auto">
-          <fieldset className="px-5 py-4 space-y-2 border-b md:border-b-0 md:border-r border-neutral-200">
-            <legend className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 mb-2">Look</legend>
-            {looks.map((row) => {
-              const on = row.id === lookId;
+          <fieldset className="px-5 py-4 space-y-3 border-b md:border-b-0 md:border-r border-neutral-200">
+            <legend className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Look</legend>
+            {(['picture', 'type'] as const).map((club) => {
+              const rows = looks.filter((row) => (row.club || 'picture') === club);
+              if (!rows.length) return null;
               return (
-                <label key={row.id} className={`flex gap-3 p-3 rounded-lg border cursor-pointer ${on ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
-                  <input type="radio" name="look" className="mt-1" checked={on} onChange={() => { setLookId(row.id); if (row.styles.includes(finishId)) setFinishId(''); }} />
-                  <span>
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold">{row.label}</span>
-                      {row.fits && (
-                        <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-900 text-white">Fits {domainName}</span>
-                      )}
-                    </span>
-                    <span className="block text-xs text-neutral-600 mt-1">{row.detail}</span>
-                  </span>
-                </label>
+                <div key={club} className="space-y-2">
+                  <div className="text-[11px] font-semibold text-neutral-500">{club === 'picture' ? 'Picture' : 'Type'}</div>
+                  {rows.map((row) => {
+                    const on = row.id === lookId;
+                    return (
+                      <label key={row.id} className={`flex gap-3 p-3 rounded-lg border cursor-pointer ${on ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
+                        <input type="radio" name="look" className="mt-1" checked={on} onChange={() => { setLookId(row.id); if (row.styles.includes(finishId)) setFinishId(''); }} />
+                        <span>
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold">{row.label}</span>
+                            {motionLabel(row.motion) && (
+                              <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700">{motionLabel(row.motion)}</span>
+                            )}
+                            {row.fits && (
+                              <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-900 text-white">Fits {domainName}</span>
+                            )}
+                          </span>
+                          <span className="block text-xs text-neutral-600 mt-1">{row.detail}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               );
             })}
           </fieldset>
@@ -189,7 +211,12 @@ function FinishRow({ row, selected, onSelect }: { row: FinishOption; selected: b
     <label className={`flex gap-3 p-2.5 rounded-lg border cursor-pointer ${selected ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
       <input type="radio" name="finish" className="mt-0.5" checked={selected} onChange={onSelect} />
       <span>
-        <span className="text-sm font-semibold">{row.label}</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">{row.label}</span>
+          {motionLabel(row.motion) && (
+            <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700">{motionLabel(row.motion)}</span>
+          )}
+        </span>
         <span className="block text-xs text-neutral-600 mt-0.5">{row.detail}</span>
       </span>
     </label>

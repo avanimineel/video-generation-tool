@@ -145,6 +145,24 @@ def test_a_board_is_kept_only_when_the_model_copies_the_line():
     assert found[1]["full"] is True
 
 
+def test_a_repeated_chart_is_replaced_by_a_board_for_each_new_thing(monkeypatch):
+    from app.services.shortform_pipeline import paper_purple_agent
+    hello = _caption(0.2, 1.2, "Hello there")
+    shoes = _caption(2.0, 5.0, "Take your shoes off")
+    door = _caption(6.0, 9.0, "Open the door")
+    state = SimpleNamespace(captions=[hello, shoes, door], settings=SimpleNamespace(picture_plan="story"), ai_ingestion={})
+    chart = SimpleNamespace(id="chart", template_id="look_effect", start=2.0, end=5.0, parameters={"effect": "flat_vector"})
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", lambda lines: {"story": "", "why": "", "boards": {}})
+    kept, report = paper_purple_agent(state, [chart], {"lines": []}, ["paper_purple"], True)
+    assert report["scenes"] >= 2
+    assert all((getattr(item, "parameters", None) or {}).get("effect") != "flat_vector" for item in kept)
+    kinds = [(item.parameters.get("board") or {}).get("kind") for item in kept]
+    assert "picture" in kinds
+    assert len(set(kinds)) >= 1
+    labels = {item.parameters.get("characters") or item.parameters.get("label") for item in kept}
+    assert "shoes" in labels or "door" in labels
+
+
 def test_a_story_picture_does_not_cover_a_stock_clip():
     from app.services.shortform_pipeline import place_storyline, storyline_document
     document = storyline_document("story", "A door.", "The picture follows the greeting.", [
@@ -299,8 +317,9 @@ def test_paper_cut_is_built_from_the_spoken_line():
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
     scenes = [item for item in kept if (item.parameters or {}).get("effect") == "paper_purple"]
-    assert scenes == []
-    assert report["paper_purple"]["scenes"] == 0
+    assert len(scenes) == 1
+    assert scenes[0].parameters["board"]["kind"] in {"card", "choice", "picture"}
+    assert report["paper_purple"]["scenes"] == 1
     assert outline("shoes") != outline("plates")
     assert cut_layers("shoes off")[0]["word"] == "shoes"
     assert cut_pose(0.0)["scale"] < 0.2
@@ -326,14 +345,15 @@ def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():
     assert all(item.start < 7 or item.start >= 12 for item in punches)
 
 
-def test_a_look_in_a_pause_is_dropped_and_a_long_gap_gets_a_speech_look():
+def test_a_look_in_a_pause_is_dropped_and_the_gap_stays_clear():
     captions = [_caption(0.2, 1.4, "Hello there"), _caption(9.0, 11.0, "Then the family waited")]
     state = SimpleNamespace(captions=captions, graphics=[], duration_seconds=12, settings=SimpleNamespace(domain_profile="general"), ai_ingestion={})
     look = SimpleNamespace(id="paper-gap", start=4.0, end=6.0, template_id="look_effect", title="Crumpled paper", parameters={"effect": "paper"})
     kept, report = run_shortform_agents(state, [look], ["paper", "film"], True, None)
     assert "paper-gap" not in [item.id for item in kept]
-    assert any(getattr(item, "parameters", {}).get("interrupt") for item in kept)
+    assert not any((getattr(item, "parameters", None) or {}).get("interrupt") for item in kept)
     assert report["interrupt"]["dropped"][0]["reason"] == "pause"
+    assert report["interrupt"]["added"] == 0
 
 
 def test_pause_tighten_closes_the_gap_and_keeps_the_words():

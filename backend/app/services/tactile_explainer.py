@@ -252,3 +252,80 @@ def boards_from_model(lines: list) -> dict:
     finally:
         release_qwen()
     return found
+
+
+_NUMBER_WORDS = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+
+
+def _as_said(word: str, sentence: str) -> str:
+    target = str(word or "").lower()
+    if not target:
+        return ""
+    for token in sentence.split():
+        bare = token.strip(".,!?;:\"'")
+        if bare.lower() == target:
+            return bare
+    return ""
+
+
+def boards_for_lines(lines: list) -> dict:
+    """One animated board per new thing already named in the line. A repeat stays on the speaker."""
+    from app.services.shot_direction import _TRAVEL, _words, direct_line
+
+    boards = {}
+    previous = ""
+    last_picture = -10.0
+    for index, line in enumerate(lines or []):
+        text = " ".join(str((line or {}).get("text") or "").split())
+        decision = direct_line({
+            "text": text,
+            "intent": (line or {}).get("intent") or "",
+            "viral": (line or {}).get("viral") or [],
+        }, previous)
+        if decision["draw"] and decision["subject"]:
+            previous = decision["subject"]
+        start = float((line or {}).get("start") or 0)
+        holding = start > 0 and start - last_picture < 4
+        if not text or not decision["draw"] or decision["cut"] == "match" or holding:
+            reason = "The picture is still holding." if holding else (
+                "The same thing is already on screen." if decision["cut"] == "match" else "Left on the speaker."
+            )
+            boards[index] = {"show": False, "kind": "speaker", "reason": reason}
+            continue
+        subject = _as_said(decision["subject"], text)
+        extra = _as_said(decision["extra"], text)
+        action = ""
+        for word in _words(text):
+            if word in _TRAVEL:
+                action = _as_said(word, text)
+                break
+        number = any(character.isdigit() for character in decision["subject"]) or decision["subject"] in _NUMBER_WORDS
+        if number and not extra:
+            kind = "gauge" if "%" in text or "percent" in text.lower() else "line"
+            motion = "It winds up, then holds." if decision["anticipation"] else "The word eases on, then holds."
+            board = {"kind": kind, "label": subject, "motion": motion}
+        elif action:
+            board = {
+                "kind": "picture",
+                "characters": subject,
+                "action": action,
+                "label": subject,
+                "motion": "The figure eases across, then holds." if decision["arc"] else "The figure eases on, then holds.",
+            }
+        elif extra:
+            board = {
+                "kind": "choice",
+                "left": subject,
+                "right": extra,
+                "motion": "The two sides ease apart, then hold.",
+            }
+        else:
+            board = {"kind": "card", "label": subject, "motion": "The card eases down, then holds."}
+        board.update({
+            "show": True,
+            "reason": f"The line names {subject}.",
+        })
+        boards[index] = board
+        if start > 0:
+            last_picture = start
+    return boards

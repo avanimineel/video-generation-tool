@@ -26,8 +26,9 @@ The look owns the palette. A finish is one layer for the video. The ease is the 
 
 - `build_story` writes the decision onto every line before any overlay runs.
 - Paper cut reads `tactile-explainer`. The local model names the board. The colours stay on that palette.
-- Picture looks (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`, `streaming`) land on drawing lines and carry the same `cut`, `anticipation`, and `arc`.
-- A finish (film, camera, grain, glitch) stays one layer. It is not repeated on every line.
+- Paper cut is the picture look. It reads this line and eases on, then holds. Kinetic captions are the type: the word moves, then holds.
+- A fixed chart (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`) is not placed. The same shapes were landing on every caption.
+- A frame (film, camera, live frame) is one still. A hit (confetti, storm, glitch, light leak) is one short move. Neither is repeated on every line.
 
 ## Do not
 
