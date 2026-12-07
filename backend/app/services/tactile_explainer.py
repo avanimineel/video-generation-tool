@@ -80,16 +80,15 @@ BOARD_KINDS = {"speaker", "card", "pill", "line", "gauge", "bars", "choice"}
 
 
 def board_prompt(lines: list) -> str:
-    """Ask the local model which board one spoken line gets. The line is quoted, not rewritten."""
+    """Ask the local model what this one line shows. The line is quoted, not rewritten."""
     text = lines[0]["text"] if lines else ""
     return (
-        "Choose one board for this spoken line. Copy any label from this line only. "
-        "Do not add words. Do not repeat the whole line in a field. "
-        "card keeps the speaker. pill is a short claim on the speaker. "
-        "line types the line on cream paper. gauge is a meter. bars are two amounts. "
-        "choice is two sides named in the line. "
-        "reason is one short sentence saying why this picture. "
-        'Reply with JSON only: {"kind":"card","left":"","right":"","label":"","reason":""}\n\n'
+        "Decide the picture for this spoken line. "
+        "show is false when the line has nothing to show and the speaker stays. "
+        "characters, action, and words are short copies from this line, or empty. "
+        "motion is how the picture moves. reason is why. "
+        "Do not add words that are not in the line. "
+        'Reply with JSON only: {"show":false,"characters":"","action":"","motion":"","words":"","reason":""}\n\n'
         f"Line: {text}"
     )
 
@@ -105,20 +104,44 @@ def _copied(phrase: str, sentence: str) -> str:
     return text
 
 
+def _shown(raw, copied: bool, kind: str) -> bool:
+    """The model says whether this line has a picture. A named board still counts."""
+    show = raw.get("show")
+    if isinstance(show, bool):
+        return show and (copied or kind in BOARD_KINDS - {"speaker"})
+    text = str(show or "").strip().lower()
+    if text in {"false", "no", "0"} or kind == "speaker":
+        return False
+    if text in {"true", "yes", "1"}:
+        return copied or kind in BOARD_KINDS - {"speaker"}
+    return copied or kind in BOARD_KINDS - {"speaker"}
+
+
 def board_from_reply(raw, sentence: str, index: int = 0) -> dict | None:
-    """Keep a model board only when its kind is known and its words are in the sentence."""
+    """Keep a picture when its words are in the sentence. Any other name is still a picture."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").strip().lower()
-    if kind not in BOARD_KINDS:
-        return None
     sentence = " ".join(str(sentence or "").split())
+    characters = _copied(raw.get("characters"), sentence)
+    action = _copied(raw.get("action"), sentence)
     left = _copied(raw.get("left"), sentence)
     right = _copied(raw.get("right"), sentence)
-    label = _copied(raw.get("label"), sentence)
+    label = _copied(raw.get("words") or raw.get("label"), sentence)
+    copied = bool(characters or action or left or right or label)
     reason = " ".join(str(raw.get("reason") or "").split())[:280]
+    motion = " ".join(str(raw.get("motion") or "").split())[:160]
+    shown = _shown(raw, copied, kind)
+    if not shown:
+        kind = "speaker"
+    elif kind not in BOARD_KINDS or kind == "speaker":
+        kind = "picture"
     return {
+        "show": shown,
         "kind": kind,
+        "characters": characters,
+        "action": action,
+        "motion": motion,
         "left": left,
         "right": right,
         "label": label,
@@ -139,7 +162,7 @@ def parse_boards(text: str, lines: list) -> dict:
         data = json.loads(match.group(0))
     except ValueError:
         return {}
-    if isinstance(data, dict) and "kind" in data and len(lines) == 1:
+    if isinstance(data, dict) and len(lines) == 1 and any(key in data for key in ("kind", "show", "words", "characters")):
         board = board_from_reply(data, lines[0]["text"], 0)
         return {0: board} if board else {}
     raw_rows = data.get("boards") if isinstance(data, dict) else None
@@ -167,14 +190,12 @@ def story_prompt(lines: list) -> str:
     return (
         "Plan the pictures for this whole talk before you answer. "
         "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
-        "A greeting, a filler, and a repeated idea get kind speaker and no picture. "
-        "Keep the speaker, then a comparison or a chart, then return to the speaker. "
-        "The two sides of the argument keep the same words whenever they return. "
-        "Kinds: speaker, card, pill, line, gauge, bars, choice. "
-        "left, right, and label are short copies from that same line, or empty. Do not invent words. "
+        "A greeting, a filler, and a repeated idea stay on the speaker with show false. "
+        "For a picture, show is true. characters, action, and words are short copies from that same line, or empty. "
+        "motion is how that picture moves. "
         "story is one sentence for the whole talk. why is one sentence for this order. "
-        "reason is one sentence for that line. "
-        'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"kind":"speaker","left":"","right":"","label":"","reason":""}]}\n\n'
+        "reason is one sentence for that line. Do not invent words that are not in the line. "
+        'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}\n\n'
         "Lines:\n" + "\n".join(rows)
     )
 

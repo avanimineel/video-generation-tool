@@ -19,11 +19,11 @@ The look is drawn in code from `tactile_explainer.TOKENS`. The spoken line picks
 | `#1E1E1E` | Ink |
 | `#A39E93` | Words not yet spoken |
 
-The studio choice `picture_plan` selects the plan. `story` sends every caption to the editorial Gemini model in one pass. It groups one idea, leaves a greeting on the speaker, and orders a comparison or a chart before the speaker returns. `caption` asks the local Qwen model to name one board per line. The code does not decide that a word becomes a chart. It draws the kind the selected model named, and only when every label is copied from that caption. No reply leaves the speaker with no board.
+The studio choice `picture_plan` selects the plan. `story` sends every caption to the editorial Gemini model in one pass. It groups one idea and leaves a greeting on the speaker. `caption` asks the local Qwen model about one line. Neither prompt names a board type. A picture carries the characters, the action, the motion, and the words the model copied from that line. A line with nothing copied stays on the speaker. The painter eases a figure on when the line names someone, and reveals the words with the line.
 
 The plan is saved on the project as `ai_ingestion.storyline`: one story sentence, why that order, and a reason on every line. **View story** opens that plan. Update this video keeps an edited line. Try again asks the selected model to write the plan once more.
 
-The painter can draw `card`, `pill`, `line`, `gauge`, `bars`, and `choice`. A card and a pill leave the speaker visible. A gauge, the bars, a choice, and a line fill the frame with cream paper.
+A picture from the story leaves the speaker visible. The figure moves in with the line, and the copied words appear with it.
 
 Captions on the speaker use the white strip. The words and the times stay as spoken.
 

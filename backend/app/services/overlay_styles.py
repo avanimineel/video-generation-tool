@@ -826,6 +826,30 @@ def _paper_mark(draw, width, height, cut, progress, colour):
     draw.polygon(edge, fill=colour)
 
 
+def _paper_scene(draw, width, height, board, progress, ink):
+    """One picture from the story fields. A figure eases on when the line names someone."""
+    from app.services.tactile_explainer import shown_line
+
+    characters = str(board.get("characters") or "").strip()
+    action = str(board.get("action") or "").strip()
+    if characters or action:
+        _paper_person(
+            draw,
+            int(width * (0.16 + 0.42 * progress)),
+            int(height * 0.9),
+            max(0.45, height / 900),
+            "person",
+            "stand",
+        )
+        _paper_words(draw, int(width * 0.08), int(height * 0.62), characters or action, ink, int(width * 0.4), max(14, int(min(width, height) * 0.03)), True)
+    line = shown_line(board.get("line") or board.get("label") or "", progress)
+    if line:
+        _paper_words(draw, int(width * 0.08), int(height * 0.12), line, ink, int(width * 0.84), max(16, int(min(width, height) * 0.04)))
+    if progress > 0.25 and (board.get("left") or board.get("right")):
+        _paper_words(draw, int(width * 0.08), int(height * 0.74), str(board.get("left") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
+        _paper_words(draw, int(width * 0.52), int(height * 0.74), str(board.get("right") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
+
+
 def _paper_board(draw, width, height, board, cuts, elapsed):
     """Draw one animated paper board. A card, cover, or pill leaves the speaker visible."""
     import math
@@ -860,6 +884,9 @@ def _paper_board(draw, width, height, board, cuts, elapsed):
                 int(height * place[1]) + side,
             ), fill=colour)
         _paper_words(draw, int(width * 0.1), int(height * 0.12), line, ink, int(width * 0.8), sentence_size)
+    if kind == "picture":
+        _paper_scene(draw, width, height, board, progress, ink)
+        return
     if kind == "gauge":
         box = (int(width * 0.16), int(height * 0.32), int(width * 0.84), int(height * 0.78))
         draw.pieslice(box, 180, 240, fill=slate)

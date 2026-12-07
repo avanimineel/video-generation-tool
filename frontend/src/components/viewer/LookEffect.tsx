@@ -29,7 +29,7 @@ interface LookEffectProps {
   cast?: PaperCast[];
   props?: string[];
   cuts?: PaperCut[];
-  board?: { kind?: string; label?: string; left?: string; right?: string; line?: string; index?: number; ink?: string; full?: boolean };
+  board?: { kind?: string; label?: string; left?: string; right?: string; line?: string; index?: number; ink?: string; full?: boolean; characters?: string; action?: string; motion?: string };
 }
 
 const BITS = [0.08, 0.17, 0.29, 0.41, 0.53, 0.66, 0.74, 0.88, 0.13, 0.37, 0.61, 0.82];
@@ -211,6 +211,28 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
         ))}
         {full && (
           <div style={{ position: 'absolute', left: width * 0.1, top: height * 0.14, width: width * 0.8, color: '#1E1E1E', fontFamily: 'Courier New, monospace', fontSize: Math.max(16, width * 0.045), lineHeight: 1.35 }}>{phrase}</div>
+        )}
+        {kind === 'picture' && (
+          <>
+            {phrase && (
+              <div style={{ position: 'absolute', left: width * 0.08, top: height * 0.12, width: width * 0.84, color: '#1E1E1E', fontFamily: 'Courier New, monospace', fontSize: Math.max(16, width * 0.04), lineHeight: 1.35 }}>{phrase}</div>
+            )}
+            {(board?.characters || board?.action) && (
+              <div style={{ position: 'absolute', left: width * (0.12 + 0.42 * progress), top: height * 0.42, width: Math.max(36, width * 0.12), height: height * 0.42 }}>
+                <div style={{ width: '46%', height: '22%', margin: '0 auto', borderRadius: '50%', background: '#F5DCC4' }} />
+                <div style={{ width: '70%', height: '48%', margin: '4px auto 0', borderRadius: 12, background: '#3B6E9C' }} />
+              </div>
+            )}
+            {(board?.characters || board?.action) && (
+              <div style={{ position: 'absolute', left: width * 0.08, top: height * 0.62, width: width * 0.4, color: '#1E1E1E', fontWeight: 800, fontSize: Math.max(12, width * 0.03) }}>{board?.characters || board?.action}</div>
+            )}
+            {(board?.left || board?.right) && progress > 0.25 && (
+              <>
+                <div style={{ position: 'absolute', left: width * 0.08, top: height * 0.74, width: width * 0.36, color: '#1E1E1E', fontWeight: 800, fontSize: Math.max(12, width * 0.03) }}>{board?.left}</div>
+                <div style={{ position: 'absolute', left: width * 0.52, top: height * 0.74, width: width * 0.36, color: '#1E1E1E', fontWeight: 800, fontSize: Math.max(12, width * 0.03) }}>{board?.right}</div>
+              </>
+            )}
+          </>
         )}
         {kind === 'gauge' && (
           <>

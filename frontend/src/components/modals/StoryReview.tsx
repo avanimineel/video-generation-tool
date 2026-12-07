@@ -7,7 +7,11 @@ interface StoryBeat {
   start: number;
   end: number;
   text: string;
+  show?: boolean;
   kind: string;
+  characters?: string;
+  action?: string;
+  motion?: string;
   left: string;
   right: string;
   label: string;
@@ -23,18 +27,14 @@ interface StoryReviewProps {
   onSaved: (project: ProjectState) => void;
 }
 
-const KINDS: { id: string; label: string }[] = [
-  { id: 'speaker', label: 'On the speaker' },
-  { id: 'card', label: 'Title card' },
-  { id: 'pill', label: 'Short claim' },
-  { id: 'line', label: 'Typed line' },
-  { id: 'gauge', label: 'Gauge' },
-  { id: 'bars', label: 'Two bars' },
-  { id: 'choice', label: 'Two sides' },
-];
+function onSpeaker(beat: StoryBeat) {
+  return beat.show === false || beat.kind === 'speaker';
+}
 
-function kindLabel(kind: string) {
-  return KINDS.find((row) => row.id === kind)?.label || 'On the speaker';
+function pictureSummary(beat: StoryBeat) {
+  if (onSpeaker(beat)) return 'On the speaker';
+  const parts = [beat.characters, beat.action, beat.motion, beat.label].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Picture';
 }
 
 function beatsFromCaptions(project: ProjectState): StoryBeat[] {
@@ -45,7 +45,11 @@ function beatsFromCaptions(project: ProjectState): StoryBeat[] {
       start: caption.start,
       end: caption.end,
       text: (caption.translated_text || caption.text || '').trim(),
+      show: false,
       kind: 'speaker',
+      characters: '',
+      action: '',
+      motion: '',
       left: '',
       right: '',
       label: '',
@@ -85,11 +89,11 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
     return beats.filter((beat) =>
       beat.text.toLowerCase().includes(needle)
       || (beat.reason || '').toLowerCase().includes(needle)
-      || kindLabel(beat.kind).toLowerCase().includes(needle)
+      || pictureSummary(beat).toLowerCase().includes(needle)
     );
   }, [beats, query]);
 
-  const pictures = beats.filter((beat) => beat.kind && beat.kind !== 'speaker').length;
+  const pictures = beats.filter((beat) => !onSpeaker(beat)).length;
 
   async function save(nextBeats: StoryBeat[], nextStory = story, nextWhy = why) {
     setWorking('save');
@@ -194,7 +198,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
                 value={why}
                 onChange={(event) => setWhy(event.target.value)}
                 rows={2}
-                placeholder="Why the speaker, the comparison, and the chart fall in this order"
+                placeholder="Why the pictures fall in this order"
                 className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900"
               />
             </label>
@@ -237,9 +241,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
                     <div className="min-w-0 flex-1">
                       <p className="text-xs text-neutral-900">{beat.text}</p>
                       <p className="mt-1 text-[11px] text-neutral-600">
-                        <span className="font-semibold text-neutral-800">{kindLabel(beat.kind)}</span>
-                        {beat.label ? ` · ${beat.label}` : ''}
-                        {beat.left || beat.right ? ` · ${[beat.left, beat.right].filter(Boolean).join(' / ')}` : ''}
+                        <span className="font-semibold text-neutral-800">{pictureSummary(beat)}</span>
                       </p>
                       <p className="mt-0.5 text-[11px] text-neutral-500">{beat.reason || 'No reason was kept for this line.'}</p>
                     </div>
@@ -253,30 +255,30 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
                   </div>
                   {openRow && (
                     <div className="mt-2 space-y-1.5">
-                      <label className="block text-[11px] text-neutral-600">
-                        Picture
-                        <select
-                          value={KINDS.some((row) => row.id === beat.kind) ? beat.kind : 'speaker'}
-                          onChange={(event) => patch(beat.index, { kind: event.target.value })}
-                          className="mt-0.5 block w-full rounded border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900"
-                        >
-                          {KINDS.map((row) => (
-                            <option key={row.id} value={row.id}>{row.label}</option>
-                          ))}
-                        </select>
+                      <label className="flex items-center gap-2 text-[11px] text-neutral-700">
+                        <input
+                          type="checkbox"
+                          checked={onSpeaker(beat)}
+                          onChange={(event) => patch(beat.index, event.target.checked ? { show: false, kind: 'speaker' } : { show: true, kind: 'picture' })}
+                        />
+                        Keep the speaker, with no picture
                       </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <label className="text-[11px] text-neutral-600">
-                          Label
-                          <input value={beat.label} onChange={(event) => patch(beat.index, { label: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                          Characters
+                          <input value={beat.characters || ''} onChange={(event) => patch(beat.index, { characters: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
                         </label>
                         <label className="text-[11px] text-neutral-600">
-                          Left
-                          <input value={beat.left} onChange={(event) => patch(beat.index, { left: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                          Action
+                          <input value={beat.action || ''} onChange={(event) => patch(beat.index, { action: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
                         </label>
                         <label className="text-[11px] text-neutral-600">
-                          Right
-                          <input value={beat.right} onChange={(event) => patch(beat.index, { right: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                          Motion
+                          <input value={beat.motion || ''} onChange={(event) => patch(beat.index, { motion: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                        </label>
+                        <label className="text-[11px] text-neutral-600">
+                          Words
+                          <input value={beat.label} onChange={(event) => patch(beat.index, { label: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
                         </label>
                       </div>
                       <label className="block text-[11px] text-neutral-600">

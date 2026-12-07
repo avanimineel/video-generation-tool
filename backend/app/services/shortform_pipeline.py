@@ -458,27 +458,51 @@ def picture_plan(state) -> str:
     return plan if plan in ("story", "caption") else "story"
 
 
+def _clip(value, limit: int = 80) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
 def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
     """The plan the editor can read: one story, why that order, and one reason per line."""
     from app.services.tactile_explainer import BOARD_KINDS
 
     rows = []
     for index, beat in enumerate(beats or []):
-        kind = str((beat or {}).get("kind") or "speaker").strip().lower()
-        if kind not in BOARD_KINDS:
+        beat = beat or {}
+        kind = str(beat.get("kind") or "").strip().lower()
+        characters = _clip(beat.get("characters"))
+        action = _clip(beat.get("action"))
+        motion = _clip(beat.get("motion"), 160)
+        label = _clip(beat.get("label") or beat.get("words"))
+        left = _clip(beat.get("left"))
+        right = _clip(beat.get("right"))
+        copied = bool(characters or action or label or left or right)
+        show = beat.get("show")
+        if isinstance(show, str):
+            show = show.strip().lower() not in {"false", "no", "0", ""}
+        if show is None:
+            show = kind not in {"", "speaker"} or copied
+        show = bool(show)
+        if not show:
             kind = "speaker"
-        reason = " ".join(str((beat or {}).get("reason") or "").split())[:280]
+        elif kind not in BOARD_KINDS or kind == "speaker":
+            kind = "picture"
+        reason = _clip(beat.get("reason"), 280)
         if not reason:
             reason = "Left on the speaker." if kind == "speaker" else "Named from this line."
         rows.append({
             "index": index,
-            "start": round(float((beat or {}).get("start") or 0), 2),
-            "end": round(float((beat or {}).get("end") or 0), 2),
-            "text": " ".join(str((beat or {}).get("text") or "").split()),
+            "start": round(float(beat.get("start") or 0), 2),
+            "end": round(float(beat.get("end") or 0), 2),
+            "text": " ".join(str(beat.get("text") or "").split()),
+            "show": show,
             "kind": kind,
-            "left": " ".join(str((beat or {}).get("left") or "").split())[:80],
-            "right": " ".join(str((beat or {}).get("right") or "").split())[:80],
-            "label": " ".join(str((beat or {}).get("label") or "").split())[:80],
+            "characters": characters,
+            "action": action,
+            "motion": motion,
+            "left": left,
+            "right": right,
+            "label": label,
             "reason": reason,
         })
     return {
@@ -503,7 +527,11 @@ def beats_from_lines(lines: list, boards: dict) -> list:
             "start": line.get("start"),
             "end": line.get("end"),
             "text": line.get("text"),
+            "show": board.get("show", board.get("kind") not in (None, "", "speaker")),
             "kind": board.get("kind") or "speaker",
+            "characters": board.get("characters") or "",
+            "action": board.get("action") or "",
+            "motion": board.get("motion") or "",
             "left": board.get("left") or "",
             "right": board.get("right") or "",
             "label": board.get("label") or "",
@@ -527,7 +555,7 @@ def place_storyline(graphics, document: dict):
     last_end = -1.0
     plan = document.get("plan") or "story"
     for beat in document.get("beats") or []:
-        if beat.get("kind") == "speaker" or not beat.get("text"):
+        if beat.get("kind") == "speaker" or beat.get("show") is False or not beat.get("text"):
             continue
         start = float(beat.get("start") or 0)
         if start < last_end:
@@ -541,6 +569,9 @@ def place_storyline(graphics, document: dict):
         kind = beat["kind"]
         board = {
             "kind": kind,
+            "characters": beat.get("characters") or "",
+            "action": beat.get("action") or "",
+            "motion": beat.get("motion") or "",
             "left": beat.get("left") or "",
             "right": beat.get("right") or "",
             "label": beat.get("label") or "",
@@ -555,12 +586,15 @@ def place_storyline(graphics, document: dict):
             start,
             end,
             "look_effect",
-            board.get("label") or "paper",
+            board.get("label") or board.get("characters") or "picture",
             {
                 "editorial_generated": True,
                 "effect": "paper_purple",
                 "look_overlay": True,
-                "subject": board.get("label") or "paper",
+                "subject": board.get("label") or board.get("characters") or "picture",
+                "characters": board["characters"],
+                "action": board["action"],
+                "motion": board["motion"],
                 "cuts": [],
                 "board": board,
                 "scene_start": round(start, 2),
