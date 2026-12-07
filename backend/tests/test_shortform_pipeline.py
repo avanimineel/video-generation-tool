@@ -92,87 +92,161 @@ def test_emphasis_and_entity_use_the_spoken_line():
     assert report["stock_vfx"]["fallback"] == "procedural"
 
 
-def test_paper_purple_draws_the_brief_and_keeps_the_camera_locked(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.paper_purple_scenes._model_briefs",
-        lambda groups: {0: {
-            "subject": "a medical bill",
-            "action": "",
-            "setting": "a desk",
-            "entities": ["medical bill"],
-        }},
+def test_a_story_drops_a_greeting_and_keeps_one_picture(monkeypatch):
+    from app.services.shortform_pipeline import paper_purple_agent
+    from app.services.tactile_explainer import story_prompt
+    hello = _caption(0.2, 1.2, "Hello there")
+    enough = _caption(2.0, 5.0, "This book helps me discover what's enough for me")
+    state = SimpleNamespace(captions=[hello, enough], settings=SimpleNamespace(picture_plan="story"))
+    prompt = story_prompt([{"text": "A person opens the book"}])
+    assert "Kinds:" not in prompt
+    assert "gauge" not in prompt
+    assert "characters" in prompt
+
+    def fake_story(lines):
+        assert [line["text"] for line in lines] == ["Hello there", "This book helps me discover what's enough for me"]
+        return {
+            "story": "The book is the point of the talk.",
+            "why": "The greeting stays on the speaker, then the book.",
+            "boards": {
+                0: {"show": False, "characters": "", "action": "", "motion": "", "label": "", "reason": "A greeting stays on the speaker.", "line": lines[0]["text"], "index": 0},
+                1: {"show": True, "characters": "book", "action": "discover", "motion": "The book eases on.", "label": "enough", "reason": "The line names the book.", "line": lines[1]["text"], "index": 1},
+            },
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_story)
+    kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, [{"start": 0.2, "end": 1.0, "text": "hello"}])
+    assert report["status"] == "story"
+    assert len(kept) == 1
+    assert kept[0].parameters["board"]["kind"] == "picture"
+    assert kept[0].parameters["characters"] == "book"
+    assert kept[0].parameters["motion"] == "The book eases on."
+    assert kept[0].start == 2.0
+    assert state.ai_ingestion["storyline"]["beats"][0]["kind"] == "speaker"
+    assert "greeting" in state.ai_ingestion["storyline"]["beats"][0]["reason"]
+
+
+def test_a_board_is_kept_only_when_the_model_copies_the_line():
+    from app.services.tactile_explainer import board_from_reply, parse_boards
+    sentence = "This book helps me discover what's enough for me"
+    copied = board_from_reply({"show": True, "characters": "book", "words": "enough"}, sentence)
+    assert copied["kind"] == "picture"
+    assert copied["characters"] == "book"
+    assert copied["label"] == "enough"
+    assert board_from_reply({"kind": "gauge", "label": "wallet"}, sentence)["label"] == ""
+    assert board_from_reply({"kind": "house", "label": "wallet"}, sentence)["show"] is False
+    assert board_from_reply({"kind": "house", "label": "book"}, sentence)["kind"] == "picture"
+    lines = [{"text": sentence}, {"text": "reduce expenses and increase income"}]
+    reply = '{"story":"Enough against income.","why":"The meter comes first.","boards":[{"id":0,"kind":"gauge","left":"","right":"","label":"enough","reason":"The line is about enough."},{"id":1,"kind":"bars","left":"expenses","right":"income","label":"expenses","reason":"The line names two amounts."}]}'
+    found = parse_boards(reply, lines)
+    assert found[0]["kind"] == "gauge"
+    assert found[0]["reason"] == "The line is about enough."
+    assert found[1]["left"] == "expenses"
+    assert found[1]["full"] is True
+
+
+def test_a_story_picture_does_not_cover_a_stock_clip():
+    from app.services.shortform_pipeline import place_storyline, storyline_document
+    document = storyline_document("story", "A door.", "The picture follows the greeting.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "Open the door", "show": True, "characters": "you", "action": "open", "motion": "The figure eases in.", "reason": "The line names a door."},
+    ])
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=2.0, end=5.0, parameters={})
+    kept, count = place_storyline([stock], document)
+    assert count == 0
+    assert [item.id for item in kept] == ["stock"]
+
+
+def test_saving_a_story_keeps_it_on_the_project_and_leaves_the_pictures():
+    from app.services.shortform_pipeline import carry_storyline, store_story
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=2.0, end=5.0, parameters={})
+    state = SimpleNamespace(
+        graphics=[stock],
+        settings=SimpleNamespace(picture_plan="story"),
+        ai_ingestion={"status": "completed"},
     )
+    document, count = store_story(state, "A door.", "The greeting stays, then the door.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "Open the door", "show": True, "characters": "you", "action": "open", "motion": "The figure eases in.", "reason": "The line names a door."},
+    ], False)
+    assert count == 0
+    assert state.graphics == [stock]
+    assert state.ai_ingestion["status"] == "completed"
+    assert state.ai_ingestion["storyline"]["story"] == "A door."
+    assert document["beats"][1]["characters"] == "you"
+    kept = carry_storyline({"status": "completed"}, state.ai_ingestion)
+    assert kept["storyline"]["story"] == "A door."
+    replaced = carry_storyline({"storyline": {"story": "A new reading."}}, state.ai_ingestion)
+    assert replaced["storyline"]["story"] == "A new reading."
+
+
+def test_an_edited_story_replaces_the_paper_board():
+    from app.services.shortform_pipeline import place_storyline, storyline_document
+    document = storyline_document("story", "Money or life.", "The picture follows the greeting.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "which one would you choose", "show": True, "characters": "you", "action": "choose", "motion": "Two words ease apart.", "reason": "The line names two sides."},
+    ])
+    old = SimpleNamespace(id="old", template_id="look_effect", parameters={"effect": "paper_purple"})
+    other = SimpleNamespace(id="keep", template_id="youtube_insert", parameters={})
+    kept, count = place_storyline([old, other], document)
+    assert count == 1
+    assert [item.id for item in kept][0] == "keep"
+    assert kept[1].parameters["board"]["kind"] == "picture"
+    assert kept[1].parameters["characters"] == "you"
+    assert kept[1].parameters["board"]["reason"].startswith("The line names")
+
+
+def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
+    from app.services.shortform_pipeline import paper_purple_agent
+    enough = _caption(15.5, 17.8, "This book helps me discover what's enough for me")
+    money = _caption(22.2, 26.5, "can reduce our expenses and increase your passive income")
+    state = SimpleNamespace(captions=[enough, money], settings=SimpleNamespace(picture_plan="caption"))
+    claims = [
+        {"start": 15.7, "end": 17.1, "text": "book"},
+        {"start": 22.4, "end": 24.0, "text": "expenses"},
+        {"start": 24.2, "end": 25.5, "text": "passive"},
+    ]
+
+    def fake_model(lines):
+        assert "enough" in lines[0]["text"]
+        assert len(lines) == 2
+        return {
+            0: {"kind": "gauge", "left": "", "right": "", "label": "enough", "line": lines[0]["text"], "index": 0, "full": True, "ink": "#3B6E9C"},
+            1: {"kind": "bars", "left": "expenses", "right": "income", "label": "expenses", "line": lines[1]["text"], "index": 1, "full": True, "ink": "#E5B83B"},
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.boards_from_model", fake_model)
+    kept, _report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
+    kinds = [item.parameters["board"]["kind"] for item in kept]
+    assert kinds == ["gauge", "bars"]
+    assert "enough" in kept[0].parameters["board"]["line"]
+
+
+def test_paper_cut_is_built_from_the_spoken_line():
+    from app.services.paper_cut_motion import cut_layers, cut_pose, outline
     captions = [
         _caption(0.3, 2.4, "The medical bill grows"),
         _caption(4.0, 6.0, "Hello again"),
     ]
+    captions[0].style = SimpleNamespace(font_family="Montserrat", has_highlight=False, highlight_bounce=False, highlight_active_color="", highlight_scale=1, font_weight="400", animation_type="none")
     state = SimpleNamespace(
         captions=captions,
         graphics=[],
         duration_seconds=8,
-        settings=SimpleNamespace(domain_profile="medical", overlay_product_note=""),
+        settings=SimpleNamespace(domain_profile="medical", overlay_product_note="", picture_plan="caption"),
         ai_ingestion={},
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
-    scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
-    assert scenes[0].parameters["subject"] == "a medical bill"
-    assert scenes[0].parameters["entities"] == ["medical bill"]
-    assert scenes[0].start < 3
-    assert scenes[0].parameters["transition"] == "cut"
-    assert any(item.parameters.get("badge") for item in kept)
-    assert not any(item.template_id == "source_reframe" for item in kept)
-    assert report["paper_purple"]["scenes"] == 1
-    assert report["paper_purple"]["cast_scenes"] == 1
-    assert report["emphasis"]["status"] == "locked"
+    scenes = [item for item in kept if (item.parameters or {}).get("effect") == "paper_purple"]
+    assert scenes == []
+    assert report["paper_purple"]["scenes"] == 0
+    assert outline("shoes") != outline("plates")
+    assert cut_layers("shoes off")[0]["word"] == "shoes"
+    assert cut_pose(0.0)["scale"] < 0.2
+    assert cut_pose(0.4)["scale"] > 0.9
     assert captions[0].text == "The medical bill grows"
-    from app.services.automatic_sfx import sound_cues
-    kinds = [cue["kind"] for cue in sound_cues(scenes, 8)]
-    assert kinds[0] == "swipe"
-    assert "click" in kinds
-
-
-def test_paper_purple_uses_the_brief_for_the_room(monkeypatch):
-    monkeypatch.setattr(
-        "app.services.paper_purple_scenes._model_briefs",
-        lambda groups: {
-            1: {
-                "subject": "people greeting",
-                "action": "wave as they leave",
-                "setting": "a room",
-                "entities": ["people"],
-            },
-            3: {
-                "subject": "an elder",
-                "action": "offers a seat",
-                "setting": "a room with an open door",
-                "entities": ["elder", "open door", "chair"],
-            },
-        },
-    )
-    captions = [
-        _caption(0.2, 2.4, "Here are five values"),
-        _caption(9.7, 13.5, "When you walk into a room, greet everyone"),
-        _caption(13.8, 16.4, "say goodbye to everyone"),
-        _caption(20.8, 23.4, "If an elder comes into a room and you're seated"),
-        _caption(23.6, 26.8, "offer your seat"),
-    ]
-    state = SimpleNamespace(
-        captions=captions,
-        graphics=[],
-        duration_seconds=30,
-        settings=SimpleNamespace(domain_profile="general", overlay_product_note=""),
-        ai_ingestion={},
-    )
-    kept, report = run_shortform_agents(state, [], ["paper_purple"], True, None)
-    scenes = [item for item in kept if item.parameters.get("effect") == "paper_purple" and not item.parameters.get("badge")]
-    greet = next(item for item in scenes if item.start > 9)
-    assert greet.parameters["action"] == "wave as they leave"
-    assert "greet" in " ".join(greet.parameters["scene_card"]["lines"])
-    elder = next(item for item in scenes if item.start > 20)
-    assert elder.parameters["setting"] == "a room with an open door"
-    assert "chair" in elder.parameters["entities"]
-    assert "open door" in elder.parameters["entities"]
-    assert report["paper_purple"]["cast_scenes"] >= 2
+    assert captions[0].style.font_family == "Special Elite"
+    assert captions[0].style.background_color == "#FFFFFF"
 
 
 def test_a_weak_opening_punches_the_strongest_line_inside_seven_seconds():

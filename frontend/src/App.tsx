@@ -1,4 +1,5 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
+import {StoryReview} from './components/modals/StoryReview';
 import { OverlayChooser } from './components/modals/OverlayChooser';
 import { LookTrainer } from './components/modals/LookTrainer';
 import React, { useState, useEffect, useRef } from 'react';
@@ -8,6 +9,7 @@ import { VideoViewer } from './components/viewer/VideoViewer';
 import { Timeline } from './components/timeline/Timeline';
 import { UnifiedStudioInspector } from './components/inspector/UnifiedStudioInspector';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { CopyableNotice, copyPlainText, ErrorNoticeHost, reportError } from './components/common/CopyableNotice';
 import { ProjectDrawer } from './components/projects/ProjectDrawer';
 import { VisualReasoningLogModal } from './components/modals/VisualReasoningLogModal';
 import { EditorialFeedbackModal } from './components/modals/EditorialFeedbackModal';
@@ -15,23 +17,6 @@ import { BrandVideoModal } from './components/modals/BrandVideoModal';
 import { Studio } from './components/studio/Studio';
 import { api, DEFAULT_TEMPLATES, VisualReasoningItem } from './services/api';
 import { ProjectState, ProjectSummary, DaVinciStatus, GraphicTemplate, CaptionItem, MotionGraphicItem, FeedbackStats, ProjectDomain } from './types';
-
-function copyPlainText(text: string) {
-  if (navigator.clipboard?.writeText && window.isSecureContext) {
-    return navigator.clipboard.writeText(text);
-  }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  document.body.appendChild(area);
-  area.focus();
-  area.select();
-  document.execCommand('copy');
-  area.remove();
-  return Promise.resolve();
-}
 
 export const App: React.FC = () => {
   const [project, setProject] = useState<ProjectState>(() => api.getInitialProject());
@@ -113,6 +98,7 @@ export const App: React.FC = () => {
   });
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
+  const [storyOpen, setStoryOpen] = useState(false);
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed((prev) => {
@@ -174,13 +160,14 @@ export const App: React.FC = () => {
     }
   };
 
-  const startWithOverlays = async (styles: string[], note: string) => {
+  const startWithOverlays = async (styles: string[], note: string, plan: 'story' | 'caption') => {
     if (!project?.id || isAutoProducing) return;
     const next = {
       ...project,
       settings: {
         ...project.settings,
         overlay_styles: styles,
+        picture_plan: plan,
         overlay_choice_made: true,
         overlay_product_note: note,
       },
@@ -250,7 +237,7 @@ export const App: React.FC = () => {
               void api.runAutoProduction(targetId, false, 'small', setAutoProduceStatusText).then(result=>{
                 if(!isMounted)return;
                 if(result.project)setProject(prev=>prev?.id===targetId?{...result.project,video_url:api.getSourceVideoUrl(targetId)}:prev);
-                if(!result.success)alert(result.error);
+                if(!result.success)reportError(result.error || 'Automatic editing failed.');
               }).finally(()=>{if(isMounted)setIsAutoProducing(false)});
             }
             const timeParam = params?.get('time');
@@ -353,7 +340,7 @@ export const App: React.FC = () => {
   // Upload video handler
   const handleUploadVideo = async (file: File) => {
     if (!project?.id) {
-      alert('Please select or create a project first before uploading video.');
+      reportError('Please select or create a project first before uploading video.');
       return;
     }
     setIsPlaying(false);
@@ -405,7 +392,7 @@ export const App: React.FC = () => {
           }
           if (autoRes?.editorial_report?.status === 'blocked') {
             setIsReasoningModalOpen(false);
-            alert(autoRes.editorial_report.errors.join('\n') + '\nOpen Review automatic edit for details.');
+            reportError(autoRes.editorial_report.errors.join('\n') + '\nOpen Review automatic edit for details.');
           }
           if (autoRes && autoRes.project) {
             const fullyFormedProject: ProjectState = {
@@ -446,7 +433,7 @@ export const App: React.FC = () => {
           setProjectsList(updatedList);
         } catch (uploadErr) {
           console.warn('[Upload] Auto-production notice:', uploadErr);
-          alert('Automatic editing could not finish: '+String(uploadErr));
+          reportError('Automatic editing could not finish: '+String(uploadErr));
         } finally {
           setIsAutoProducing(false);
           setIsTranscribing(false);
@@ -458,7 +445,7 @@ export const App: React.FC = () => {
       setIsTranscribing(false);
       setAutoProduceStatusText('');
       console.error('Upload failed:', e);
-      alert('Video upload failed: ' + (e instanceof Error ? e.message : String(e)));
+      reportError('Video upload failed: ' + (e instanceof Error ? e.message : String(e)));
     } finally {
       setIsSaving(false);
     }
@@ -515,12 +502,12 @@ export const App: React.FC = () => {
           downloadUrl
         });
       } else {
-        alert('Burn-in render failed: ' + (res?.error || 'Unknown error occurred.'));
+        reportError('Burn-in render failed: ' + (res?.error || 'Unknown error occurred.'));
       }
     } catch (e) {
       clearInterval(pollTimer);
       console.error('Render error:', e);
-      alert('Burn-in render failed: ' + String(e));
+      reportError('Burn-in render failed: ' + String(e));
     } finally {
       clearInterval(pollTimer);
       setIsRendering(false);
@@ -820,7 +807,7 @@ export const App: React.FC = () => {
       }
     } catch (e) {
       console.error('Transcription error:', e);
-      alert('Transcription failed: ' + String(e));
+      reportError('Transcription failed: ' + String(e));
     } finally {
       setIsTranscribing(false);
     }
@@ -1001,7 +988,7 @@ export const App: React.FC = () => {
     try {
       const ok = await api.deleteProject(projectId);
       if (!ok) {
-        alert('Failed to delete project from server');
+        reportError('Failed to delete project from server');
         return;
       }
       const updatedList = await api.listProjects();
@@ -1015,7 +1002,7 @@ export const App: React.FC = () => {
       }
     } catch (e) {
       console.error('Failed to delete project:', e);
-      alert('Delete project failed: ' + String(e));
+      reportError('Delete project failed: ' + String(e));
     }
   };
 
@@ -1023,7 +1010,7 @@ export const App: React.FC = () => {
     try {
       const ok = await api.bulkDeleteProjects(projectIds);
       if (!ok) {
-        alert('Failed to delete selected projects from server');
+        reportError('Failed to delete selected projects from server');
         return;
       }
       const updatedList = await api.listProjects();
@@ -1037,7 +1024,7 @@ export const App: React.FC = () => {
       }
     } catch (e) {
       console.error('Bulk delete error:', e);
-      alert('Bulk delete failed: ' + String(e));
+      reportError('Bulk delete failed: ' + String(e));
     }
   };
 
@@ -1054,10 +1041,10 @@ export const App: React.FC = () => {
       if (res.success) {
         setDavinciBundleModal(res);
       } else {
-        alert(res.error || 'Failed to save DaVinci Resolve project bundle.');
+        reportError(res.error || 'Failed to save DaVinci Resolve project bundle.');
       }
     } catch (e) {
-      alert('Error exporting DaVinci project bundle');
+      reportError('Error exporting DaVinci project bundle');
     } finally {
       setIsSavingDaVinciProject(false);
     }
@@ -1176,7 +1163,8 @@ export const App: React.FC = () => {
         onRedoCaptions={() => { void redoCaptions(); }}
         focus={editorialFocus}
       />
-      {saveError && <div role="alert" className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-900 text-sm flex items-center gap-3"><span>{saveError}</span><button onClick={()=>setSaveRetry(v=>v+1)} disabled={!backendReady} className="underline">Retry save</button><button onClick={()=>setIsProjectDrawerOpen(true)} className="underline">Open projects</button></div>}
+      <ErrorNoticeHost />
+      {saveError && <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-900 text-sm flex items-center gap-3"><CopyableNotice text={saveError} className="flex-1" /><button onClick={()=>setSaveRetry(v=>v+1)} disabled={!backendReady} className="underline shrink-0">Retry save</button><button onClick={()=>setIsProjectDrawerOpen(true)} className="underline shrink-0">Open projects</button></div>}
       {!isAutoProducing && project.source_media_path && (() => {
         const englishLines = project.captions.filter(c => /[A-Za-z0-9]/.test(c.translated_text || "")).length;
         const addedVisuals = project.graphics.filter(g => !g.parameters?.retention_camera && !['caption_cover','authored_title'].includes(g.template_id)).length;
@@ -1248,6 +1236,15 @@ export const App: React.FC = () => {
                 className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
               >
                 View captions
+              </button>
+            )}
+            {project.captions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setStoryOpen(true)}
+                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
+              >
+                View story
               </button>
             )}
             {!captionsOnly && (
@@ -1555,15 +1552,24 @@ export const App: React.FC = () => {
 
       {isBrandVideoOpen && <BrandVideoModal onClose={() => setIsBrandVideoOpen(false)} />}
       <LookTrainer open={lookTrainerOpen} onClose={() => setLookTrainerOpen(false)} />
+      <StoryReview
+        open={storyOpen}
+        project={project}
+        busy={isAutoProducing}
+        onClose={() => setStoryOpen(false)}
+        onSeek={setCurrentTime}
+        onSaved={(next) => { setProject(next); pushHistory(next); }}
+      />
       <OverlayChooser
         open={overlayChooserOpen}
         domain={project.settings?.domain_profile}
         initialStyles={project.settings?.overlay_styles || []}
         initialNote={project.settings?.overlay_product_note || ''}
+        initialPlan={project.settings?.picture_plan === 'caption' ? 'caption' : 'story'}
         choiceMade={Boolean(project.settings?.overlay_choice_made)}
         busy={isAutoProducing}
         onClose={() => setOverlayChooserOpen(false)}
-        onStart={(styles, note) => { void startWithOverlays(styles, note); }}
+        onStart={(styles, note, plan) => { void startWithOverlays(styles, note, plan); }}
       />
       {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} />}
 

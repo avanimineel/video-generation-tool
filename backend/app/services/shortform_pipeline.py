@@ -163,6 +163,8 @@ def build_story(captions, beats=None) -> dict:
         })
         for member in members:
             member["beat"] = members[0]["index"]
+    from app.services.shot_direction import direct_lines
+    direct_lines(rows)
     return {
         "spine": spine,
         "lines": rows,
@@ -208,6 +210,14 @@ def relevance_agent(graphics, captions, story):
     return kept, dropped
 
 
+def _picture_layer(graphic) -> bool:
+    return getattr(graphic, "template_id", "") in ("look_effect", "youtube_insert", "split_screen_vertical")
+
+
+def _time_hit(item, other) -> bool:
+    return float(item.start) < float(other.end) - 0.05 and float(other.start) < float(item.end) - 0.05
+
+
 def _rank(graphic) -> int:
     template = getattr(graphic, "template_id", "")
     if template in ("kinetic_typography", "mixed_typography_title"):
@@ -227,7 +237,11 @@ def density_agent(graphics):
     kept = []
     dropped = []
     for graphic in ordered:
-        conflict = [other for other in kept if abs(float(graphic.start) - float(other.start)) < GAP_SECONDS]
+        conflict = [
+            other for other in kept
+            if abs(float(graphic.start) - float(other.start)) < GAP_SECONDS
+            or (_picture_layer(graphic) and _picture_layer(other) and _time_hit(graphic, other))
+        ]
         if not conflict:
             kept.append(graphic)
             continue
@@ -271,7 +285,11 @@ def _graphic(item_id, start, end, template, title, parameters):
 
 def caption_agent(state, chosen, choice_made):
     """Highlight the spoken word inside the existing clause. Do not recut the line into short boxes."""
-    if not _allowed(chosen, choice_made, "kinetic_captions") and not _allowed(chosen, choice_made, "paper_purple"):
+    if _allowed(chosen, choice_made, "paper_purple"):
+        from app.services.overlay_styles import apply_paper_purple_captions
+        changed = apply_paper_purple_captions(state, chosen, choice_made)
+        return {"status": "paper", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
+    if not _allowed(chosen, choice_made, "kinetic_captions"):
         return {"status": "waiting" if not choice_made else "off", "sync_ms": 80}
     changed = 0
     if _allowed(chosen, choice_made, "kinetic_captions"):
@@ -287,10 +305,6 @@ def caption_agent(state, chosen, choice_made):
             style.font_weight = "900"
             style.animation_type = "pop"
             changed += 1
-    if _allowed(chosen, choice_made, "paper_purple"):
-        from app.services.overlay_styles import apply_paper_purple_captions
-        changed = apply_paper_purple_captions(state, chosen, choice_made)
-        return {"status": "paper_purple", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
     return {"status": "highlight", "captions": changed, "sync_ms": 80, "chunking": "spoken_clause"}
 
 
@@ -340,8 +354,6 @@ def emphasis_agent(state, graphics, story, chosen, choice_made):
     """Punch in on an emphasized spoken line, at least 3 seconds apart, at most 8 per 30 seconds."""
     graphics = [graphic for graphic in graphics if not ((getattr(graphic, "parameters", None) or {}).get("retention_camera"))]
     opening = opening_target(story)
-    if _allowed(chosen, choice_made, "paper_purple"):
-        return graphics, {"status": "locked", "added": 0, "opening": opening}
     if not _allowed(chosen, choice_made, "punch_in"):
         return graphics, {"status": "waiting" if not choice_made else "off", "added": 0, "opening": opening}
     added = []
@@ -452,116 +464,270 @@ def entity_agent(graphics, story, chosen, choice_made, product_note=""):
     return graphics, counts
 
 
-def paper_purple_agent(state, graphics, story, chosen, choice_made):
-    """Draw one cream paper scene per beat from the visual brief."""
-    if not _allowed(chosen, choice_made, "paper_purple"):
-        return graphics, {"status": "off", "scenes": 0, "badges": 0}
-    from app.services.paper_purple_scenes import plan_paper_scenes
-    base = [
-        graphic for graphic in graphics
+def picture_plan(state) -> str:
+    """Story reads the whole talk. Caption names one board per line."""
+    plan = str(getattr(getattr(state, "settings", None), "picture_plan", "") or "story").strip().lower()
+    return plan if plan in ("story", "caption") else "story"
+
+
+def _clip(value, limit: int = 80) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
+    """The plan the editor can read: one story, why that order, and one reason per line."""
+    from app.services.tactile_explainer import BOARD_KINDS
+
+    rows = []
+    for index, beat in enumerate(beats or []):
+        beat = beat or {}
+        kind = str(beat.get("kind") or "").strip().lower()
+        characters = _clip(beat.get("characters"))
+        action = _clip(beat.get("action"))
+        motion = _clip(beat.get("motion"), 160)
+        label = _clip(beat.get("label") or beat.get("words"))
+        left = _clip(beat.get("left"))
+        right = _clip(beat.get("right"))
+        copied = bool(characters or action or label or left or right)
+        show = beat.get("show")
+        if isinstance(show, str):
+            show = show.strip().lower() not in {"false", "no", "0", ""}
+        if show is None:
+            show = kind not in {"", "speaker"} or copied
+        show = bool(show)
+        if not show:
+            kind = "speaker"
+        elif kind not in BOARD_KINDS or kind == "speaker":
+            kind = "picture"
+        reason = _clip(beat.get("reason"), 280)
+        if not reason:
+            reason = "Left on the speaker." if kind == "speaker" else "Named from this line."
+        rows.append({
+            "index": index,
+            "start": round(float(beat.get("start") or 0), 2),
+            "end": round(float(beat.get("end") or 0), 2),
+            "text": " ".join(str(beat.get("text") or "").split()),
+            "show": show,
+            "kind": kind,
+            "characters": characters,
+            "action": action,
+            "motion": motion,
+            "left": left,
+            "right": right,
+            "label": label,
+            "reason": reason,
+        })
+    return {
+        "plan": plan if plan in ("story", "caption") else "story",
+        "story": " ".join(str(story or "").split())[:400],
+        "why": " ".join(str(why or "").split())[:400],
+        "beats": rows,
+    }
+
+
+def remember_storyline(state, document: dict) -> None:
+    ingestion = dict(getattr(state, "ai_ingestion", None) or {})
+    ingestion["storyline"] = document
+    state.ai_ingestion = ingestion
+
+
+def carry_storyline(fresh: dict, previous) -> dict:
+    """Keep a story the project already saved when a later save does not send one."""
+    stored = previous.get("storyline") if isinstance(previous, dict) else None
+    if stored and "storyline" not in (fresh or {}):
+        fresh = dict(fresh or {})
+        fresh["storyline"] = stored
+    return fresh or {}
+
+
+def store_story(state, story: str, why: str, beats: list, apply_pictures: bool = False):
+    """Write the story onto the project. Pictures change only when the editor applies them."""
+    document = storyline_document(picture_plan(state), story, why, beats)
+    remember_storyline(state, document)
+    count = 0
+    if apply_pictures:
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), document)
+        state.graphics = graphics
+    return document, count
+
+
+def beats_from_lines(lines: list, boards: dict) -> list:
+    rows = []
+    for index, line in enumerate(lines or []):
+        board = (boards or {}).get(index) or {}
+        rows.append({
+            "start": line.get("start"),
+            "end": line.get("end"),
+            "text": line.get("text"),
+            "show": board.get("show", board.get("kind") not in (None, "", "speaker")),
+            "kind": board.get("kind") or "speaker",
+            "characters": board.get("characters") or "",
+            "action": board.get("action") or "",
+            "motion": board.get("motion") or "",
+            "left": board.get("left") or "",
+            "right": board.get("right") or "",
+            "label": board.get("label") or "",
+            "reason": board.get("reason") or "",
+        })
+    return rows
+
+
+def place_storyline(graphics, document: dict):
+    """Replace paper boards with the saved story. A speaker line keeps the person on screen."""
+    from app.services.tactile_explainer import FULL_BOARDS, PAPER_INKS
+
+    kept = [
+        graphic for graphic in (graphics or [])
         if not (
             getattr(graphic, "template_id", "") == "look_effect"
             and (getattr(graphic, "parameters", None) or {}).get("effect") == "paper_purple"
         )
     ]
-    lines = story.get("lines") or []
-    duration = float(getattr(state, "duration_seconds", 0) or 0)
-    if duration < 1 and lines:
-        duration = max(float(row["end"]) for row in lines)
-    duration = max(duration, 4.0)
-    budget = duration * 0.75
-    used = 0.0
+    from app.services.overlay_styles import _hits, _occupied
+    spans = _occupied(kept)
     placed = []
-    badge = False
-    seen_scene = False
     last_end = -1.0
-    covered = set()
-    cast_scenes = 0
-    for card in plan_paper_scenes(lines, story.get("beats")):
-        start = float(card["start"])
+    plan = document.get("plan") or "story"
+    for beat in document.get("beats") or []:
+        if beat.get("kind") == "speaker" or beat.get("show") is False or not beat.get("text"):
+            continue
+        start = float(beat.get("start") or 0)
         if start < last_end:
             start = last_end
-        end = min(float(card["end"]), start + 3.2)
+        end = min(float(beat.get("end") or start), start + 3.2)
         if end - start < 0.8:
             end = start + 1.2
-        length = end - start
-        if start >= float(card["end"]) - 0.3:
+        if start >= float(beat.get("end") or end) - 0.2:
             continue
-        if seen_scene and used + length > budget:
+        if _hits(start, end, spans):
             continue
-        scene_card = {
-            "subject": card["subject"],
-            "action": card["action"],
-            "setting": card["setting"],
-            "entities": card["entities"],
-            "lines": card["lines"],
+        index = int(beat.get("index") or 0)
+        kind = beat["kind"]
+        board = {
+            "kind": kind,
+            "characters": beat.get("characters") or "",
+            "action": beat.get("action") or "",
+            "motion": beat.get("motion") or "",
+            "left": beat.get("left") or "",
+            "right": beat.get("right") or "",
+            "label": beat.get("label") or "",
+            "reason": beat.get("reason") or "",
+            "line": beat.get("text") or "",
+            "index": index,
+            "full": kind in FULL_BOARDS,
+            "ink": PAPER_INKS[index % len(PAPER_INKS)],
         }
         placed.append(_graphic(
-            f"paper_purple_{len(placed)}_{int(start * 100)}",
+            f"paper_cut_{len(placed)}_{int(start * 100)}",
             start,
             end,
             "look_effect",
-            "Paper purple",
+            board.get("label") or board.get("characters") or "picture",
             {
                 "editorial_generated": True,
                 "effect": "paper_purple",
                 "look_overlay": True,
-                "subject": card["subject"],
-                "action": card["action"],
-                "setting": card["setting"],
-                "entities": card["entities"],
-                "scene_card": scene_card,
-                "badge": False,
+                "subject": board.get("label") or board.get("characters") or "picture",
+                "characters": board["characters"],
+                "action": board["action"],
+                "motion": board["motion"],
+                "cuts": [],
+                "board": board,
                 "scene_start": round(start, 2),
                 "scene_end": round(end, 2),
-                "transition": "cut",
+                "fps_step": 12,
+                "motion_curve": "ease_out",
+                "picture_plan": plan,
             },
         ))
-        used += length
-        seen_scene = True
         last_end = end
-        covered.update(card["indexes"])
-        if card["action"] or card["entities"]:
-            cast_scenes += 1
-    if seen_scene and not badge:
-        for row in lines:
-            if row.get("index") in covered:
+        spans.append((start, end))
+    return kept + placed, len(placed)
+
+
+def _caption_lines(state) -> list:
+    rows = []
+    for caption in getattr(state, "captions", None) or []:
+        text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "").strip()
+        text = " ".join(text.split())
+        if not text:
+            continue
+        rows.append({
+            "text": text,
+            "start": float(getattr(caption, "start", 0) or 0),
+            "end": float(getattr(caption, "end", 0) or 0),
+        })
+    return rows
+
+
+def refresh_storyline(state):
+    """Ask the selected model for the story again and replace the paper boards."""
+    from app.services.tactile_explainer import boards_from_model, story_plan
+
+    plan = picture_plan(state)
+    lines = _caption_lines(state)
+    if plan == "story":
+        planned = story_plan(lines)
+    else:
+        planned = {
+            "story": "",
+            "why": "Each caption was planned on its own.",
+            "boards": boards_from_model([{"text": line["text"]} for line in lines]),
+        }
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
+    remember_storyline(state, document)
+    state.graphics, _count = place_storyline(list(getattr(state, "graphics", None) or []), document)
+    return document
+
+
+def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
+    """Build paper boards from the selected plan. Story uses Gemini. Caption uses the local model."""
+    if not _allowed(chosen, choice_made, "paper_purple"):
+        return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
+    from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_plan
+    plan = picture_plan(state)
+    moments = list(claims or [])
+    if not moments:
+        for row in story.get("lines") or []:
+            if not row.get("draw") or not row.get("subject"):
                 continue
-            start = float(row["start"])
-            end = min(float(row["end"]), start + 1.2)
-            if end - start < 0.6:
-                end = start + 0.9
-            placed.append(_graphic(
-                f"paper_purple_badge_{int(start * 100)}",
-                start,
-                end,
-                "look_effect",
-                "Paper purple",
-                {
-                    "editorial_generated": True,
-                    "effect": "paper_purple",
-                    "look_overlay": True,
-                    "subject": "badge",
-                    "badge": True,
-                    "scene_start": round(start, 2),
-                    "scene_end": round(end, 2),
-                    "transition": "cut",
-                },
-            ))
-            badge = True
-            break
-    full = [item for item in placed if not item.parameters.get("badge")]
-
-    def _hits(graphic):
-        return getattr(graphic, "template_id", "") == "look_effect" and any(_overlaps(graphic, item) for item in full)
-
-    cleaned = [graphic for graphic in base if not _hits(graphic)]
-    return cleaned + placed, {
-        "status": "placed",
-        "scenes": len(full),
-        "badges": 1 if badge else 0,
-        "cast_scenes": cast_scenes,
-    }
+            text = " ".join(part for part in (row.get("subject"), row.get("extra")) if part)
+            moments.append({
+                "start": float(row["start"]),
+                "end": float(row["end"]),
+                "text": text,
+                "arc": bool(row.get("arc")),
+                "anticipation": bool(row.get("anticipation")),
+            })
+    seen = set()
+    pending = []
+    for moment in moments:
+        anchor = str(moment.get("text") or "").strip()
+        text = spoken_sentence(
+            getattr(state, "captions", None),
+            float(moment.get("start") or 0),
+            float(moment.get("end") or 0),
+            anchor,
+        )
+        key = text.lower()
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        pending.append({"moment": moment, "text": text})
+    if plan == "story":
+        lines = _caption_lines(state)
+        planned = story_plan(lines)
+    else:
+        lines = [{"text": item["text"], "start": item["moment"].get("start"), "end": item["moment"].get("end")} for item in pending]
+        planned = {
+            "story": "",
+            "why": "Each caption was planned on its own.",
+            "boards": boards_from_model([{"text": item["text"]} for item in pending]),
+        }
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
+    remember_storyline(state, document)
+    placed, count = place_storyline(graphics, document)
+    return placed, {"status": plan, "scenes": count, "badges": 0, "cast_scenes": count}
 
 
 def motion_agent(graphics):
@@ -616,6 +782,7 @@ def interrupt_agent(graphics, story, chosen, choice_made):
     added = 0
     last_visual = -INTERRUPT_SECONDS
     cursor = 0
+    from app.services.overlay_styles import _hits, _occupied
     for row in captions:
         covering = [graphic for graphic in kept if graphic.start <= row["end"] and graphic.end >= row["start"]]
         if covering:
@@ -628,6 +795,8 @@ def interrupt_agent(graphics, story, chosen, choice_made):
         end = min(row["end"], row["start"] + 2.2)
         if end - row["start"] < 0.8:
             end = row["start"] + 1.2
+        if _hits(row["start"], end, _occupied(kept)):
+            continue
         kept.append(_graphic(
             f"interrupt_{effect}_{int(row['start'] * 100)}",
             row["start"],
@@ -786,7 +955,7 @@ def acceptance(graphics, story) -> dict:
     }
 
 
-def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, run_dir=None):
+def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, run_dir=None, paper_claims=None):
     """Run every short-form agent in order. A later agent may drop a beat. It may not invent words."""
     graphics = list(graphics if graphics is not None else getattr(state, "graphics", []) or [])
     chosen = list(chosen or [])
@@ -806,7 +975,7 @@ def run_shortform_agents(state, graphics=None, chosen=None, choice_made=False, r
         graphics, density_drops = density_agent(graphics)
     else:
         graphics, interrupts = interrupt_agent(graphics, story, chosen, False)
-    graphics, paper = paper_purple_agent(state, graphics, story, chosen, choice_made)
+    graphics, paper = paper_purple_agent(state, graphics, story, chosen, choice_made, paper_claims)
     motion = motion_agent(graphics)
     stock = stock_vfx_agent(graphics)
     sound = sound_agent(state, graphics, chosen, choice_made)

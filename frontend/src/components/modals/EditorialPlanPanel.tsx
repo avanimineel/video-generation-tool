@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 import { ProjectState } from '../../types';
 import { CaptionReview } from './CaptionReview';
 import { Check, Trash2, Brain, Sparkles, Save, RefreshCw } from 'lucide-react';
+import { CopyableNotice } from '../common/CopyableNotice';
 
 const CAPTIONS_ONLY_MESSAGE = 'Captions-only complete; enable Gemini editorial planning and stock search for the visual timeline';
 
@@ -368,9 +369,7 @@ export function EditorialPlanPanel({
             )}
 
             {error && (
-              <p role="alert" className="p-3 my-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg">
-                {error}
-              </p>
+              <CopyableNotice text={error} className="p-3 my-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg" />
             )}
 
             {project && project.captions.length > 0 && (
@@ -415,9 +414,7 @@ export function EditorialPlanPanel({
                         </p>
                       )}
                       {alerts.map((item: string, index: number) => (
-                        <p key={index} role="alert" className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg">
-                          {item}
-                        </p>
+                        <CopyableNotice key={index} text={item} className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg" />
                       ))}
                     </>
                   );

@@ -8,6 +8,7 @@ import {
 import { ProjectState, DaVinciStatus, TwelveLabsCredits, FeedbackStats } from "../../types";
 
 import { api } from "../../services/api";
+import { reportError } from "../common/CopyableNotice";
 
 interface TopNavBarProps {
   project: ProjectState | null;
@@ -395,10 +396,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                           const updated = await api.getTwelveLabsCredits();
                           setTwelveLabsCredits(updated);
                         } else {
-                          alert(res?.error || "Twelve Labs indexing could not be completed.");
+                          reportError(res?.error || "Twelve Labs indexing could not be completed.");
                         }
                       } catch (e) {
-                        alert("Twelve Labs error: " + String(e));
+                        reportError("Twelve Labs error: " + String(e));
                       } finally {
                         setIsAnalyzingVideo(false);
                       }

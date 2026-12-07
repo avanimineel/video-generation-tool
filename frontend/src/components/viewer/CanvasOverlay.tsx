@@ -213,7 +213,7 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
         }
         if (graphic.template_id === 'authored_title') return null;
         if (graphic.template_id === 'look_effect') {
-          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} subject={String(graphic.parameters.subject || '')} action={String(graphic.parameters.action || '')} setting={String(graphic.parameters.setting || graphic.parameters.place || '')} badge={Boolean(graphic.parameters.badge)} place={String(graphic.parameters.place || '')} cast={Array.isArray(graphic.parameters.cast) ? graphic.parameters.cast : []} props={Array.isArray(graphic.parameters.entities || graphic.parameters.props) ? (graphic.parameters.entities || graphic.parameters.props) : []} width={referenceWidth} height={referenceHeight} time={currentTime} />;
+          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} subject={String(graphic.parameters.subject || '')} action={String(graphic.parameters.action || '')} setting={String(graphic.parameters.setting || graphic.parameters.place || '')} badge={Boolean(graphic.parameters.badge)} place={String(graphic.parameters.place || '')} cast={Array.isArray(graphic.parameters.cast) ? graphic.parameters.cast : []} props={Array.isArray(graphic.parameters.entities || graphic.parameters.props) ? (graphic.parameters.entities || graphic.parameters.props) : []} cuts={Array.isArray(graphic.parameters.cuts) ? graphic.parameters.cuts : []} board={graphic.parameters.board && typeof graphic.parameters.board === 'object' ? graphic.parameters.board : undefined} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} />;
         }
 
         // Same camera maths as the export (burnin_renderer.camera_pose): scale, shift (fraction of frame), rotation.
@@ -1997,9 +1997,11 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
 
         // Check if a graphic / split-screen is active at this moment
         const activeGraphic = graphics.find(g => currentTime >= g.start && currentTime <= g.end);
-        const paperScene = graphics.some(
-          g => currentTime >= g.start && currentTime < g.end && g.template_id === 'look_effect' && g.parameters?.effect === 'paper_purple' && !g.parameters?.badge
-        );
+        const paperScene = graphics.some(g => {
+          if (!(currentTime >= g.start && currentTime < g.end && g.template_id === 'look_effect' && g.parameters?.effect === 'paper_purple' && !g.parameters?.badge)) return false;
+          const kind = String(g.parameters?.board?.kind || 'mark');
+          return g.parameters?.board?.full !== false && !['card', 'cover', 'pill'].includes(kind);
+        });
         const paperStrip = style.contrast_block_mode === 'paper_purple';
         const isSplitActive = Boolean(
           activeGraphic?.template_id === 'split_screen_vertical' ||

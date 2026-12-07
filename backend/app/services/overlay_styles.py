@@ -123,8 +123,8 @@ OVERLAYS: List[Dict[str, object]] = [
     },
     {
         "id": "flat_vector",
-        "label": "Flat vector with paper",
-        "detail": "Flat shapes and simple bars on a paper ground, like a vector explainer.",
+        "label": "Flat vector",
+        "detail": "Flat shapes for one spoken idea. The shapes do not cover another picture.",
         "recommended": ("general", "finance", "education", "business", "medical"),
     },
     {
@@ -148,7 +148,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {
         "id": "paper_purple",
         "label": "Paper purple",
-        "detail": "A cream paper scene with a lavender cut-paper object, typewriter words, and a torn caption strip. A concrete spoken thing is drawn here instead of searched as stock.",
+        "detail": "Animated paper boards from the spoken line: a title card, a cover, a typed line, one paper mark, a gauge, two bars, or a pill.",
         "recommended": ("general", "education", "business", "medical", "finance", "fitness"),
     },
 ]
@@ -217,7 +217,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "paper_cut",
         "label": "Paper cut",
-        "detail": "Cream paper, cut-paper people, and a torn caption strip. A spoken thing is drawn here.",
+        "detail": "Animated paper boards from the spoken line. A card, a cover, a typed line, a gauge, bars, or a pill. Each one eases in, then holds.",
         "primary": "paper_purple",
         "styles": ["paper_purple", "sfx"],
     },
@@ -231,7 +231,7 @@ LOOKS: List[Dict[str, object]] = [
     {
         "id": "flat_vector",
         "label": "Flat vector",
-        "detail": "Solid shapes and simple people on a paper ground, one idea at a time.",
+        "detail": "Solid shapes for one spoken idea. The shapes do not cover another picture.",
         "primary": "flat_vector",
         "styles": ["flat_vector"],
     },
@@ -443,11 +443,6 @@ def instruction(chosen: List[str], note: str = "") -> str:
     if "product_swap" in chosen:
         product = note or "the named product"
         lines.append(f"When a product is named, search stock for a hand holding {product}. Do not invent a brand screen.")
-    if "paper_purple" in chosen:
-        lines.append(
-            "Paper purple draws a concrete spoken thing as a cream paper scene with one lavender object. "
-            "Keep an evidence search for a named fact. Leave the camera locked, with no punch-in."
-        )
     looks = [key for key in LOOK_ORDER if key in chosen and key != "paper_purple"]
     if looks:
         names = ", ".join(str(_BY_ID[key]["label"]) for key in looks)
@@ -466,12 +461,14 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
-        if "paper_purple" in chosen and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
+        picture_looks = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming", "paper_purple"}
+        if picture_looks.intersection(chosen) and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
             role = str(getattr(decision, "visual_role", "") or "illustration")
             if role not in ("identity", "evidence"):
+                from app.services.paper_cut_motion import PAPER_CUT_LINE
                 decision.intervene = False
                 decision.strategy = "NO_INTERVENTION"
-                decision.rationale = "Paper purple draws this line on the cream paper."
+                decision.rationale = PAPER_CUT_LINE if "paper_purple" in chosen else "The chosen look draws this line. A second picture is not added."
                 continue
         if strategy == "MAP" and "location_maps" in chosen:
             place = (getattr(decision, "anchor_phrase", "") or getattr(decision, "display_text", "") or "the named place").strip()
@@ -519,16 +516,16 @@ def apply_paper_purple_captions(state, chosen: List[str], choice_made: bool) -> 
             continue
         style.font_family = "Special Elite"
         style.font_weight = "400"
-        style.text_color = "#4F4947"
-        style.highlight_active_color = "#4F4947"
-        style.highlight_past_color = "#4F4947"
-        style.highlight_future_color = "#C3BCB8"
+        style.text_color = "#1E1E1E"
+        style.highlight_active_color = "#3B6E9C"
+        style.highlight_past_color = "#1E1E1E"
+        style.highlight_future_color = "#A39E93"
         style.has_highlight = True
         style.highlight_bounce = False
         style.highlight_scale = 1.0
         style.animation_type = "none"
         style.has_background = True
-        style.background_color = "#F5EFEC"
+        style.background_color = "#FFFFFF"
         style.background_opacity = 1.0
         style.corner_radius = 2
         style.padding_x = 22
@@ -590,6 +587,97 @@ def mark_sound_hits(graphics, chosen: List[str], choice_made: bool) -> None:
             graphic.parameters["title_style"] = "bold_pop"
 
 
+_PICTURE_LOOKS = {"flat_vector", "scrapbook", "flat_infographic", "paper_craft", "streaming"}
+_OCCUPIED = {"look_effect", "youtube_insert", "split_screen_vertical"}
+
+
+def _occupied(graphics) -> list:
+    """Times already holding a picture. A second layer must not cover these."""
+    spans = []
+    for graphic in graphics or []:
+        if getattr(graphic, "template_id", "") not in _OCCUPIED:
+            continue
+        start = float(getattr(graphic, "start", 0) or 0)
+        end = float(getattr(graphic, "end", start) or start)
+        if end > start:
+            spans.append((start, end))
+    spans.sort()
+    return spans
+
+
+def _hits(start: float, end: float, spans: list) -> bool:
+    return any(min(end, stop) - max(start, begin) > 0.05 for begin, stop in spans)
+
+
+def _open_span(duration: float, spans: list, length: float, earliest: float = 0.4):
+    """The first gap long enough for one layer. Nothing is placed on top of another."""
+    cursor = earliest
+    limit = max(duration - 0.15, earliest)
+    for begin, stop in spans:
+        if begin - cursor >= length:
+            return cursor, min(cursor + length, begin)
+        cursor = max(cursor, stop)
+    if limit - cursor >= length:
+        return cursor, cursor + length
+    return None
+
+
+def _speech_window(captions, spans, length: float = 2.2):
+    """One spoken stretch with no picture on it. A finish sits here, or it is left out."""
+    for caption in captions or []:
+        start = float(getattr(caption, "start", 0) or 0)
+        spoken = float(getattr(caption, "end", start) or start)
+        end = min(max(spoken, start + 1.0), start + length)
+        if end - start < 0.8 or _hits(start, end, spans):
+            continue
+        return start, end
+    return None
+
+
+def _overlay_on_drawing_lines(state, graphics, pictures: list):
+    """Place each picture look on its own spoken line. A busy line is left alone."""
+    from app.core.models import MotionGraphicItem
+    from app.services.shot_direction import direct_line
+    captions = getattr(state, "captions", None) or []
+    previous = ""
+    placed = 0
+    spans = _occupied(graphics)
+    for caption in captions:
+        text = str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "")
+        start = float(getattr(caption, "start", 0) or 0)
+        decision = direct_line({"text": text, "intent": "hook" if start < 3 else "story", "viral": []}, previous)
+        if decision["draw"] and decision["subject"]:
+            previous = decision["subject"]
+        if not decision["draw"]:
+            continue
+        picture = pictures[placed % len(pictures)]
+        end = min(max(float(getattr(caption, "end", start) or start), start + 0.8), start + 3.2)
+        if decision["anticipation"]:
+            start = max(0.0, start - 0.1)
+        if _hits(start, end, spans):
+            continue
+        label = str(_BY_ID.get(picture, {}).get("label") or picture)
+        graphics.append(MotionGraphicItem(
+            id=f"look_{picture}_{placed}",
+            start=round(start, 2),
+            end=round(end, 2),
+            template_id="look_effect",
+            title=label,
+            parameters={
+                "editorial_generated": True,
+                "effect": picture,
+                "look_overlay": True,
+                "subject": decision["subject"],
+                "cut": decision["cut"],
+                "anticipation_frames": 3 if decision["anticipation"] else 0,
+                "arc": decision["arc"],
+            },
+        ))
+        spans.append((graphics[-1].start, graphics[-1].end))
+        placed += 1
+    return graphics
+
+
 def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     """Place each selected picture look on its own short span. Unselected looks stay off."""
     graphics = [g for g in graphics if getattr(g, "template_id", "") != "look_effect"]
@@ -597,33 +685,33 @@ def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
     if not choice_made or not selected:
         return graphics
     from app.core.models import MotionGraphicItem
-    duration = float(getattr(state, "duration_seconds", 0) or 0)
     captions = getattr(state, "captions", None) or []
+    pictures = [key for key in selected if key in _PICTURE_LOOKS]
+    finishes = [key for key in selected if key not in _PICTURE_LOOKS]
+    if pictures and captions:
+        graphics = _overlay_on_drawing_lines(state, graphics, pictures)
+    if not finishes:
+        return graphics
+    duration = float(getattr(state, "duration_seconds", 0) or 0)
     if duration < 1 and captions:
         duration = max(float(getattr(caption, "end", 0) or 0) for caption in captions)
     duration = max(duration, 4.0)
-    beat = 2.2
-    gap = 1.4
-    cursor = 0.6
-    plan = selected + selected
-    placed = 0
-    for effect in plan:
-        end = min(duration - 0.15, cursor + beat)
-        if end - cursor < 1.0 or cursor >= duration - 1.1:
-            break
+    spans = _occupied(graphics)
+    for effect in finishes:
+        window = _speech_window(captions, spans) if captions else _open_span(duration, spans, 2.2)
+        if window is None:
+            continue
+        start, end = window
         label = str(_BY_ID[effect]["label"])
         graphics.append(MotionGraphicItem(
-            id=f"look_{effect}_{placed}",
-            start=round(cursor, 2),
+            id=f"look_{effect}_{len(graphics)}",
+            start=round(start, 2),
             end=round(end, 2),
             template_id="look_effect",
             title=label,
             parameters={"editorial_generated": True, "effect": effect, "look_overlay": True},
         ))
-        placed += 1
-        cursor = end + gap
-        if placed >= len(selected) and cursor > duration * 0.72:
-            break
+        spans.append((start, end))
     return graphics
 
 
@@ -721,35 +809,228 @@ def _paper_brief(draw, width, height, parameters, shift):
         _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
 
 
-def paint_paper_purple(image, t: float, parameters=None):
-    """Full-screen cream paper, or one small badge parked low and clear of the caption."""
+def _paper_font(size: int, bold: bool = False):
+    from pathlib import Path
+    from PIL import ImageFont
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    paths = []
+    try:
+        import matplotlib
+        paths.append(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / name)
+    except Exception:
+        paths = []
+    paths.append(Path("/usr/share/fonts/truetype/dejavu") / name)
+    for path in paths:
+        if path.exists():
+            return ImageFont.truetype(str(path), size)
+    return ImageFont.load_default()
+
+
+def _paper_words(draw, x, y, text, fill, width=420, size=28, bold=False):
+    shown = " ".join(str(text or "").split())
+    if not shown:
+        return
+    font = _paper_font(size, bold)
+    words = shown.split()
+    lines = []
+    current = ""
+    for word in words:
+        trial = (current + " " + word).strip()
+        try:
+            wide = draw.textlength(trial, font=font)
+        except Exception:
+            wide = len(trial) * size * 0.55
+        if current and wide > width:
+            lines.append(current)
+            current = word
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    for index, line in enumerate(lines[:4]):
+        draw.text((x, y + index * int(size * 1.28)), line, fill=fill, font=font)
+
+
+def _paper_mark(draw, width, height, cut, progress, colour):
+    """One paper shape, eased in. The word stays off the shape."""
+    if not cut or progress <= 0.02:
+        return
+    span = min(width, height) * 0.34 * (0.2 + 0.8 * progress)
+    centre_x = width * 0.5
+    centre_y = height * (0.58 - 0.06 * progress)
+    edge = [
+        (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
+        for point in (cut.get("points") or [])
+    ]
+    if len(edge) < 3:
+        return
+    shadow = [(x + width * 0.012, y + height * 0.012) for x, y in edge]
+    draw.polygon(shadow, fill=(30, 30, 30, 50))
+    draw.polygon(edge, fill=colour)
+
+
+def _paper_scene(draw, width, height, board, progress, ink):
+    """One picture from the story fields. A figure eases on when the line names someone."""
+    from app.services.tactile_explainer import shown_line
+
+    characters = str(board.get("characters") or "").strip()
+    action = str(board.get("action") or "").strip()
+    if characters or action:
+        _paper_person(
+            draw,
+            int(width * (0.16 + 0.42 * progress)),
+            int(height * 0.9),
+            max(0.45, height / 900),
+            "person",
+            "stand",
+        )
+        _paper_words(draw, int(width * 0.08), int(height * 0.62), characters or action, ink, int(width * 0.4), max(14, int(min(width, height) * 0.03)), True)
+    line = shown_line(board.get("line") or board.get("label") or "", progress)
+    if line:
+        _paper_words(draw, int(width * 0.08), int(height * 0.12), line, ink, int(width * 0.84), max(16, int(min(width, height) * 0.04)))
+    if progress > 0.25 and (board.get("left") or board.get("right")):
+        _paper_words(draw, int(width * 0.08), int(height * 0.74), str(board.get("left") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
+        _paper_words(draw, int(width * 0.52), int(height * 0.74), str(board.get("right") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
+
+
+def _paper_board(draw, width, height, board, cuts, elapsed):
+    """Draw one animated paper board. A card, cover, or pill leaves the speaker visible."""
     import math
+    from app.services.tactile_explainer import TOKENS, board_motion, rgb, shown_line
+
+    board = board or {}
+    kind = str(board.get("kind") or "mark")
+    progress = board_motion(elapsed)
+    canvas = rgb(TOKENS["canvas"]) + (255,)
+    card = rgb(TOKENS["card"]) + (255,)
+    slate = rgb(TOKENS["slate"]) + (255,)
+    mustard = rgb(TOKENS["mustard"]) + (255,)
+    orange = rgb(TOKENS["orange"]) + (255,)
+    ink = rgb(TOKENS["ink"]) + (255,)
+    muted = rgb(TOKENS["muted"]) + (255,)
+    ink_name = str(board.get("ink") or TOKENS["slate"])
+    accent = rgb(ink_name) + (255,)
+    line = shown_line(board.get("line") or board.get("label") or "", progress)
+    sentence_size = max(18, int(min(width, height) * 0.042))
+    label_size = max(14, int(min(width, height) * 0.032))
+    if kind in ("gauge", "bars", "line", "mark", "choice"):
+        draw.rectangle((0, 0, width, height), fill=canvas)
+        for speck, place in enumerate(((0.04, 0.04), (0.9, 0.04), (0.9, 0.9), (0.04, 0.9))):
+            if progress < 0.15:
+                continue
+            side = max(6, int(min(width, height) * 0.035 * progress))
+            colour = (slate, mustard, orange, muted)[speck]
+            draw.rectangle((
+                int(width * place[0]),
+                int(height * place[1]),
+                int(width * place[0]) + side,
+                int(height * place[1]) + side,
+            ), fill=colour)
+        _paper_words(draw, int(width * 0.1), int(height * 0.12), line, ink, int(width * 0.8), sentence_size)
+    if kind == "picture":
+        _paper_scene(draw, width, height, board, progress, ink)
+        return
+    if kind == "gauge":
+        box = (int(width * 0.16), int(height * 0.32), int(width * 0.84), int(height * 0.78))
+        draw.pieslice(box, 180, 240, fill=slate)
+        draw.pieslice(box, 240, 300, fill=mustard)
+        draw.pieslice(box, 300, 360, fill=orange)
+        centre_x = width * 0.5
+        centre_y = height * 0.55
+        angle = math.radians(180 + 90 * progress)
+        tip_x = centre_x + math.cos(angle) * width * 0.24
+        tip_y = centre_y + math.sin(angle) * height * 0.2
+        draw.line((centre_x, centre_y, tip_x, tip_y), fill=ink, width=max(3, width // 80))
+        draw.ellipse((centre_x - 10, centre_y - 10, centre_x + 10, centre_y + 10), fill=mustard)
+        _paper_words(draw, int(width * 0.38), int(height * 0.3), str(board.get("label") or ""), mustard, int(width * 0.24), label_size, True)
+        if progress > 0.35:
+            _paper_words(draw, int(width * 0.08), int(height * 0.78), str(board.get("left") or ""), slate, int(width * 0.34), label_size, True)
+            _paper_words(draw, int(width * 0.58), int(height * 0.78), str(board.get("right") or ""), orange, int(width * 0.34), label_size, True)
+        return
+    if kind == "bars":
+        floor = int(height * 0.72)
+        left_h = int(height * 0.22 * progress)
+        right_h = int(height * 0.38 * progress)
+        draw.rounded_rectangle((int(width * 0.22), floor - left_h, int(width * 0.42), floor), radius=14, fill=orange)
+        draw.rounded_rectangle((int(width * 0.54), floor - right_h, int(width * 0.76), floor), radius=14, fill=slate)
+        if progress > 0.4:
+            _paper_words(draw, int(width * 0.22), floor + 8, str(board.get("left") or ""), orange, int(width * 0.28), label_size, True)
+            _paper_words(draw, int(width * 0.54), floor + 8, str(board.get("right") or ""), slate, int(width * 0.28), label_size, True)
+        return
+    if kind == "choice":
+        if progress > 0.2:
+            top = int(height * 0.46)
+            card_w = int(width * 0.36)
+            gap = int(width * 0.06)
+            left_box = (int(width * 0.1), top, int(width * 0.1) + card_w, top + int(height * 0.18))
+            right_x = left_box[2] + gap
+            right_box = (right_x, top, right_x + card_w, top + int(height * 0.18))
+            draw.rounded_rectangle(left_box, radius=16, fill=card)
+            draw.rounded_rectangle(right_box, radius=16, fill=card)
+            _paper_words(draw, left_box[0] + 12, top + int(height * 0.06), str(board.get("left") or ""), slate, card_w - 24, label_size, True)
+            _paper_words(draw, right_box[0] + 12, top + int(height * 0.06), str(board.get("right") or ""), orange, card_w - 24, label_size, True)
+        return
+    if kind == "line":
+        if progress > 0.35:
+            pill_w = int(width * 0.72)
+            left = (width - pill_w) // 2
+            top = int(height * 0.62)
+            draw.rounded_rectangle((left, top, left + pill_w, top + int(height * 0.1)), radius=28, fill=orange)
+            _paper_words(draw, left + 16, top + int(height * 0.025), str(board.get("label") or ""), card, pill_w - 32, label_size, True)
+        return
+    if kind == "mark":
+        _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
+        return
+    if progress <= 0.02:
+        return
+    if kind == "card":
+        top = int(height * (-0.2 + 0.32 * progress))
+        rect = (int(width * 0.08), top, int(width * 0.92), top + int(height * 0.2))
+        draw.rounded_rectangle(rect, radius=22, fill=card)
+        badge = int(min(width, height) * 0.07)
+        draw.ellipse((rect[0] + 14, top + 16, rect[0] + 14 + badge, top + 16 + badge), fill=mustard if int(board.get("index") or 0) % 2 == 0 else slate)
+        _paper_words(draw, rect[0] + 14 + badge + 12, top + int(height * 0.04), line, ink, int(width * 0.62), label_size)
+        return
+    if kind == "cover":
+        span = int(min(width, height) * 0.46 * (0.25 + 0.75 * progress))
+        left = (width - span) // 2
+        top = int(height * 0.34)
+        draw.rounded_rectangle((left, top, left + span, top + span), radius=24, fill=accent)
+        _paper_words(draw, left + 16, top + span // 3, str(board.get("label") or "")[:22], card)
+        return
+    span = int(width * 0.7 * (0.3 + 0.7 * progress))
+    left = (width - span) // 2
+    top = int(height * 0.62)
+    draw.rounded_rectangle((left, top, left + span, top + int(height * 0.09)), radius=28, fill=mustard)
+    _paper_words(draw, left + 14, top + 8, str(board.get("label") or "")[:28], ink)
+
+
+def paint_paper_purple(image, t: float, parameters=None):
+    """Lay one tactile board on the frame. The colours come from the design tokens."""
     from PIL import Image, ImageDraw
+    from app.services.paper_cut_motion import cut_layers
     parameters = parameters or {}
     width, height = image.size
+    cuts = parameters.get("cuts") or cut_layers(
+        str(parameters.get("subject") or ""),
+        bool(parameters.get("arc")),
+        bool(parameters.get("anticipation")),
+    )
+    board = dict(parameters.get("board") or {
+        "kind": "mark",
+        "line": str(parameters.get("subject") or ""),
+        "label": str(parameters.get("subject") or ""),
+        "ink": "#3B6E9C",
+        "full": True,
+    })
+    if board.get("kind") == "cut":
+        board["kind"] = "mark"
+    if board.get("kind") in ("line", "mark") and not cuts:
+        return image
+    start = float(parameters.get("scene_start") or 0)
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    badge = bool(parameters.get("badge"))
-    if badge:
-        mark = (int(width * 0.08), int(height * 0.86), int(width * 0.26), int(height * 0.94))
-        draw.rounded_rectangle((mark[0] + 4, mark[1] + 4, mark[2] + 4, mark[3] + 4), radius=10, fill=(79, 73, 71, 40))
-        draw.rounded_rectangle(mark, radius=10, fill=(144, 96, 222, 235))
-        draw.ellipse((mark[0] + 8, mark[1] + 6, mark[0] + 22, mark[1] + 20), fill=(191, 227, 220, 235))
-    else:
-        draw.rectangle((0, 0, width, height), fill=(245, 239, 236, 242))
-        grain = _paper_grain((width, height))
-        if grain is not None:
-            tint = Image.new("RGBA", (width, height), (245, 239, 236, 255))
-            layer.alpha_composite(Image.blend(tint, grain, 0.22))
-            draw = ImageDraw.Draw(layer)
-        else:
-            import random
-            rng = random.Random(3)
-            for _ in range(90):
-                draw.point((rng.randrange(width), rng.randrange(height)), fill=(79, 73, 71, 22))
-        draw.rectangle((0, int(height * 0.78), width, height), fill=(230, 229, 235, 255))
-        shift = int(math.sin(float(t) * 0.8) * width * 0.012)
-        _paper_brief(draw, width, height, parameters, shift)
+    _paper_board(draw, width, height, board, cuts, float(t) - start)
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image
@@ -834,7 +1115,6 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
         draw.ellipse((-int(width * 0.15), -int(height * 0.1), int(width * 0.55), int(height * 0.42)), fill=(255, 140, 40, 78))
         draw.ellipse((int(width * 0.45), int(height * 0.58), int(width * 1.15), int(height * 1.1)), fill=(255, 50, 90, 48))
     elif effect == "flat_vector":
-        draw.rectangle((0, 0, width, height), fill=(236, 228, 210, 70))
         shift = int((t * 12) % 10)
         draw.ellipse((int(width * 0.08), int(height * 0.18) + shift, int(width * 0.28), int(height * 0.34) + shift), fill=(20, 140, 150, 210))
         draw.rectangle((int(width * 0.34), int(height * 0.22), int(width * 0.62), int(height * 0.34)), fill=(230, 90, 70, 210))

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { PROJECT_DOMAINS, ProjectDomain } from '../../types';
 import { api } from '../../services/api';
+import { CopyableNotice } from '../common/CopyableNotice';
 
 interface LookOption {
   id: string;
@@ -91,7 +92,7 @@ export const LookTrainer: React.FC<{ open: boolean; onClose: () => void }> = ({ 
           </fieldset>
         </div>
         <div className="px-5 py-3 border-t border-neutral-200 flex flex-col gap-2 shrink-0">
-          {note && <p className="text-xs text-neutral-700 select-text cursor-text">{note}</p>}
+          {note && <CopyableNotice text={note} className="text-xs text-neutral-700" />}
           <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={training} className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-50">
             Cancel
