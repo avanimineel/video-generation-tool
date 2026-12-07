@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Sparkles, Trash2, Search, Image as ImageIcon, Film, Zap, Check, Globe, RefreshCw, Tv, Layers, Move, FileText } from 'lucide-react';
 import { MotionGraphicItem, CaptionItem } from '../../types';
 import { api } from '../../services/api';
+import { CopyableNotice } from '../common/CopyableNotice';
 
 interface GraphicInspectorProps {
   graphic: MotionGraphicItem | null;
@@ -256,7 +257,9 @@ export const GraphicInspector: React.FC<GraphicInspectorProps> = ({
           {['editorial','dual','flame_subject','script','cards_broll','behind_subject','rise','paper','typewriter','bold_pop','staircase','cooked_badge',...(graphic.parameters.stat_cards?['stat_pair']:[])].map(style=><option key={style} value={style}>{style.replace(/_/g,' ')}</option>)}
         </select>
       </label>}
-      {graphic.parameters.title_style==='behind_subject'&&<p className="text-xs text-neutral-600">{graphic.parameters.subject_mask_error|| (graphic.parameters.subject_mask?'Speaker cutout ready. Background text follows the person.':'Preparing the speaker cutout when this edit saves…')}</p>}
+      {graphic.parameters.title_style==='behind_subject'&& (graphic.parameters.subject_mask_error
+        ? <CopyableNotice text={String(graphic.parameters.subject_mask_error)} className="text-xs text-neutral-600" />
+        : <p className="text-xs text-neutral-600 select-text">{graphic.parameters.subject_mask?'Speaker cutout ready. Background text follows the person.':'Preparing the speaker cutout when this edit saves…'}</p>)}
       {graphic.parameters.title_style==='cards_broll'&&<p className="text-xs text-neutral-600">Choose up to three local images or videos below to fill the cards. Each selection adds a card.</p>}
       {graphic.parameters.sfx_track_url&&<label className="block text-neutral-900"><input type="checkbox" checked={!graphic.parameters.sfx_muted} onChange={e=>updateParam('sfx_muted',!e.target.checked)}/> Automatic sound effects</label>}
       {/* Header */}

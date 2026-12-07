@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ProjectState } from '../../types';
 import { api } from '../../services/api';
+import { CopyableNotice } from '../common/CopyableNotice';
 
 interface StoryBeat {
   index: number;
@@ -163,9 +164,10 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
 
         <div className="overflow-y-auto px-5 py-4 space-y-3">
           {!planned && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-              This video has no saved story line. The pictures on it were not planned from the talk, and no reason was kept. Try again to write the story, or edit a line and update this video.
-            </p>
+            <CopyableNotice
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+              text="This video has no saved story line. The pictures on it were not planned from the talk, and no reason was kept. Try again to write the story, or edit a line and update this video."
+            />
           )}
           {confirmRetry && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-2">
@@ -211,7 +213,7 @@ export function StoryReview({ open, project, busy = false, onClose, onSeek, onSa
               >
                 {working === 'save' ? 'Updating…' : 'Update this video'}
               </button>
-              {status && <span className="text-[11px] text-neutral-600">{status}</span>}
+              {status && <CopyableNotice text={status} className="text-[11px] text-neutral-700" />}
             </div>
           </div>
 

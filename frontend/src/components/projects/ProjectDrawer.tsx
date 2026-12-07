@@ -2,6 +2,7 @@ import { BACKEND_ORIGIN } from '../../services/api';
 import React, { useState, useRef } from 'react';
 import { X, Plus, FolderOpen, Link2, Check, Clock, FileVideo, Trash2, AlertTriangle, Loader2, CheckSquare, Square } from 'lucide-react';
 import { domainLabel, PROJECT_DOMAINS, ProjectDomain, ProjectSummary } from '../../types';
+import { CopyableNotice } from '../common/CopyableNotice';
 
 interface ProjectDrawerProps {
   isOpen: boolean;
@@ -210,7 +211,7 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
           )}
         </div>
 
-        {downloadError&&<p role="alert" className="p-3 text-red-700">{downloadError}</p>}
+        {downloadError&&<CopyableNotice text={downloadError} className="p-3 text-red-700" />}
         <div className="px-4 py-2 text-xs">Hold Shift and drag across project rows to select a range.
           <button disabled={!selectedIds.size||downloadBusy} onClick={downloadSelected} className="ml-2 border rounded px-2 py-1 disabled:opacity-40">{downloadBusy?'Preparing ZIP…':`Download selected (${selectedIds.size})`}</button>
         </div>

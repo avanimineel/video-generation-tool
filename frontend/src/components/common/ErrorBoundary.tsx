@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { CopyableNotice } from "./CopyableNotice";
 
 interface Props {
   children: ReactNode;
@@ -33,9 +34,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{this.props.fallbackTitle || "Panel Recovery"}</span>
           </div>
-          <p className="text-[11px] text-neutral-300">
-            {this.state.error?.message || "An unexpected error occurred in this view."}
-          </p>
+          <CopyableNotice
+            className="text-[11px] text-neutral-300"
+            text={this.state.error?.message || "An unexpected error occurred in this view."}
+          />
           <button
             onClick={() => this.setState({ hasError: false, error: null })}
             className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs flex items-center gap-1.5 transition-colors border border-white/10"

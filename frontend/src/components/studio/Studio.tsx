@@ -4,6 +4,7 @@ import {
   PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Camera, History, Columns2,
 } from "lucide-react";
 import { BACKEND_ORIGIN } from "../../services/api";
+import { CopyableNotice } from "../common/CopyableNotice";
 
 /* Studio: make a film in one go (Claude Code or Gemini), then edit every part of it, remix it by direction,
    compare versions, and render it. The preview is the same engine page the renderer records. */
@@ -97,7 +98,7 @@ function NewFilm({ onMade, recent, onOpen, engines }: { onMade: (s: Obj) => void
         <button onClick={start} disabled={!url.trim() && !prompt.trim()} className="ml-auto flex items-center gap-1.5 rounded-md bg-neutral-900 px-4 py-2 font-semibold text-white hover:bg-neutral-800 disabled:opacity-40"><Wand2 className="h-4 w-4" /> Make film</button>
       </div>
       {engine === "gemini" && <p className="text-xs text-amber-700">Gemini calls use your API key and may be billed.</p>}
-      {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>}
+      {error && <CopyableNotice text={error} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" />}
     </div>
     {recent.length > 0 && <div className="rounded-xl border border-neutral-200 bg-white">
       <div className="border-b border-neutral-200 px-5 py-3 text-sm font-semibold">Your films</div>
@@ -562,7 +563,7 @@ export function Studio({ onClose }: { onClose: () => void }) {
         {busy ? <Loader2 className="mx-auto h-6 w-6 animate-spin text-neutral-500" /> : null}
         <div className="font-semibold">{job.stage}</div>
         {busy && <p className="text-neutral-500">The engine reads the brief, writes the film, draws it, looks at the frames and fixes what it sees. This usually takes a few minutes; you can close the Studio and come back.</p>}
-        {job.error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-left text-red-800">{job.error}</div>}
+        {job.error && <CopyableNotice text={String(job.error)} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-left text-red-800" />}
       </div>
     </div></div>;
 
@@ -570,7 +571,7 @@ export function Studio({ onClose }: { onClose: () => void }) {
   return <div className="fixed inset-0 z-50 flex flex-col bg-neutral-50 text-neutral-900">
     {header}
     {(error || job.error || busy || job.render?.status === "failed") && <div className={`shrink-0 px-4 py-1.5 text-xs ${busy ? "bg-sky-50 text-sky-900" : "bg-red-50 text-red-800"}`}>
-      {busy ? <span className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {job.stage}. Your edits are paused until it finishes.</span> : error || job.error || `Render failed: ${job.render?.error}`}
+      {busy ? <span className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {job.stage}. Your edits are paused until it finishes.</span> : <CopyableNotice text={error || job.error || `Render failed: ${job.render?.error}`} />}
     </div>}
     <div className="flex min-h-0 flex-1">
       {/* Left: add things */}

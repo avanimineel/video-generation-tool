@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { X, Clapperboard, Download } from "lucide-react";
 import { BACKEND_ORIGIN } from "../../services/api";
+import { CopyableNotice } from "../common/CopyableNotice";
 
 type Film = {
   id: string; url: string; aspect: string; status: string; stage: string; progress: number; error?: string;
@@ -58,7 +59,7 @@ export function BrandVideoModal({ onClose }: { onClose: () => void }) {
             <button onClick={start} disabled={!url.trim() || busy(film)}
               className="rounded-md bg-neutral-900 px-4 py-2 font-semibold text-white hover:bg-neutral-800 disabled:opacity-40">Make film</button>
           </div>
-          {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">{error}</div>}
+          {error && <CopyableNotice text={error} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800" />}
 
           {film && (
             <div className="space-y-3 rounded-lg border border-neutral-200 p-4">
@@ -67,7 +68,7 @@ export function BrandVideoModal({ onClose }: { onClose: () => void }) {
                 <div className="text-xs text-neutral-500">{film.stage}{busy(film) ? ` · ${Math.round((film.progress || 0) * 100)}%` : ''}</div>
               </div>
               {busy(film) && <div className="h-1.5 overflow-hidden rounded bg-neutral-100"><div className="h-full bg-neutral-900 transition-all" style={{ width: `${Math.round((film.progress || 0) * 100)}%` }} /></div>}
-              {film.error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">{film.error}</div>}
+              {film.error && <CopyableNotice text={film.error} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800" />}
               {film.brand && (
                 <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-600">
                   {Object.entries(film.brand.colors).filter(([k]) => ['background', 'text', 'accent'].includes(k)).map(([k, v]) => (

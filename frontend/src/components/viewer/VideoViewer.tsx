@@ -3,6 +3,7 @@ import { Play, Pause, RotateCcw } from "lucide-react";
 import { CanvasOverlay, TimelineVideo } from "./CanvasOverlay";
 import { ProjectState, ProjectSettings, MotionGraphicItem, AudioTrackItem } from "../../types";
 import { api, BACKEND_ORIGIN } from "../../services/api";
+import { CopyableNotice } from "../common/CopyableNotice";
 
 interface VideoViewerProps {
   project: ProjectState;
@@ -177,7 +178,7 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
       {(project?.audio_tracks || []).filter(t => t.type === "music" && t.music_id).map(t => (
         <MusicBed key={t.id} track={t} time={currentTime} playing={isPlaying} speaking={captions.some(c => currentTime >= c.start && currentTime < c.end)} />
       ))}
-      {playbackError&&<p role="alert" className="absolute top-2 left-1/2 -translate-x-1/2 z-50 bg-red-50 text-red-800 p-3 rounded text-sm">{playbackError}</p>}
+      {playbackError&&<div className="absolute top-2 left-1/2 -translate-x-1/2 z-50 w-[min(28rem,90%)] bg-red-50 text-red-800 p-3 rounded text-sm"><CopyableNotice text={playbackError} /></div>}
       {/* Stage: preview is the single composition hero between chrome and timeline */}
       <div className="flex-1 min-h-0 flex items-center justify-center px-1 py-1">
       {/* Height drives 9:16 size; width follows aspect within the center column — no artificial max-width cap */}
@@ -454,7 +455,7 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
             >
               Keep this scene
             </button>
-            {sceneNote && <span className="text-[11px] text-neutral-600">{sceneNote}</span>}
+            {sceneNote && <CopyableNotice text={sceneNote} className="text-[11px] text-neutral-600" />}
           </div>
         );
       })()}

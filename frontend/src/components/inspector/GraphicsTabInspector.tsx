@@ -7,6 +7,7 @@ import {
 import { ProjectState, MotionGraphicItem, GraphicTemplate } from '../../types';
 import { AIMotionGraphicsPanel } from './AIMotionGraphicsPanel';
 import { api } from '../../services/api';
+import { reportError } from '../common/CopyableNotice';
 
 interface GraphicsTabInspectorProps {
   project: ProjectState;
@@ -751,7 +752,7 @@ export const GraphicsTabInspector: React.FC<GraphicsTabInspectorProps> = ({
         }
       }
     } catch (err: any) {
-      alert('Upload failed: ' + (err.message || String(err)));
+      reportError('Upload failed: ' + (err.message || String(err)));
     } finally {
       setIsUploadingAsset(false);
       e.target.value = '';
@@ -1456,7 +1457,7 @@ export const GraphicsTabInspector: React.FC<GraphicsTabInspectorProps> = ({
                                 updateParam('publisher_logo', res.media_url);
                               }
                             } catch (err: any) {
-                              alert('Logo upload failed: ' + String(err));
+                              reportError('Logo upload failed: ' + String(err));
                             }
                           }}
                           className="hidden"

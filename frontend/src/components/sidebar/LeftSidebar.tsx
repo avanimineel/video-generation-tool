@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { ProjectState, GraphicTemplate, CaptionItem, ProjectSummary, DynamicSamplesResponse, DynamicGraphicSample } from '../../types';
 import { api } from '../../services/api';
+import { reportError } from '../common/CopyableNotice';
 import { AIMotionGraphicsPanel } from '../inspector/AIMotionGraphicsPanel';
 
 const BROLL_TOPICS = [
@@ -199,7 +200,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const handleSaveApiKeys = async () => {
     if (!pexelsKeyInput.trim() && !pixabayKeyInput.trim() && !geminiKeyInput.trim()) {
-      alert('Please enter at least one API key.');
+      reportError('Please enter at least one API key.');
       return;
     }
     setIsSavingKeys(true);
@@ -215,7 +216,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       setGeminiKeyInput('');
       alert('API keys saved to backend/.env and reloaded!');
     } catch (e: any) {
-      alert('Failed to save API keys: ' + (e.message || String(e)));
+      reportError('Failed to save API keys: ' + (e.message || String(e)));
     } finally {
       setIsSavingKeys(false);
     }
@@ -251,7 +252,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       || project.captions[0];
 
     if (!activeCap) {
-      alert('No caption found. Please select or play to a caption first.');
+      reportError('No caption found. Please select or play to a caption first.');
       return;
     }
 
@@ -288,7 +289,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         }, ...prev]);
       }
     } catch (err: any) {
-      alert('Upload failed: ' + (err.message || String(err)));
+      reportError('Upload failed: ' + (err.message || String(err)));
     } finally {
       setIsUploadingAsset(false);
       e.target.value = '';
@@ -322,7 +323,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       const localUrl = await ensureDownloadedAsset(item);
       alert(`Asset downloaded locally to project media folder:\n${localUrl}`);
     } catch (err: any) {
-      alert(`Save failed: ${err.message || String(err)}`);
+      reportError(`Save failed: ${err.message || String(err)}`);
     }
   };
 
@@ -533,7 +534,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   try {
                     await onTranscribe(rawTextInput || undefined, wordsPerCap, undefined, transcribeModelSize);
                   } catch (e: any) {
-                    alert('Transcription error: ' + (e.message || String(e)));
+                    reportError('Transcription error: ' + (e.message || String(e)));
                   }
                 }}
                 disabled={isTranscribing}
@@ -561,7 +562,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   try {
                     await onTranslate();
                   } catch (e: any) {
-                    alert('Translation error: ' + (e.message || String(e)));
+                    reportError('Translation error: ' + (e.message || String(e)));
                   }
                 }}
                 disabled={isTranslating || isTranscribing}

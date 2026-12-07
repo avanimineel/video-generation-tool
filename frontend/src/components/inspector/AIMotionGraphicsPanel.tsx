@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { ProjectState } from "../../types";
 import { api } from "../../services/api";
+import { reportError } from "../common/CopyableNotice";
 
 interface AIMotionGraphicsPanelProps {
   currentTime: number;
@@ -142,7 +143,7 @@ export const AIMotionGraphicsPanel: React.FC<AIMotionGraphicsPanelProps> = ({
     const typeToUse = customType || aiOutputType;
 
     if (!promptToUse && generationMode === "text_to_video") {
-      alert("Please enter a scene prompt describing what you want to see (e.g. 'An Indian man coughing in a clinic').");
+      reportError("Please enter a scene prompt describing what you want to see (e.g. 'An Indian man coughing in a clinic').");
       return;
     }
 

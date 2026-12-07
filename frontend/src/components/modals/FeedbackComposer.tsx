@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {api} from '../../services/api';
+import {CopyableNotice} from '../common/CopyableNotice';
 import {ProjectState} from '../../types';
 export function FeedbackComposer({project,time,onSaved,onUpdated}:{project:ProjectState,time:number,onSaved:()=>void,onUpdated:(p:ProjectState)=>void}){
  const [target,setTarget]=useState('moment'),[start,setStart]=useState(time),[end,setEnd]=useState(Math.min(project.duration_seconds,time+5));
@@ -23,5 +24,5 @@ export function FeedbackComposer({project,time,onSaved,onUpdated}:{project:Proje
  {!graphic&&<><label>Start (s) <input aria-label="Feedback start seconds" type="number" step="0.1" value={start} onChange={e=>{setStart(Number(e.target.value));setDirty(true);}} className="border w-20 p-2"/></label><label>End (s) <input aria-label="Feedback end seconds" type="number" step="0.1" value={end} onChange={e=>{setEnd(Number(e.target.value));setDirty(true);}} className="border w-20 p-2"/></label></>}</div>
  <textarea aria-label="Feedback explanation" value={notes} disabled={busy} onChange={e=>{setNotes(e.target.value);setDirty(true);setMessage('');}} placeholder="What is wrong and why? What should appear instead?" className="border rounded w-full p-2 mt-2" rows={2}/>
  <div className="flex gap-2 flex-wrap"><button onClick={save} disabled={busy} className="px-3 py-2 bg-purple-700 text-white rounded disabled:opacity-50">Save feedback</button><button onClick={iterate} disabled={busy||dirty} className="px-3 py-2 bg-neutral-900 text-white rounded disabled:opacity-50">Create next iteration</button></div>
- {dirty&&<p className="text-xs mt-1">Save feedback before creating the next iteration.</p>}{message&&<p role="status" className="text-sm mt-2 text-emerald-800">{message}</p>}{error&&<p role="alert" className="text-sm mt-2 text-red-700">{error}</p>}</section>;
+ {dirty&&<p className="text-xs mt-1">Save feedback before creating the next iteration.</p>}{message&&<p role="status" className="text-sm mt-2 text-emerald-800">{message}</p>}{error&&<CopyableNotice text={error} className="text-sm mt-2 text-red-700" />}</section>;
 }
