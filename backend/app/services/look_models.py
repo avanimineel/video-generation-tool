@@ -33,15 +33,65 @@ def plan_model(plan: str) -> str:
     return STORY_MODELS[0]
 
 
+def reference_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "assets" / "paper_cut"
+
+
+def style_reference_paths() -> list:
+    """The paper-cut pictures the image model is shown. Objects in them are not copied."""
+    bundled = sorted(reference_dir().glob("*.png"))
+    saved = _saved_look().get("references") if isinstance(_saved_look(), dict) else None
+    chosen = []
+    for item in saved or []:
+        path = Path(str(item))
+        if path.is_file():
+            chosen.append(path)
+    return chosen or bundled
+
+
+def paper_style() -> str:
+    """The look sentence. A trained file can replace the built-in sentence."""
+    saved = _saved_look()
+    text = saved.get("style") if isinstance(saved, dict) else ""
+    return " ".join(str(text or "").split()) or PAPER_STYLE
+
+
+def _saved_look() -> dict:
+    try:
+        from app.core.config import settings
+        path = settings.projects_dir / "look_models" / "paper_cut.json"
+        if path.is_file():
+            import json
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    return {}
+
+
 def paper_prompt(subject: str, action: str) -> str:
-    """One style sentence plus the thing and the move copied from the line."""
-    parts = [PAPER_STYLE]
+    """The paper-cut look, any trained examples, then the thing copied from this line."""
+    parts = [paper_style()]
+    if style_reference_paths():
+        parts.append("Match the paper-cut look of the reference images. Do not copy the objects in them.")
+    try:
+        from app.services.look_training import examples_for
+        for example in examples_for("paper_cut", 2):
+            card = example.get("card") or {}
+            spoken = " ".join(example.get("lines") or [])
+            if spoken and card.get("subject"):
+                parts.append(
+                    f"Example. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}."
+                )
+    except Exception:
+        pass
     thing = " ".join(str(subject or "").split())
     move = " ".join(str(action or "").split())
     if thing:
         parts.append(f"Subject: {thing}.")
     if move:
         parts.append(f"Action: {move}.")
+    parts.append("No letters, no numbers, no captions.")
     return " ".join(parts)
 
 
@@ -71,7 +121,8 @@ def generate_paper_cut(subject: str, action: str, dest: Path) -> dict | None:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     prompt = paper_prompt(subject, action)
-    still = _gemini_still(prompt, dest / "still.png") or _flux_still(prompt, dest / "still.jpg")
+    references = style_reference_paths()
+    still = _gemini_still(prompt, dest / "still.png", references) or _flux_still(prompt, dest / "still.jpg")
     if not still:
         return None
     move = _veo_move(prompt, dest / "move.mp4")
@@ -84,7 +135,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path) -> dict | None:
     }
 
 
-def _gemini_still(prompt: str, output_path: Path) -> dict | None:
+def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | None:
     from app.services.media_providers.google_ai import GoogleAIProvider
 
     api_key = GoogleAIProvider().get_api_key()
@@ -96,11 +147,21 @@ def _gemini_still(prompt: str, output_path: Path) -> dict | None:
     except Exception:
         return None
     client = genai.Client(api_key=api_key)
+    contents = []
+    for ref in list(references or [])[:3]:
+        file = Path(ref)
+        if not file.is_file():
+            continue
+        try:
+            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type="image/png"))
+        except Exception:
+            continue
+    contents.append(prompt)
     for model in STILL_MODELS:
         try:
             response = client.models.generate_content(
                 model=model,
-                contents=prompt,
+                contents=contents,
                 config=types.GenerateContentConfig(
                     response_modalities=["image"],
                     image_config=types.ImageConfig(aspect_ratio="9:16"),

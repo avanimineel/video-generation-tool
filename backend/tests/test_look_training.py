@@ -115,6 +115,28 @@ def test_upload_route_keeps_the_file_out_of_a_project(monkeypatch, tmp_path):
     assert rejected.status_code == 400
 
 
+def test_paper_cut_learns_from_the_spoken_line_when_the_model_has_no_look(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training._ask_model", lambda *_args: {})
+    lines = [
+        "Here are five non-negotiable traditional values I incorporate into my parenting.",
+        "when you walk into a room, greet everyone in it",
+        "get up and offer your seat",
+    ]
+    report = train_lines(lines, "paper_cut")
+    assert report["promoted"] is True
+    saved = examples_for("paper_cut")
+    assert saved[-1]["card"]["subject"] == "seat"
+    assert saved[-1]["card"]["action"] == "offer"
+    stored = (tmp_path / "look_models" / "paper_cut.json").read_text(encoding="utf-8")
+    assert "references" in stored
+    assert "shapes.png" in stored or "figure.png" in stored
+    from app.services.look_models import paper_prompt
+    prompt = paper_prompt("seat", "offer")
+    assert "reference images" in prompt
+    assert "seat" in prompt
+
+
 def test_an_unknown_look_is_refused():
     try:
         train_lines(["one two three", "four five six"], "not_a_look", lambda *_args: {})
