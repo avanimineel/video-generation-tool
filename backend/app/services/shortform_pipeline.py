@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 VIRAL_PATTERNS = (
@@ -525,6 +527,115 @@ def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
     }
 
 
+def _story_clock() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _versions_from(previous) -> list:
+    """Plans already stored. An older single story becomes the first plan."""
+    if not isinstance(previous, dict):
+        return []
+    versions = []
+    for item in previous.get("versions") or []:
+        if isinstance(item, dict) and isinstance(item.get("beats"), list) and item.get("id"):
+            versions.append(dict(item))
+    if versions:
+        return versions
+    if isinstance(previous.get("beats"), list) and previous.get("beats"):
+        return [{
+            "id": str(previous.get("active") or "story-1"),
+            "name": _clip(previous.get("name") or "Story 1", 60) or "Story 1",
+            "saved_at": str(previous.get("saved_at") or ""),
+            "plan": previous.get("plan") or "story",
+            "story": previous.get("story") or "",
+            "why": previous.get("why") or "",
+            "beats": previous.get("beats") or [],
+            "applied": bool(previous.get("applied")),
+        }]
+    return []
+
+
+def _next_story_name(versions: list) -> str:
+    numbers = []
+    for item in versions:
+        match = re.fullmatch(r"Story (\d+)", str(item.get("name") or ""))
+        if match:
+            numbers.append(int(match.group(1)))
+    return f"Story {max(numbers, default=0) + 1}"
+
+
+def _same_story(version: dict, document: dict, name: str) -> bool:
+    return (
+        (version.get("name") or "") == name
+        and (version.get("story") or "") == (document.get("story") or "")
+        and (version.get("why") or "") == (document.get("why") or "")
+        and (version.get("beats") or []) == (document.get("beats") or [])
+    )
+
+
+def _applied_id(previous, versions: list) -> str:
+    if isinstance(previous, dict) and previous.get("applied"):
+        return str(previous.get("applied"))
+    for item in versions:
+        if item.get("applied"):
+            return str(item.get("id"))
+    return ""
+
+
+def _mirror_story(versions: list, active_id: str, applied_id: str) -> dict:
+    active = next(item for item in versions if item.get("id") == active_id)
+    mirrored = []
+    for item in versions:
+        row = dict(item)
+        row["applied"] = row.get("id") == applied_id and bool(applied_id)
+        mirrored.append(row)
+    return {
+        "plan": active.get("plan") or "story",
+        "story": active.get("story") or "",
+        "why": active.get("why") or "",
+        "beats": active.get("beats") or [],
+        "name": active.get("name") or "",
+        "active": active_id,
+        "applied": applied_id if any(row.get("id") == applied_id for row in mirrored) else "",
+        "versions": mirrored,
+    }
+
+
+def keep_plan(previous, document: dict, name: str = "", applied: bool = False, always_new: bool = False) -> dict:
+    """Keep a named plan. The active plan is also the top-level story readers already use."""
+    versions = _versions_from(previous)
+    applied_id = _applied_id(previous, versions)
+    label = _clip(name, 60)
+    if not always_new and not label:
+        for item in versions:
+            if _same_story(item, document, item.get("name") or ""):
+                if applied:
+                    applied_id = item["id"]
+                return _mirror_story(versions, item["id"], applied_id)
+    if not label:
+        label = _next_story_name(versions)
+    if not always_new:
+        for item in versions:
+            if _same_story(item, document, label):
+                if applied:
+                    applied_id = item["id"]
+                return _mirror_story(versions, item["id"], applied_id)
+    version_id = uuid.uuid4().hex[:12]
+    versions.append({
+        "id": version_id,
+        "name": label,
+        "saved_at": _story_clock(),
+        "plan": document.get("plan") or "story",
+        "story": document.get("story") or "",
+        "why": document.get("why") or "",
+        "beats": document.get("beats") or [],
+        "applied": False,
+    })
+    if applied:
+        applied_id = version_id
+    return _mirror_story(versions, version_id, applied_id)
+
+
 def remember_storyline(state, document: dict) -> None:
     ingestion = dict(getattr(state, "ai_ingestion", None) or {})
     ingestion["storyline"] = document
@@ -534,21 +645,45 @@ def remember_storyline(state, document: dict) -> None:
 def carry_storyline(fresh: dict, previous) -> dict:
     """Keep a story the project already saved when a later save does not send one."""
     stored = previous.get("storyline") if isinstance(previous, dict) else None
-    if stored and "storyline" not in (fresh or {}):
-        fresh = dict(fresh or {})
+    fresh = dict(fresh or {})
+    if stored and "storyline" not in fresh:
         fresh["storyline"] = stored
-    return fresh or {}
+        return fresh
+    incoming = fresh.get("storyline") if "storyline" in fresh else None
+    if stored and isinstance(stored, dict) and stored.get("versions"):
+        if not isinstance(incoming, dict) or not incoming.get("versions"):
+            fresh["storyline"] = stored
+    return fresh
 
 
-def store_story(state, story: str, why: str, beats: list, apply_pictures: bool = False):
-    """Write the story onto the project. Pictures change only when the editor applies them."""
+def store_story(state, story: str, why: str, beats: list, apply_pictures: bool = False, name: str = ""):
+    """Write a named plan onto the project. Pictures change only when the editor applies them."""
     document = storyline_document(picture_plan(state), story, why, beats)
-    remember_storyline(state, document)
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    full = keep_plan(previous, document, name=name, applied=apply_pictures)
+    remember_storyline(state, full)
     count = 0
     if apply_pictures:
-        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), document)
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full)
         state.graphics = graphics
-    return document, count
+    return full, count
+
+
+def focus_story(state, version_id: str, apply_pictures: bool = False):
+    """Open a saved plan, or put that plan's pictures on the video."""
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    versions = _versions_from(previous)
+    chosen = next((item for item in versions if item.get("id") == version_id), None)
+    if not chosen:
+        raise ValueError("That story is not on this project.")
+    applied_id = version_id if apply_pictures else _applied_id(previous, versions)
+    full = _mirror_story(versions, version_id, applied_id)
+    remember_storyline(state, full)
+    count = 0
+    if apply_pictures:
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full)
+        state.graphics = graphics
+    return full, count
 
 
 def beats_from_lines(lines: list, boards: dict) -> list:
@@ -661,7 +796,7 @@ def _caption_lines(state) -> list:
 
 
 def refresh_storyline(state):
-    """Ask the selected model for the story again and replace the paper boards."""
+    """Ask the selected model for another story. The previous plan stays. Pictures stay until applied."""
     from app.services.tactile_explainer import boards_from_model, story_plan
 
     plan = picture_plan(state)
@@ -675,9 +810,10 @@ def refresh_storyline(state):
             "boards": boards_from_model([{"text": line["text"]} for line in lines]),
         }
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
-    remember_storyline(state, document)
-    state.graphics, _count = place_storyline(list(getattr(state, "graphics", None) or []), document)
-    return document
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    full = keep_plan(previous, document, applied=False, always_new=True)
+    remember_storyline(state, full)
+    return full
 
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
@@ -725,8 +861,10 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             "boards": boards_from_model([{"text": item["text"]} for item in pending]),
         }
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
-    remember_storyline(state, document)
-    placed, count = place_storyline(graphics, document)
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    full = keep_plan(previous, document, applied=True, always_new=True)
+    remember_storyline(state, full)
+    placed, count = place_storyline(graphics, full)
     return placed, {"status": plan, "scenes": count, "badges": 0, "cast_scenes": count}
 
 

@@ -51,7 +51,7 @@ Read this skill before a step below. Implement one step when asked. Leave the la
 
 Do one step per change. Each step must reload with the project, keep the words, and leave an occupied time alone.
 
-1. **Story versions.** A list of saved plans on the project. The one in use opens with the video. Applying a version is a separate action from saving it.
+1. **Story versions.** A list of saved plans on the project. The one in use opens with the video. Applying a version is a separate action from saving it. On the project: `ai_ingestion.storyline.versions`, `active` (opens with the video), and `applied` (pictures on the video). Save story and Try again append a plan. Apply is the only editor action that places pictures. A later save that omits `versions` keeps the list.
 2. **Caption styles.** Plain, highlight word, and pill. Size, colour, and position. No new line breaks.
 3. **Logo and end card.** Logo file, two colours, one end line, one action, drawn after the last spoken line.
 4. **Music under the voice.** A few licensed beds. Level is a control. The bed ducks while speech is present.

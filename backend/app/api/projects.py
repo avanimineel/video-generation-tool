@@ -142,14 +142,16 @@ class StorylineRequest(BaseModel):
     story: str = ""
     why: str = ""
     beats: list = []
+    name: str = ""
+    version_id: str = ""
 
 
 @router.post("/{project_id}/storyline")
 async def update_storyline(project_id: str, req: StorylineRequest):
-    """Save an edited story line, or ask the selected model to write it again."""
+    """Save a named story, open one already saved, or apply its pictures to this video."""
     from starlette.concurrency import run_in_threadpool
     from app.services.auto_jobs import active
-    from app.services.shortform_pipeline import refresh_storyline, store_story
+    from app.services.shortform_pipeline import focus_story, refresh_storyline, store_story
 
     if active(project_id):
         raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then try the story again.")
@@ -157,10 +159,25 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     if not state:
         raise HTTPException(status_code=404, detail="Project not found")
     action = str(req.action or "update").strip().lower()
-    if action == "retry":
-        await run_in_threadpool(refresh_storyline, state)
-    else:
-        await run_in_threadpool(store_story, state, req.story, req.why, req.beats or [], action != "save")
+    try:
+        if action == "retry":
+            await run_in_threadpool(refresh_storyline, state)
+        elif action == "open":
+            await run_in_threadpool(focus_story, state, str(req.version_id or "").strip(), False)
+        elif action == "apply" and req.version_id and not req.beats:
+            await run_in_threadpool(focus_story, state, str(req.version_id or "").strip(), True)
+        else:
+            await run_in_threadpool(
+                store_story,
+                state,
+                req.story,
+                req.why,
+                req.beats or [],
+                action not in {"save", "open"},
+                req.name,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     project_manager.save_project(state)
     return project_manager.get_project(project_id)
 

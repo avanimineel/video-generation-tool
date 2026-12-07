@@ -174,10 +174,71 @@ def test_saving_a_story_keeps_it_on_the_project_and_leaves_the_pictures():
     assert state.ai_ingestion["status"] == "completed"
     assert state.ai_ingestion["storyline"]["story"] == "A door."
     assert document["beats"][1]["characters"] == "you"
+    assert document["versions"][0]["name"] == "Story 1"
+    assert document["applied"] == ""
     kept = carry_storyline({"status": "completed"}, state.ai_ingestion)
     assert kept["storyline"]["story"] == "A door."
-    replaced = carry_storyline({"storyline": {"story": "A new reading."}}, state.ai_ingestion)
-    assert replaced["storyline"]["story"] == "A new reading."
+    omitted = carry_storyline({"storyline": {"story": "A new reading."}}, state.ai_ingestion)
+    assert omitted["storyline"]["story"] == "A door."
+    assert omitted["storyline"]["versions"][0]["name"] == "Story 1"
+    sent = carry_storyline({"storyline": {"story": "Kept", "versions": [{"id": "a", "name": "Story 9", "beats": []}]}}, state.ai_ingestion)
+    assert sent["storyline"]["story"] == "Kept"
+
+
+def test_each_save_and_retry_keeps_its_own_story_until_one_is_applied(monkeypatch):
+    from app.services.shortform_pipeline import focus_story, refresh_storyline, store_story
+    stock = SimpleNamespace(id="stock", template_id="youtube_insert", start=2.0, end=5.0, parameters={})
+    state = SimpleNamespace(
+        graphics=[stock],
+        captions=[_caption(0.2, 1.2, "Hello there"), _caption(2.0, 5.0, "Open the door")],
+        settings=SimpleNamespace(picture_plan="story"),
+        ai_ingestion={},
+    )
+    beats = [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+        {"start": 2.0, "end": 5.0, "text": "Open the door", "show": True, "characters": "you", "action": "open", "motion": "The figure eases in.", "reason": "The line names a door."},
+    ]
+    first, count = store_story(state, "A door.", "The greeting stays, then the door.", beats, False)
+    assert count == 0
+    again, _count = store_story(state, "A door.", "The greeting stays, then the door.", beats, False)
+    assert len(again["versions"]) == 1
+    second, _count = store_story(state, "A window.", "The greeting stays, then the window.", beats, False, "Window")
+    assert [item["name"] for item in second["versions"]] == ["Story 1", "Window"]
+    assert second["active"] == second["versions"][1]["id"]
+    assert second["applied"] == ""
+    assert state.graphics == [stock]
+
+    def fake_story(lines):
+        return {
+            "story": "The door is the point.",
+            "why": "The greeting stays on the speaker.",
+            "boards": {
+                0: {"show": False, "reason": "A greeting stays on the speaker."},
+                1: {"show": True, "characters": "door", "action": "open", "motion": "The door eases open.", "label": "door", "reason": "The line names a door."},
+            },
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_story)
+    refreshed = refresh_storyline(state)
+    assert len(refreshed["versions"]) == 3
+    assert refreshed["story"] == "The door is the point."
+    assert refreshed["applied"] == ""
+    assert state.graphics == [stock]
+
+    opened, count = focus_story(state, first["versions"][0]["id"], False)
+    assert count == 0
+    assert opened["active"] == first["versions"][0]["id"]
+    assert opened["story"] == "A door."
+    assert state.graphics == [stock]
+    blocked, count = focus_story(state, refreshed["active"], True)
+    assert count == 0
+    assert blocked["applied"] == refreshed["active"]
+    assert state.graphics == [stock]
+    state.graphics = []
+    applied, count = focus_story(state, refreshed["active"], True)
+    assert count == 1
+    assert len(applied["versions"]) == 3
+    assert state.graphics[-1].parameters["characters"] == "door"
 
 
 def test_an_edited_story_replaces_the_paper_board():
