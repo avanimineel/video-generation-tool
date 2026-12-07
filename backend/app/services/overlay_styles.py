@@ -1,6 +1,7 @@
 """Overlay choices asked after captions, matched to the project domain."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, Iterable, List
 
 from app.services.project_manager import project_domain
@@ -671,454 +672,71 @@ def add_look_overlays(state, graphics, chosen: List[str], choice_made: bool):
             end=round(end, 2),
             template_id="look_effect",
             title=label,
-            parameters={"editorial_generated": True, "effect": effect, "look_overlay": True},
+            parameters={
+                "editorial_generated": True,
+                "effect": effect,
+                "look_overlay": True,
+                "clip": finish_file(effect),
+                "clip_url": finish_url(effect),
+            },
         ))
         spans.append((start, end))
     return graphics
 
 
-def _paper_grain(size):
-    """The pack's cream paper scan, resized once per frame size."""
-    from pathlib import Path
-    from PIL import Image
-    path = Path(__file__).resolve().parent.parent / "assets" / "paper_purple" / "paper.jpg"
-    if not path.is_file():
-        return None
-    cached = getattr(_paper_grain, "cache", {})
-    if cached.get("size") == size:
-        return cached.get("image")
-    try:
-        image = Image.open(path).convert("RGBA").resize(size, Image.Resampling.BILINEAR)
-    except OSError:
-        return None
-    _paper_grain.cache = {"size": size, "image": image}
-    return image
+def finish_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "assets" / "finishes"
 
 
-def _paper_person(draw, cx, foot, scale, style, action):
-    """One borderless cut-paper figure. Style changes the height and the hair. Action moves an arm or a leg."""
-    lavender = (144, 96, 222, 238)
-    mint = (191, 227, 220, 235)
-    cream = (255, 252, 248, 240)
-    skin = (245, 220, 196, 240)
-    ink = (79, 73, 71, 230)
-    height = max(36, int(220 * scale))
-    if style in ("girl", "boy"):
-        height = int(height * 0.72)
-    elif style == "elder":
-        height = int(height * 0.86)
-    head_r = max(6, int(height * 0.16))
-    hip = foot - int(height * 0.34)
-    shoulder = foot - int(height * 0.62)
-    head_c = shoulder - head_r - 2
-    body = mint if style in ("woman", "girl") else lavender
-    hair = cream if style == "elder" else lavender
-    draw.ellipse((cx - head_r + 5, head_c - head_r + 6, cx + head_r + 5, head_c + head_r + 6), fill=(79, 73, 71, 40))
-    if action == "sit":
-        draw.rounded_rectangle((cx - head_r * 2, hip, cx + head_r * 2, hip + head_r), radius=8, fill=body)
-    elif action == "walk":
-        draw.polygon([(cx - 4, hip), (cx - head_r - 6, foot), (cx - 2, foot), (cx + 4, hip)], fill=body)
-        draw.polygon([(cx + 2, hip), (cx + head_r, foot - head_r), (cx + head_r + 8, foot - head_r), (cx + 8, hip)], fill=body)
-    else:
-        leg = max(3, head_r // 3)
-        draw.rectangle((cx - leg * 2, hip, cx - 1, foot), fill=body)
-        draw.rectangle((cx + 1, hip, cx + leg * 2, foot), fill=body)
-    draw.rounded_rectangle((cx - int(head_r * 1.25), shoulder, cx + int(head_r * 1.25), hip + 4), radius=8, fill=body)
-    arm = max(3, head_r // 3)
-    if action == "wave":
-        draw.line((cx + head_r, shoulder + 6, cx + head_r + head_r, shoulder - head_r), fill=body, width=arm)
-    elif action == "offer":
-        draw.line((cx - head_r, shoulder + 8, cx - head_r * 2, shoulder), fill=body, width=arm)
-    elif action == "pray":
-        draw.line((cx - 6, shoulder + head_r, cx, shoulder + head_r + 8), fill=body, width=arm)
-        draw.line((cx + 6, shoulder + head_r, cx, shoulder + head_r + 8), fill=body, width=arm)
-    else:
-        draw.line((cx - head_r, shoulder + 6, cx - head_r - 4, hip), fill=body, width=arm)
-        draw.line((cx + head_r, shoulder + 6, cx + head_r + 4, hip), fill=body, width=arm)
-    draw.ellipse((cx - head_r, head_c - head_r, cx + head_r, head_c + head_r), fill=skin)
-    draw.pieslice((cx - head_r, head_c - head_r - 2, cx + head_r, head_c + 2), 200, 340, fill=hair)
-    eye = max(2, head_r // 5)
-    draw.ellipse((cx - eye * 2, head_c - 1, cx - eye, head_c + eye), fill=ink)
-    draw.ellipse((cx + eye, head_c - 1, cx + eye * 2, head_c + eye), fill=ink)
+def finish_file(effect: str) -> str:
+    """The clip for one finish. An unknown finish has no file."""
+    path = finish_dir() / f"{effect}.png"
+    return str(path) if path.is_file() else ""
 
 
-def _paper_brief(draw, width, height, parameters, shift):
-    """Cream card in the paper-cut style. The words are the brief, not a fixed prop."""
-    subject = str(parameters.get("subject") or "").strip()
-    action = str(parameters.get("action") or "").strip()
-    setting = str(parameters.get("setting") or parameters.get("place") or "").strip()
-    entities = [str(item) for item in (parameters.get("entities") or parameters.get("props") or []) if str(item).strip()]
-    left = int(width * 0.18) + shift
-    top = int(height * 0.22)
-    right = int(width * 0.82) + shift
-    bottom = int(height * 0.58)
-    lavender = (144, 96, 222, 235)
-    cream = (255, 252, 248, 240)
-    ink = (79, 73, 71, 255)
-    draw.rounded_rectangle((left + 8, top + 8, right + 8, bottom + 8), radius=18, fill=(79, 73, 71, 40))
-    draw.rounded_rectangle((left, top, right, bottom), radius=18, fill=lavender)
-    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), radius=14, fill=cream)
-    lines = [part for part in (subject, action, setting, ", ".join(entities[:3])) if part]
-    if lines:
-        try:
-            from PIL import ImageFont
-            font = ImageFont.load_default()
-        except Exception:
-            font = None
-        if font is not None:
-            draw.multiline_text((left + 14, top + 14), "\n".join(lines)[:160], fill=ink, font=font, spacing=3)
-    if action or parameters.get("cast"):
-        _paper_person(draw, int(width * 0.62) + shift, int(height * 0.9), max(0.35, height / 900), "person", "stand")
+def finish_url(effect: str) -> str:
+    if not finish_file(effect):
+        return ""
+    return f"/api/media/finishes/{effect}.png"
 
 
-def _paper_font(size: int, bold: bool = False):
-    from pathlib import Path
-    from PIL import ImageFont
-    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    paths = []
-    try:
-        import matplotlib
-        paths.append(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / name)
-    except Exception:
-        paths = []
-    paths.append(Path("/usr/share/fonts/truetype/dejavu") / name)
-    for path in paths:
-        if path.exists():
-            return ImageFont.truetype(str(path), size)
-    return ImageFont.load_default()
-
-
-def _paper_words(draw, x, y, text, fill, width=420, size=28, bold=False):
-    shown = " ".join(str(text or "").split())
-    if not shown:
-        return
-    font = _paper_font(size, bold)
-    words = shown.split()
-    lines = []
-    current = ""
-    for word in words:
-        trial = (current + " " + word).strip()
-        try:
-            wide = draw.textlength(trial, font=font)
-        except Exception:
-            wide = len(trial) * size * 0.55
-        if current and wide > width:
-            lines.append(current)
-            current = word
-        else:
-            current = trial
-    if current:
-        lines.append(current)
-    for index, line in enumerate(lines[:4]):
-        draw.text((x, y + index * int(size * 1.28)), line, fill=fill, font=font)
-
-
-def _paper_mark(draw, width, height, cut, progress, colour):
-    """One paper shape, eased in. The word stays off the shape."""
-    if not cut or progress <= 0.02:
-        return
-    span = min(width, height) * 0.34 * (0.2 + 0.8 * progress)
-    centre_x = width * 0.5
-    centre_y = height * (0.58 - 0.06 * progress)
-    edge = [
-        (centre_x + span * (point[0] - 0.5), centre_y + span * (point[1] - 0.5))
-        for point in (cut.get("points") or [])
-    ]
-    if len(edge) < 3:
-        return
-    shadow = [(x + width * 0.012, y + height * 0.012) for x, y in edge]
-    draw.polygon(shadow, fill=(30, 30, 30, 50))
-    draw.polygon(edge, fill=colour)
-
-
-def _paper_scene(draw, width, height, board, progress, ink):
-    """One picture from the story fields. A figure eases on when the line names someone."""
-    from app.services.tactile_explainer import shown_line
-
-    characters = str(board.get("characters") or "").strip()
-    action = str(board.get("action") or "").strip()
-    if characters or action:
-        _paper_person(
-            draw,
-            int(width * (0.16 + 0.42 * progress)),
-            int(height * 0.9),
-            max(0.45, height / 900),
-            "person",
-            "stand",
-        )
-        _paper_words(draw, int(width * 0.08), int(height * 0.62), characters or action, ink, int(width * 0.4), max(14, int(min(width, height) * 0.03)), True)
-    line = shown_line(board.get("line") or board.get("label") or "", progress)
-    if line:
-        _paper_words(draw, int(width * 0.08), int(height * 0.12), line, ink, int(width * 0.84), max(16, int(min(width, height) * 0.04)))
-    if progress > 0.25 and (board.get("left") or board.get("right")):
-        _paper_words(draw, int(width * 0.08), int(height * 0.74), str(board.get("left") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
-        _paper_words(draw, int(width * 0.52), int(height * 0.74), str(board.get("right") or ""), ink, int(width * 0.36), max(14, int(min(width, height) * 0.03)), True)
-
-
-def _paper_board(draw, width, height, board, cuts, elapsed):
-    """Draw one animated paper board. A card, cover, or pill leaves the speaker visible."""
-    import math
-    from app.services.tactile_explainer import TOKENS, board_motion, rgb, shown_line
-
-    board = board or {}
-    kind = str(board.get("kind") or "mark")
-    progress = board_motion(elapsed)
-    canvas = rgb(TOKENS["canvas"]) + (255,)
-    card = rgb(TOKENS["card"]) + (255,)
-    slate = rgb(TOKENS["slate"]) + (255,)
-    mustard = rgb(TOKENS["mustard"]) + (255,)
-    orange = rgb(TOKENS["orange"]) + (255,)
-    ink = rgb(TOKENS["ink"]) + (255,)
-    muted = rgb(TOKENS["muted"]) + (255,)
-    ink_name = str(board.get("ink") or TOKENS["slate"])
-    accent = rgb(ink_name) + (255,)
-    line = shown_line(board.get("line") or board.get("label") or "", progress)
-    sentence_size = max(18, int(min(width, height) * 0.042))
-    label_size = max(14, int(min(width, height) * 0.032))
-    if kind in ("gauge", "bars", "line", "mark", "choice"):
-        draw.rectangle((0, 0, width, height), fill=canvas)
-        for speck, place in enumerate(((0.04, 0.04), (0.9, 0.04), (0.9, 0.9), (0.04, 0.9))):
-            if progress < 0.15:
-                continue
-            side = max(6, int(min(width, height) * 0.035 * progress))
-            colour = (slate, mustard, orange, muted)[speck]
-            draw.rectangle((
-                int(width * place[0]),
-                int(height * place[1]),
-                int(width * place[0]) + side,
-                int(height * place[1]) + side,
-            ), fill=colour)
-        _paper_words(draw, int(width * 0.1), int(height * 0.12), line, ink, int(width * 0.8), sentence_size)
-    if kind == "picture":
-        _paper_scene(draw, width, height, board, progress, ink)
-        return
-    if kind == "gauge":
-        box = (int(width * 0.16), int(height * 0.32), int(width * 0.84), int(height * 0.78))
-        draw.pieslice(box, 180, 240, fill=slate)
-        draw.pieslice(box, 240, 300, fill=mustard)
-        draw.pieslice(box, 300, 360, fill=orange)
-        centre_x = width * 0.5
-        centre_y = height * 0.55
-        angle = math.radians(180 + 90 * progress)
-        tip_x = centre_x + math.cos(angle) * width * 0.24
-        tip_y = centre_y + math.sin(angle) * height * 0.2
-        draw.line((centre_x, centre_y, tip_x, tip_y), fill=ink, width=max(3, width // 80))
-        draw.ellipse((centre_x - 10, centre_y - 10, centre_x + 10, centre_y + 10), fill=mustard)
-        _paper_words(draw, int(width * 0.38), int(height * 0.3), str(board.get("label") or ""), mustard, int(width * 0.24), label_size, True)
-        if progress > 0.35:
-            _paper_words(draw, int(width * 0.08), int(height * 0.78), str(board.get("left") or ""), slate, int(width * 0.34), label_size, True)
-            _paper_words(draw, int(width * 0.58), int(height * 0.78), str(board.get("right") or ""), orange, int(width * 0.34), label_size, True)
-        return
-    if kind == "bars":
-        floor = int(height * 0.72)
-        left_h = int(height * 0.22 * progress)
-        right_h = int(height * 0.38 * progress)
-        draw.rounded_rectangle((int(width * 0.22), floor - left_h, int(width * 0.42), floor), radius=14, fill=orange)
-        draw.rounded_rectangle((int(width * 0.54), floor - right_h, int(width * 0.76), floor), radius=14, fill=slate)
-        if progress > 0.4:
-            _paper_words(draw, int(width * 0.22), floor + 8, str(board.get("left") or ""), orange, int(width * 0.28), label_size, True)
-            _paper_words(draw, int(width * 0.54), floor + 8, str(board.get("right") or ""), slate, int(width * 0.28), label_size, True)
-        return
-    if kind == "choice":
-        if progress > 0.2:
-            top = int(height * 0.46)
-            card_w = int(width * 0.36)
-            gap = int(width * 0.06)
-            left_box = (int(width * 0.1), top, int(width * 0.1) + card_w, top + int(height * 0.18))
-            right_x = left_box[2] + gap
-            right_box = (right_x, top, right_x + card_w, top + int(height * 0.18))
-            draw.rounded_rectangle(left_box, radius=16, fill=card)
-            draw.rounded_rectangle(right_box, radius=16, fill=card)
-            _paper_words(draw, left_box[0] + 12, top + int(height * 0.06), str(board.get("left") or ""), slate, card_w - 24, label_size, True)
-            _paper_words(draw, right_box[0] + 12, top + int(height * 0.06), str(board.get("right") or ""), orange, card_w - 24, label_size, True)
-        return
-    if kind == "line":
-        if progress > 0.35:
-            pill_w = int(width * 0.72)
-            left = (width - pill_w) // 2
-            top = int(height * 0.62)
-            draw.rounded_rectangle((left, top, left + pill_w, top + int(height * 0.1)), radius=28, fill=orange)
-            _paper_words(draw, left + 16, top + int(height * 0.025), str(board.get("label") or ""), card, pill_w - 32, label_size, True)
-        return
-    if kind == "mark":
-        _paper_mark(draw, width, height, (cuts or [None])[0], progress, accent)
-        return
-    if progress <= 0.02:
-        return
-    if kind == "card":
-        top = int(height * (-0.2 + 0.32 * progress))
-        rect = (int(width * 0.08), top, int(width * 0.92), top + int(height * 0.2))
-        draw.rounded_rectangle(rect, radius=22, fill=card)
-        badge = int(min(width, height) * 0.07)
-        draw.ellipse((rect[0] + 14, top + 16, rect[0] + 14 + badge, top + 16 + badge), fill=mustard if int(board.get("index") or 0) % 2 == 0 else slate)
-        _paper_words(draw, rect[0] + 14 + badge + 12, top + int(height * 0.04), line, ink, int(width * 0.62), label_size)
-        return
-    if kind == "cover":
-        span = int(min(width, height) * 0.46 * (0.25 + 0.75 * progress))
-        left = (width - span) // 2
-        top = int(height * 0.34)
-        draw.rounded_rectangle((left, top, left + span, top + span), radius=24, fill=accent)
-        _paper_words(draw, left + 16, top + span // 3, str(board.get("label") or "")[:22], card)
-        return
-    span = int(width * 0.7 * (0.3 + 0.7 * progress))
-    left = (width - span) // 2
-    top = int(height * 0.62)
-    draw.rounded_rectangle((left, top, left + span, top + int(height * 0.09)), radius=28, fill=mustard)
-    _paper_words(draw, left + 14, top + 8, str(board.get("label") or "")[:28], ink)
-
-
-def paint_paper_purple(image, t: float, parameters=None):
-    """Lay one tactile board on the frame. The colours come from the design tokens."""
-    from PIL import Image, ImageDraw
-    from app.services.paper_cut_motion import cut_layers
-    parameters = parameters or {}
-    width, height = image.size
-    cuts = parameters.get("cuts") or cut_layers(
-        str(parameters.get("subject") or ""),
-        bool(parameters.get("arc")),
-        bool(parameters.get("anticipation")),
-    )
-    board = dict(parameters.get("board") or {
-        "kind": "mark",
-        "line": str(parameters.get("subject") or ""),
-        "label": str(parameters.get("subject") or ""),
-        "ink": "#3B6E9C",
-        "full": True,
-    })
-    if board.get("kind") == "cut":
-        board["kind"] = "mark"
-    if board.get("kind") in ("line", "mark") and not cuts:
-        return image
-    start = float(parameters.get("scene_start") or 0)
-    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    _paper_board(draw, width, height, board, cuts, float(t) - start)
-    composed = Image.alpha_composite(image.convert("RGBA"), layer)
-    image.paste(composed.convert(image.mode))
-    return image
+def _ease(elapsed: float) -> float:
+    step = max(0.0, float(elapsed))
+    if step >= 0.45:
+        return 1.0
+    raw = step / 0.45
+    return 1 - (1 - raw) * (1 - raw)
 
 
 def paint_look_effect(image, effect: str, t: float, parameters=None):
-    """Draw one picture look onto an RGB frame. The speaker stays visible underneath."""
-    import random
-    from PIL import Image, ImageDraw
-    if effect == "paper_purple":
-        return paint_paper_purple(image, t, parameters)
-    effect = effect if effect in LOOK_ORDER else "film"
+    """Lay a generated still or a finish clip on the frame. No shape is drawn."""
+    from PIL import Image
+
+    parameters = parameters or {}
+    path = str(parameters.get("media_path") or parameters.get("clip") or finish_file(effect) or "")
+    file = Path(path)
+    if not file.is_file():
+        return image
+    try:
+        plate = Image.open(file).convert("RGBA")
+    except Exception:
+        return image
     width, height = image.size
-    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    if effect == "camera":
-        margin = max(8, int(min(width, height) * 0.045))
-        arm = max(16, int(min(width, height) * 0.07))
-        ink = (255, 255, 255, 210)
-        for x, y, sx, sy in (
-            (margin, margin, 1, 1),
-            (width - margin, margin, -1, 1),
-            (margin, height - margin, 1, -1),
-            (width - margin, height - margin, -1, -1),
-        ):
-            draw.line((x, y, x + sx * arm, y), fill=ink, width=3)
-            draw.line((x, y, x, y + sy * arm), fill=ink, width=3)
-        cx, cy = width // 2, height // 2
-        draw.ellipse((cx - 16, cy - 16, cx + 16, cy + 16), outline=(255, 255, 255, 160))
-        draw.ellipse((margin, margin + 8, margin + 14, margin + 22), fill=(230, 40, 40, 230))
-    elif effect == "confetti":
-        rng = random.Random(int(t * 4))
-        colors = ((255, 214, 10, 210), (255, 64, 129, 200), (64, 196, 255, 200), (140, 255, 160, 200), (255, 255, 255, 230))
-        for _ in range(34):
-            x = rng.randrange(width)
-            y = (rng.randrange(height) + int(t * 36)) % height
-            draw.rectangle((x, y, x + rng.choice((4, 7, 10)), y + rng.choice((8, 12, 6))), fill=rng.choice(colors))
-        for _ in range(16):
-            x, y = rng.randrange(width), rng.randrange(height)
-            draw.ellipse((x, y, x + 3, y + 3), fill=(255, 255, 255, 230))
-    elif effect == "paper":
-        draw.rectangle((0, 0, width, height), fill=(214, 196, 160, 56))
-        for step in range(1, 8):
-            y = int(height * step / 8)
-            draw.line((0, y, width, y + (8 if step % 2 else -8)), fill=(120, 90, 50, 80), width=2)
-        draw.line((0, int(height * 0.22), width, int(height * 0.48)), fill=(255, 255, 255, 50), width=3)
-    elif effect == "fog":
-        for band in range(8):
-            top = int(height * (0.42 + band * 0.07))
-            draw.rectangle((0, top, width, top + int(height * 0.1)), fill=(226, 232, 236, 16 + band * 12))
-    elif effect == "film":
-        bar = max(10, int(height * 0.07))
-        draw.rectangle((0, 0, width, bar), fill=(0, 0, 0, 220))
-        draw.rectangle((0, height - bar, width, height), fill=(0, 0, 0, 220))
-        rng = random.Random(int(t * 12))
-        for _ in range(70):
-            draw.point((rng.randrange(width), rng.randrange(height)), fill=(255, 255, 255, rng.randint(50, 140)))
-    elif effect == "streaming":
-        draw.rectangle((6, 6, width - 6, height - 6), outline=(255, 255, 255, 180), width=max(3, width // 100))
-        draw.rectangle((0, int(height * 0.84), int(width * 0.58), int(height * 0.92)), fill=(0, 0, 0, 150))
-    elif effect == "glitch":
-        rng = random.Random(int(t * 8))
-        for _ in range(6):
-            y = rng.randrange(max(1, height - 8))
-            band = rng.randint(3, 14)
-            color = rng.choice(((255, 0, 90, 100), (0, 230, 255, 90), (255, 255, 255, 60)))
-            draw.rectangle((0, y, width, min(height, y + band)), fill=color)
-    elif effect == "storm":
-        draw.rectangle((0, 0, width, int(height * 0.32)), fill=(8, 14, 32, 100))
-        rng = random.Random(int(t * 10))
-        for _ in range(36):
-            x, y = rng.randrange(width), rng.randrange(height)
-            draw.line((x, y, x - 10, y + 26), fill=(190, 210, 255, 120), width=1)
-        if int(t * 3) % 5 == 0:
-            x = int(width * 0.64)
-            draw.line(
-                (x, 0, x - int(width * 0.04), int(height * 0.22), x + int(width * 0.03), int(height * 0.4), x - int(width * 0.06), int(height * 0.62)),
-                fill=(255, 255, 255, 220),
-                width=3,
-            )
-    elif effect == "light_leak":
-        draw.ellipse((-int(width * 0.15), -int(height * 0.1), int(width * 0.55), int(height * 0.42)), fill=(255, 140, 40, 78))
-        draw.ellipse((int(width * 0.45), int(height * 0.58), int(width * 1.15), int(height * 1.1)), fill=(255, 50, 90, 48))
-    elif effect == "flat_vector":
-        shift = int((t * 12) % 10)
-        draw.ellipse((int(width * 0.08), int(height * 0.18) + shift, int(width * 0.28), int(height * 0.34) + shift), fill=(20, 140, 150, 210))
-        draw.rectangle((int(width * 0.34), int(height * 0.22), int(width * 0.62), int(height * 0.34)), fill=(230, 90, 70, 210))
-        for index, level in enumerate((0.28, 0.46, 0.18)):
-            left = int(width * (0.68 + index * 0.08))
-            top = int(height * (0.42 - level))
-            draw.rectangle((left, top, left + int(width * 0.06), int(height * 0.42)), fill=(30, 50, 90, 220))
-    elif effect == "scrapbook":
-        draw.rectangle((int(width * 0.1), int(height * 0.16), int(width * 0.58), int(height * 0.62)), fill=(40, 30, 20, 50))
-        draw.rectangle((int(width * 0.08), int(height * 0.14), int(width * 0.56), int(height * 0.6)), fill=(255, 252, 245, 230))
-        draw.rectangle((int(width * 0.14), int(height * 0.22), int(width * 0.5), int(height * 0.5)), fill=(180, 200, 190, 180))
-        draw.rectangle((int(width * 0.16), int(height * 0.1), int(width * 0.34), int(height * 0.16)), fill=(190, 220, 170, 180))
-        scrap = Image.new("RGBA", (max(8, int(width * 0.22)), max(8, int(height * 0.1))), (255, 214, 120, 230))
-        scrap = scrap.rotate(8, expand=True)
-        layer.alpha_composite(scrap, (int(width * 0.58), int(height * 0.62)))
-    elif effect == "flat_infographic":
-        card_left = int(width * 0.42)
-        draw.rectangle((card_left, int(height * 0.16), int(width * 0.94), int(height * 0.78)), fill=(255, 255, 255, 225))
-        draw.ellipse((card_left + int(width * 0.04), int(height * 0.22), card_left + int(width * 0.14), int(height * 0.3)), fill=(20, 140, 150, 230))
-        for index, span in enumerate((0.34, 0.22, 0.28)):
-            top = int(height * (0.38 + index * 0.1))
-            draw.rectangle((card_left + int(width * 0.04), top, card_left + int(width * span), top + int(height * 0.05)), fill=((230, 90, 70, 230), (30, 50, 90, 230), (240, 180, 40, 230))[index])
-    elif effect == "paper_craft":
-        body = (int(width * 0.22), int(height * 0.28), int(width * 0.7), int(height * 0.72))
-        draw.ellipse((body[0] + 8, body[1] + 10, body[2] + 8, body[3] + 10), fill=(40, 30, 20, 70))
-        draw.ellipse(body, fill=(232, 214, 184, 235))
-        draw.polygon(
-            (
-                (int(width * 0.34), int(height * 0.48)),
-                (int(width * 0.46), int(height * 0.32)),
-                (int(width * 0.58), int(height * 0.48)),
-            ),
-            fill=(196, 92, 74, 235),
-        )
-        draw.rectangle((int(width * 0.4), int(height * 0.48), int(width * 0.52), int(height * 0.66)), fill=(70, 130, 140, 235))
+    progress = _ease(float(t) - float(parameters.get("scene_start") or 0))
+    if parameters.get("media_path"):
+        card_w = max(8, int(width * 0.72))
+        card_h = max(8, int(height * 0.42))
+        plate = plate.resize((card_w, card_h), Image.Resampling.LANCZOS)
+        left = (width - card_w) // 2
+        top = int(height * 0.28)
     else:
-        draw.rectangle((0, 0, width, height), fill=(6, 8, 28, 70))
-        rng = random.Random(11)
-        for _ in range(60):
-            x, y = rng.randrange(width), rng.randrange(height)
-            twinkle = 200 if (int(t * 2) + x) % 5 else 70
-            draw.ellipse((x, y, x + 2, y + 2), fill=(255, 255, 255, twinkle))
+        plate = plate.resize((width, height), Image.Resampling.LANCZOS)
+        left = top = 0
+    if progress < 1:
+        alpha = plate.getchannel("A").point(lambda value: int(value * progress))
+        plate.putalpha(alpha)
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    layer.paste(plate, (left, top), plate)
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image

@@ -27,4 +27,4 @@ A picture from the story leaves the speaker visible. The figure moves in with th
 
 Captions on the speaker use the white strip. The words and the times stay as spoken.
 
-Do not train a model on a reference film. Do not ask an image model to draw the chart or the caption.
+The picture is a still from `gemini-3.1-flash-image`, then `gemini-2.5-flash-image`, then Flux, and a move from `veo-3.1-generate-preview`, then `veo-2.0-generate-001`. The prompt is the cream paper style plus the subject and the action copied from the line. The model is not asked to draw words. A missed still leaves the speaker. A finish is a clip, not a drawing.

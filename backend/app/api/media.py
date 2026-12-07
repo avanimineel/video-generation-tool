@@ -25,6 +25,17 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
+
+@router.api_route("/finishes/{filename}", methods=["GET", "HEAD"])
+async def get_finish_clip(filename: str):
+    """One finish clip. The file is the overlay. It is not drawn on request."""
+    from app.services.overlay_styles import finish_dir
+    safe = Path(filename).name
+    target = finish_dir() / safe
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Finish clip not found")
+    return FileResponse(str(target), media_type="image/png")
+
 class ImportMediaRequest(BaseModel):
     project_id: str
     video_path: str

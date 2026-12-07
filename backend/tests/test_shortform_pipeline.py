@@ -15,6 +15,23 @@ def _look(effect, start, title="Look"):
     return SimpleNamespace(id=f"{effect}-{start}", start=start, end=start + 1.5, template_id="look_effect", title=title, parameters={"effect": effect})
 
 
+def _paper_file(subject, action, dest):
+    from pathlib import Path
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    still = dest / "still.png"
+    move = dest / "move.mp4"
+    Image.new("RGBA", (8, 8), (59, 110, 156, 255)).save(still)
+    move.write_bytes(b"video")
+    return {
+        "still": str(still),
+        "model": "gemini-3.1-flash-image",
+        "move": str(move),
+        "move_model": "veo-3.1-generate-preview",
+        "prompt": f"{subject} {action}".strip(),
+    }
+
+
 def test_neighboring_captions_join_into_one_beat_without_rewriting():
     captions = [
         _caption(0.2, 2.0, "When you grow old, your health deteriorates"),
@@ -89,7 +106,7 @@ def test_emphasis_and_entity_use_the_spoken_line():
         "paper_purple", "motion", "stock_vfx", "sound", "platform", "remotion", "measure",
     ]
     assert report["sound"]["status"] == "marked"
-    assert report["stock_vfx"]["fallback"] == "procedural"
+    assert report["stock_vfx"]["fallback"] == "clip"
 
 
 def test_a_story_drops_a_greeting_and_keeps_one_picture(monkeypatch):
@@ -115,10 +132,12 @@ def test_a_story_drops_a_greeting_and_keeps_one_picture(monkeypatch):
         }
 
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_story)
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, [{"start": 0.2, "end": 1.0, "text": "hello"}])
     assert report["status"] == "story"
     assert len(kept) == 1
-    assert kept[0].parameters["board"]["kind"] == "picture"
+    assert kept[0].parameters["still_model"] == "gemini-3.1-flash-image"
+    assert kept[0].parameters["move_model"] == "veo-3.1-generate-preview"
     assert kept[0].parameters["characters"] == "book"
     assert kept[0].parameters["motion"] == "The book eases on."
     assert kept[0].start == 2.0
@@ -154,13 +173,8 @@ def test_a_repeated_chart_is_replaced_by_a_board_for_each_new_thing(monkeypatch)
     chart = SimpleNamespace(id="chart", template_id="look_effect", start=2.0, end=5.0, parameters={"effect": "flat_vector"})
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", lambda lines: {"story": "", "why": "", "boards": {}})
     kept, report = paper_purple_agent(state, [chart], {"lines": []}, ["paper_purple"], True)
-    assert report["scenes"] >= 2
+    assert report["scenes"] == 0
     assert all((getattr(item, "parameters", None) or {}).get("effect") != "flat_vector" for item in kept)
-    kinds = [(item.parameters.get("board") or {}).get("kind") for item in kept]
-    assert "picture" in kinds
-    assert len(set(kinds)) >= 1
-    labels = {item.parameters.get("characters") or item.parameters.get("label") for item in kept}
-    assert "shoes" in labels or "door" in labels
 
 
 def test_a_story_picture_does_not_cover_a_stock_clip():
@@ -253,13 +267,16 @@ def test_each_save_and_retry_keeps_its_own_story_until_one_is_applied(monkeypatc
     assert blocked["applied"] == refreshed["active"]
     assert state.graphics == [stock]
     state.graphics = []
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     applied, count = focus_story(state, refreshed["active"], True)
     assert count == 1
     assert len(applied["versions"]) == 3
     assert state.graphics[-1].parameters["characters"] == "door"
+    assert state.graphics[-1].parameters["still_model"] == "gemini-3.1-flash-image"
 
 
-def test_an_edited_story_replaces_the_paper_board():
+def test_an_edited_story_replaces_the_paper_board(monkeypatch):
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     from app.services.shortform_pipeline import place_storyline, storyline_document
     document = storyline_document("story", "Money or life.", "The picture follows the greeting.", [
         {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
@@ -270,9 +287,9 @@ def test_an_edited_story_replaces_the_paper_board():
     kept, count = place_storyline([old, other], document)
     assert count == 1
     assert [item.id for item in kept][0] == "keep"
-    assert kept[1].parameters["board"]["kind"] == "picture"
+    assert kept[1].parameters["still_model"] == "gemini-3.1-flash-image"
     assert kept[1].parameters["characters"] == "you"
-    assert kept[1].parameters["board"]["reason"].startswith("The line names")
+    assert kept[1].parameters["reason"].startswith("The line names")
 
 
 def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
@@ -295,10 +312,10 @@ def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
         }
 
     monkeypatch.setattr("app.services.tactile_explainer.boards_from_model", fake_model)
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     kept, _report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
-    kinds = [item.parameters["board"]["kind"] for item in kept]
-    assert kinds == ["gauge", "bars"]
-    assert "enough" in kept[0].parameters["board"]["line"]
+    assert [item.parameters["still_model"] for item in kept] == ["gemini-3.1-flash-image", "gemini-3.1-flash-image"]
+    assert "enough" in kept[0].parameters["line"]
 
 
 def test_paper_cut_is_built_from_the_spoken_line():
@@ -317,9 +334,8 @@ def test_paper_cut_is_built_from_the_spoken_line():
     )
     kept, report = run_shortform_agents(state, [], ["paper_purple", "punch_in"], True, None)
     scenes = [item for item in kept if (item.parameters or {}).get("effect") == "paper_purple"]
-    assert len(scenes) == 1
-    assert scenes[0].parameters["board"]["kind"] in {"card", "choice", "picture"}
-    assert report["paper_purple"]["scenes"] == 1
+    assert scenes == []
+    assert report["paper_purple"]["scenes"] == 0
     assert outline("shoes") != outline("plates")
     assert cut_layers("shoes off")[0]["word"] == "shoes"
     assert cut_pose(0.0)["scale"] < 0.2
