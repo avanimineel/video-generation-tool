@@ -1,8 +1,9 @@
 """Train one look from one project video.
 
-The spoken lines stay as said. The local model writes a visual brief for each
-line. A brief is kept only when its words are already in that line. Weights
-are not written. A promoted file is an exact line-to-brief map for that look.
+The spoken lines stay as said. A brief is kept only when its words are already
+in that line. Paper cut does not ask the local model to invent the look. The
+image model is shown reference pictures of the look, and the briefs are taken
+from the spoken lines. Weights are not written.
 """
 from __future__ import annotations
 
@@ -34,10 +35,18 @@ def examples_for(look_id: str, limit: int = 4) -> list:
     if not isinstance(pairs, dict):
         return []
     rows = []
-    for spoken, card in list(pairs.items())[-limit:]:
+    for spoken, card in pairs.items():
         if isinstance(card, dict):
             rows.append({"lines": [spoken], "card": card})
-    return rows
+    if look_id == "paper_cut":
+        moving = [row for row in rows if str((row["card"] or {}).get("action") or "").strip()]
+        rows = moving or rows
+    if len(rows) <= limit:
+        return rows
+    if limit <= 1:
+        return rows[-limit:]
+    step = (len(rows) - 1) / (limit - 1)
+    return [rows[round(index * step)] for index in range(limit)]
 
 
 def _stems(text: str) -> set:
@@ -89,6 +98,35 @@ def _ask_model(lines: list, look: dict) -> dict:
     return usable_model_cards(parse_scene_reply(reply), [beat["id"] for beat in beats])
 
 
+def briefs_from_speech(lines: list) -> dict:
+    """A paper-cut brief whose subject and action are already in the line."""
+    from app.services.shot_direction import _TRAVEL, _words, direct_line
+
+    found = {}
+    previous = ""
+    for index, text in enumerate(lines or []):
+        sentence = " ".join(str(text or "").split())
+        decision = direct_line({"text": sentence}, previous)
+        if decision["draw"] and decision["subject"]:
+            previous = decision["subject"]
+        if not decision["draw"] or decision["cut"] == "match":
+            continue
+        action = ""
+        for word in _words(sentence):
+            if word in _TRAVEL:
+                action = word
+                break
+        card = {
+            "subject": decision["subject"],
+            "action": action,
+            "setting": "",
+            "entities": [decision["subject"]],
+        }
+        if grounded(card, sentence):
+            found[index] = card
+    return found
+
+
 def train_lines(lines: list, look_id: str, analyze=None) -> dict:
     look = _LOOKS.get(look_id)
     if look is None:
@@ -98,6 +136,11 @@ def train_lines(lines: list, look_id: str, analyze=None) -> dict:
         return _report(look_id, False, "At least two spoken lines are needed so one can be held back.", 0, 0, 0, 0)
     train, holdout = usable[:-1], usable[-1:]
     found = analyze(usable, look) if analyze is not None else _ask_model(usable, look)
+    if analyze is None and look_id == "paper_cut":
+        for index, card in briefs_from_speech(usable).items():
+            current = found.get(index) if isinstance(found, dict) else None
+            if not isinstance(current, dict) or not grounded(current, usable[index]):
+                found[index] = card
     trained = {text: found[index] for index, text in enumerate(usable) if index in found and grounded(found[index], text)}
     baseline_errors = len(holdout)
     candidate_errors = sum(1 for text in holdout if text not in trained)
@@ -108,12 +151,17 @@ def train_lines(lines: list, look_id: str, analyze=None) -> dict:
         return _report(look_id, False, reason, len(usable), len(train), baseline_errors, candidate_errors)
     path = model_path(look_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    payload = {
         "look": look_id,
         "kind": "exemplar",
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "pairs": trained,
-    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    }
+    if look_id == "paper_cut":
+        from app.services.look_models import PAPER_STYLE, style_reference_paths
+        payload["style"] = PAPER_STYLE
+        payload["references"] = [str(item) for item in style_reference_paths()]
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return _report(
         look_id,
         True,

@@ -51,7 +51,7 @@ export const LookTrainer: React.FC<{ open: boolean; onClose: () => void }> = ({ 
           <div>
             <h2 className="text-base font-semibold">Train a look</h2>
             <p className="text-xs text-neutral-500 mt-1">
-              Upload a video and choose the look to train. This does not replace the video open in the editor.
+              Upload a video and choose the look. Paper cut is taught with reference pictures of the look and briefs taken from the spoken lines. Model weights are not rewritten. This does not replace the video open in the editor.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded-md text-neutral-500 hover:bg-neutral-100" aria-label="Close" disabled={training}>
