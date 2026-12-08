@@ -561,7 +561,13 @@ export const api = {
       body: JSON.stringify(body),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The comparison could not be saved.');
+    if (!res.ok) {
+      const detail = typeof data.detail === 'string' ? data.detail : '';
+      if (res.status === 404 && (!detail || detail === 'Not Found')) {
+        throw new Error('Compare is not available on the server that is running. Restart the studio, then open Compare again.');
+      }
+      throw new Error(detail || 'The comparison could not be saved.');
+    }
     return data;
   },
 

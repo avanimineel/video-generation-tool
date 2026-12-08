@@ -249,7 +249,7 @@ export function CompareTracks({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-white border border-neutral-200 rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col text-neutral-900">
+      <div className="bg-white border border-neutral-200 rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col text-neutral-900 select-text">
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-neutral-200">
           <div>
             <h2 className="text-base font-semibold">Compare</h2>
@@ -311,7 +311,17 @@ export function CompareTracks({
                 {working === 'save' ? 'Saving…' : 'Save story'}
               </button>
             </div>
-            {beats.map((beat) => {
+            {(beats.length ? beats : storyBeats.map((row) => ({
+              index: row.index,
+              start: row.start,
+              end: row.end,
+              text: row.text,
+              before: '',
+              after: '',
+              local: { reason: 'On this computer has not been read for this line yet.' } as Reading,
+              online: onlineFromVersion(row, {}),
+              choice: {} as CompareBeat['choice'],
+            }))).map((beat) => {
               const versionBeat = storyBeats.find((row) => row.index === beat.index) || storyBeats.find((row) => row.text === beat.text);
               const online = onlineFromVersion(versionBeat, beat.online || {});
               const openRow = editing === beat.index;

@@ -3,8 +3,7 @@
     user-select: none;
   }
 
-  [role="alert"],
-  [role="status"] {
+  input, textarea, select, [contenteditable="true"], [role="alert"], [role="status"] {
     user-select: text;
     cursor: text;
   }
