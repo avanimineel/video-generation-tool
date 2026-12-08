@@ -100,13 +100,11 @@ function savedWhen(value?: string) {
 
 function readingText(section: string, reading: Reading) {
   if (section === 'story') return reading.story || reading.reason || 'No story yet.';
-  if (section === 'move') {
-    if (!reading.motion && !reading.show) return 'On the speaker';
-    return [reading.motion, reading.move_model].filter(Boolean).join(' · ') || 'No move yet.';
-  }
-  if (!reading.show && !reading.subject) return 'On the speaker';
-  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.still_model].filter(Boolean);
-  return parts.join(' · ') || 'No picture yet.';
+  if (!reading.show && !reading.subject && !reading.motion) return 'On the speaker';
+  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.motion].filter(Boolean);
+  if (section === 'move' && reading.move_model) parts.push(reading.move_model);
+  if (section === 'picture' && reading.still_model) parts.push(reading.still_model);
+  return parts.join(' · ') || (section === 'move' ? 'No move yet.' : 'No picture yet.');
 }
 
 function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Reading {
@@ -114,14 +112,15 @@ function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Read
   const words = beat.label || fallback.words || '';
   const subject = beat.characters || words || fallback.subject || '';
   const action = beat.action || fallback.action || '';
-  const named = Boolean(subject || action || words);
+  const motion = beat.motion || fallback.motion || '';
+  const named = Boolean(subject || action || words || motion);
   return {
     ...fallback,
     show: named,
     subject: named ? subject : '',
     action: named ? action : '',
     words,
-    motion: beat.motion || fallback.motion || '',
+    motion,
     reason: beat.reason || fallback.reason,
     story: fallback.story,
   };
