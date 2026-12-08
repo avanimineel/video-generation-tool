@@ -187,6 +187,10 @@ class CompareRequest(BaseModel):
     index: int = 0
     section: str = ""
     track: str = ""
+    subject: str = ""
+    picture_action: str = ""
+    motion: str = ""
+    words: str = ""
 
 
 @router.post("/{project_id}/compare")
@@ -208,7 +212,17 @@ async def compare_tracks(project_id: str, req: CompareRequest):
         elif action == "choose":
             await run_in_threadpool(choose, state, req.index, req.section, req.track)
         elif action == "picture":
-            await run_in_threadpool(make_picture, state, req.index)
+            await run_in_threadpool(
+                make_picture,
+                state,
+                req.index,
+                {
+                    "subject": req.subject,
+                    "action": req.picture_action,
+                    "motion": req.motion,
+                    "words": req.words,
+                },
+            )
         elif action == "apply":
             await run_in_threadpool(apply_choices, state)
         elif action == "teach":

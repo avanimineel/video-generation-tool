@@ -13,6 +13,7 @@ interface Reading {
   story?: string;
   note?: string;
   media_path?: string;
+  move_path?: string;
   still_model?: string;
   move_model?: string;
 }
@@ -107,16 +108,17 @@ function readingText(section: string, reading: Reading) {
 
 function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Reading {
   if (!beat) return fallback;
-  const words = beat.label || '';
-  const subject = beat.characters || words;
-  const show = beat.show !== false && beat.kind !== 'speaker' && Boolean(subject || beat.action || words);
+  const words = beat.label || fallback.words || '';
+  const subject = beat.characters || words || fallback.subject || '';
+  const action = beat.action || fallback.action || '';
+  const named = Boolean(subject || action || words);
   return {
     ...fallback,
-    show,
-    subject: show ? subject : '',
-    action: show ? (beat.action || '') : '',
+    show: named,
+    subject: named ? subject : '',
+    action: named ? action : '',
     words,
-    motion: beat.motion || '',
+    motion: beat.motion || fallback.motion || '',
     reason: beat.reason || fallback.reason,
     story: fallback.story,
   };
@@ -184,14 +186,21 @@ export function CompareTracks({
 
   if (!open) return null;
 
-  async function run(body: { action: 'build' | 'choose' | 'picture' | 'apply' | 'teach'; index?: number; section?: string; track?: string }, label: string) {
+  async function run(body: { action: 'build' | 'choose' | 'picture' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
     setWorking(label);
     setNote('');
     try {
       const result = await api.compareTracks(project.id, body);
       onSaved(result.project);
+      if (body.action === 'picture') {
+        const rows = ((result.compare as { beats?: CompareBeat[] }).beats) || [];
+        const row = rows.find((item) => item.index === body.index);
+        const made = row?.online || {};
+        if (made.note) setNote(made.note);
+        else if (made.move_path || made.media_path) setNote(made.move_path ? 'The picture and the move are ready. Mark Picture, then use them on this video.' : 'The picture is ready. The move did not come back, so this line keeps the still. Mark Picture, then use it on this video.');
+      }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
-      if (body.action === 'apply') setNote('Online pictures that already have a file are on this video. Make the online picture on a marked line that does not have one yet.');
+      if (body.action === 'apply') setNote('Online pictures that already have a file are on this video. Make the picture on a marked line that does not have one yet.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The comparison could not be saved.');
     } finally {
@@ -360,8 +369,22 @@ export function CompareTracks({
                   ))}
                   <button
                     type="button"
-                    disabled={working !== '' || !online.show}
-                    onClick={() => { void run({ action: 'picture', index: beat.index }, `picture-${beat.index}`); }}
+                    disabled={working !== ''}
+                    onClick={() => {
+                      if (!online.subject && !online.action && !online.words) {
+                        setEditing(beat.index);
+                        setNote('Type the characters or the action for this line, then make the picture.');
+                        return;
+                      }
+                      void run({
+                        action: 'picture',
+                        index: beat.index,
+                        subject: online.subject || '',
+                        picture_action: online.action || '',
+                        motion: online.motion || '',
+                        words: online.words || '',
+                      }, `picture-${beat.index}`);
+                    }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
                     {working === `picture-${beat.index}` ? 'Making the picture and the move…' : 'Make the picture and the move'}

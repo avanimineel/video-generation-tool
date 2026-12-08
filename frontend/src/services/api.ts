@@ -554,7 +554,7 @@ export const api = {
     return `${API_BASE}/media/${projectId}/download-mp4?subtitles_only=${subtitlesOnly}${saved}`;
   },
 
-  async compareTracks(projectId: string, body: { action: 'build' | 'choose' | 'picture' | 'apply' | 'teach'; index?: number; section?: string; track?: string }): Promise<{ project: ProjectState; compare: Record<string, unknown> }> {
+  async compareTracks(projectId: string, body: { action: 'build' | 'choose' | 'picture' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }): Promise<{ project: ProjectState; compare: Record<string, unknown> }> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/compare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

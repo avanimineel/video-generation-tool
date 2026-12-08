@@ -221,10 +221,56 @@ def _publish_pair(made: dict, folder, stem: str, project_id: str):
     return still, move, move_url
 
 
-def make_picture(state, index: int) -> dict:
-    """Ask the online models for one line. A miss leaves that row without a file."""
-    from pathlib import Path
+def _supplied(reading: dict | None) -> dict | None:
+    """The line the editor typed. An empty edit does not replace the stored reading."""
+    if not isinstance(reading, dict):
+        return None
+    subject = " ".join(str(reading.get("subject") or "").split())
+    action = " ".join(str(reading.get("action") or "").split())
+    words = " ".join(str(reading.get("words") or "").split())
+    motion = " ".join(str(reading.get("motion") or "").split())
+    if not (subject or action or words or motion):
+        return None
+    return {"subject": subject or words, "action": action, "words": words, "motion": motion}
 
+
+def _keep_edited_line(state, index: int, online: dict) -> None:
+    """Keep the typed characters on the open story so the next open still offers a picture."""
+    storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if not isinstance(storyline, dict):
+        return
+    active = str(storyline.get("active") or "")
+    lists = []
+    for version in storyline.get("versions") or []:
+        if not isinstance(version, dict):
+            continue
+        if not active or version.get("id") == active:
+            lists.append(version.get("beats"))
+            if active:
+                break
+    lists.append(storyline.get("beats"))
+    seen = set()
+    for beats in lists:
+        if not isinstance(beats, list) or id(beats) in seen:
+            continue
+        seen.add(id(beats))
+        for beat in beats:
+            try:
+                same = int(beat.get("index", -1)) == int(index)
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                continue
+            beat["show"] = True
+            beat["kind"] = "picture"
+            beat["characters"] = online.get("subject") or ""
+            beat["action"] = online.get("action") or ""
+            beat["motion"] = online.get("motion") or ""
+            beat["label"] = online.get("words") or ""
+
+
+def make_picture(state, index: int, reading: dict | None = None) -> dict:
+    """Ask the online models for one line. A typed edit is the line that gets the picture."""
     from app.core.config import settings
     from app.services.look_models import generate_paper_cut
 
@@ -232,12 +278,21 @@ def make_picture(state, index: int) -> dict:
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
     if beat is None:
         raise ValueError("That line is not in this comparison.")
-    online = beat.get("online") or {}
-    if not online.get("show"):
-        online["note"] = "Online left this line on the speaker."
+    online = dict(beat.get("online") or {})
+    supplied = _supplied(reading)
+    if supplied:
+        online.update(supplied)
+        online["show"] = True
+        online["note"] = ""
+    if not (online.get("subject") or online.get("action") or online.get("words")):
+        online["note"] = "Type the characters or the action for this line, then make the picture."
         beat["online"] = online
         _remember(state, document)
         return document
+    if not online.get("subject"):
+        online["subject"] = online.get("words") or ""
+    online["show"] = True
+    _keep_edited_line(state, index, online)
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     made = generate_paper_cut(

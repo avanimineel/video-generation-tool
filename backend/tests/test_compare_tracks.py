@@ -134,6 +134,30 @@ def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path)
     assert [item.template_id for item in local.graphics] == ["kinetic_typography"]
 
 
+def test_an_edited_speaker_line_makes_a_picture(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("seat")
+    build_compare(state)
+    skipped = make_picture(state, 1)
+    assert skipped["beats"][1]["online"]["media_path"] == ""
+    assert "characters" in skipped["beats"][1]["online"]["note"]
+
+    made = make_picture(state, 1, {"subject": "seat", "action": "offer", "words": "seat", "motion": "stands"})
+    online = made["beats"][1]["online"]
+    assert online["show"] is True
+    assert online["media_path"].endswith("compare_1.png")
+    assert online["move_url"].endswith("compare_1.mp4")
+    assert online["note"] == ""
+    story = state.ai_ingestion["storyline"]["beats"][1]
+    assert story["characters"] == "seat"
+    assert story["show"] is True
+    assert story["kind"] == "picture"
+
+
 def test_a_browser_save_keeps_the_comparison():
     from app.services.shortform_pipeline import carry_storyline
     kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})
