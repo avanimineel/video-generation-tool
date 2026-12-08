@@ -662,7 +662,7 @@ def store_story(state, story: str, why: str, beats: list, apply_pictures: bool =
     remember_storyline(state, full)
     count = 0
     if apply_pictures:
-        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full)
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full, state)
         state.graphics = graphics
     return full, count
 
@@ -679,7 +679,7 @@ def focus_story(state, version_id: str, apply_pictures: bool = False):
     remember_storyline(state, full)
     count = 0
     if apply_pictures:
-        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full)
+        graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full, state)
         state.graphics = graphics
     return full, count
 
@@ -705,10 +705,9 @@ def beats_from_lines(lines: list, boards: dict) -> list:
     return rows
 
 
-def place_storyline(graphics, document: dict):
-    """Replace paper boards with the saved story. A speaker line keeps the person on screen."""
-    from app.services.tactile_explainer import FULL_BOARDS, PAPER_INKS
-
+def place_storyline(graphics, document: dict, state=None):
+    """Ask the picture models for each shown line. A miss, or a speaker line, stays on the person."""
+    from app.services.look_models import generate_paper_cut
     from app.services.overlay_styles import _RETIRED, _hits, _occupied
 
     def _same_chart(graphic) -> bool:
@@ -736,44 +735,50 @@ def place_storyline(graphics, document: dict):
         if _hits(start, end, spans):
             continue
         index = int(beat.get("index") or 0)
-        kind = beat["kind"]
-        board = {
-            "kind": kind,
-            "characters": beat.get("characters") or "",
-            "action": beat.get("action") or "",
-            "motion": beat.get("motion") or "",
-            "left": beat.get("left") or "",
-            "right": beat.get("right") or "",
-            "label": beat.get("label") or "",
-            "reason": beat.get("reason") or "",
-            "line": beat.get("text") or "",
-            "index": index,
-            "full": kind in FULL_BOARDS,
-            "ink": PAPER_INKS[index % len(PAPER_INKS)],
-        }
-        placed.append(_graphic(
+        subject = beat.get("characters") or beat.get("label") or ""
+        action = beat.get("action") or ""
+        project_id = str(getattr(state, "id", "") or "preview")
+        from app.core.config import settings
+        dest = settings.projects_dir / project_id / "assets" / f"paper_{index}"
+        made = generate_paper_cut(subject, action, dest)
+        if not made:
+            continue
+        still = Path(made["still"])
+        flat = dest.parent / f"paper_{index}{still.suffix}"
+        flat.write_bytes(still.read_bytes())
+        media_url = f"/api/media/{project_id}/asset/{flat.name}"
+        graphic = _graphic(
             f"paper_cut_{len(placed)}_{int(start * 100)}",
             start,
             end,
             "look_effect",
-            board.get("label") or board.get("characters") or "picture",
+            subject or "picture",
             {
                 "editorial_generated": True,
                 "effect": "paper_purple",
                 "look_overlay": True,
-                "subject": board.get("label") or board.get("characters") or "picture",
-                "characters": board["characters"],
-                "action": board["action"],
-                "motion": board["motion"],
-                "cuts": [],
-                "board": board,
+                "subject": subject or "picture",
+                "characters": beat.get("characters") or "",
+                "action": action,
+                "motion": beat.get("motion") or "",
+                "label": beat.get("label") or "",
+                "reason": beat.get("reason") or "",
+                "line": beat.get("text") or "",
+                "media_path": str(flat),
+                "media_url": media_url,
+                "move_path": made.get("move") or "",
+                "still_model": made.get("model") or "",
+                "move_model": made.get("move_model") or "",
+                "prompt": made.get("prompt") or "",
                 "scene_start": round(start, 2),
                 "scene_end": round(end, 2),
-                "fps_step": 12,
                 "motion_curve": "ease_out",
                 "picture_plan": plan,
             },
-        ))
+        )
+        graphic.media_url = media_url
+        graphic.media_type = "video" if made.get("move") else "image"
+        placed.append(graphic)
         last_end = end
         spans.append((start, end))
     return kept + placed, len(placed)
@@ -860,26 +865,11 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             "boards": boards_from_model([{"text": item["text"]} for item in pending]),
         }
     boards = planned.get("boards") or {}
-
-    def _planned_picture(board) -> bool:
-        if not isinstance(board, dict) or board.get("show") is False:
-            return False
-        if str(board.get("kind") or "").lower() == "speaker":
-            return False
-        if board.get("show") is True:
-            return True
-        return bool(board.get("kind") or board.get("characters") or board.get("action") or board.get("label") or board.get("left") or board.get("right"))
-
-    if not any(_planned_picture(board) for board in boards.values()):
-        from app.services.tactile_explainer import boards_for_lines
-        boards = boards_for_lines(lines)
-        planned["story"] = planned.get("story") or "Each new thing in the talk gets its own picture."
-        planned["why"] = planned.get("why") or "A repeated thing stays on the speaker. A new thing eases on, then holds."
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=True, always_new=True)
     remember_storyline(state, full)
-    placed, count = place_storyline(graphics, full)
+    placed, count = place_storyline(graphics, full, state)
     return placed, {"status": plan, "scenes": count, "badges": 0, "cast_scenes": count}
 
 
@@ -991,18 +981,22 @@ def apply_pause_tighten(captions, graphics, threshold: float = 0.6, keep: float 
 
 
 def stock_vfx_agent(graphics):
-    """Prefer an alpha clip for atmosphere. The procedural draw remains the fallback."""
-    prefer = {"fog", "storm", "confetti", "light_leak"}
+    """Point a finish at its clip. A missing clip leaves the speaker."""
+    from app.services.overlay_styles import finish_file, finish_url
     marked = 0
     for graphic in graphics:
         params = getattr(graphic, "parameters", None)
         if not isinstance(params, dict):
             continue
-        if params.get("effect") in prefer:
-            params["vfx_prefer"] = "alpha"
-            params["vfx_source"] = "procedural"
-            marked += 1
-    return {"marked": marked, "fallback": "procedural"}
+        effect = params.get("effect")
+        path = finish_file(str(effect or ""))
+        if not path:
+            continue
+        params["clip"] = path
+        params["clip_url"] = finish_url(str(effect))
+        params.pop("vfx_source", None)
+        marked += 1
+    return {"marked": marked, "fallback": "clip"}
 
 
 def sound_agent(state, graphics, chosen, choice_made):

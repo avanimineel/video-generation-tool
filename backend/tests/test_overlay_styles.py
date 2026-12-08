@@ -149,20 +149,17 @@ def test_paper_cut_skips_network_pictures_and_keeps_evidence():
     assert evidence.strategy == "STOCK_IMAGE"
 
 
-def test_a_look_paints_onto_the_frame():
+def test_a_finish_clip_is_placed_and_a_chart_is_not_drawn():
     from PIL import Image
     image = Image.new("RGB", (64, 96), (8, 8, 8))
     paint_look_effect(image, "light_leak", 1.0)
     assert image.getpixel((4, 4)) != (8, 8, 8)
     craft = Image.new("RGB", (120, 180), (8, 8, 8))
     paint_look_effect(craft, "paper_craft", 1.0)
-    assert craft.getpixel((40, 80)) != (8, 8, 8)
-    early = Image.new("RGB", (160, 240), (8, 8, 8))
-    late = Image.new("RGB", (160, 240), (8, 8, 8))
-    paint_look_effect(early, "paper_purple", 0.0, {"subject": "shoes", "scene_start": 0, "cuts": []})
-    paint_look_effect(late, "paper_purple", 0.5, {"subject": "shoes", "scene_start": 0})
-    assert early.getpixel((4, 4)) == (245, 240, 230)
-    assert late.getpixel((80, 112)) != early.getpixel((80, 112))
+    assert craft.getpixel((40, 80)) == (8, 8, 8)
+    bare = Image.new("RGB", (80, 120), (8, 8, 8))
+    paint_look_effect(bare, "paper_purple", 0.5, {"scene_start": 0})
+    assert bare.getpixel((40, 60)) == (8, 8, 8)
 
 
 def test_a_move_arrives_on_an_ease_out_and_then_holds():

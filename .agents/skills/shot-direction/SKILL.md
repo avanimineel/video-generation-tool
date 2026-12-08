@@ -20,15 +20,15 @@ Speech sets the words and the time. The story and the overlay read the same deci
 | `anticipation` | A few frames of wind-up, only on a hook or a number. |
 | `arc` | The path curves, only when the line says something travels or opens. |
 
-The look owns the palette. A finish is one layer for the video. The ease is the shared move: a punch settles in 12 frames, a word in 8, paper craft steps at 12 fps.
+Paper cut sends the subject and the action to the image model, then the video model. A finish is one clip for the video. Kinetic captions keep the spoken line. The ease is the shared move: a punch settles in 12 frames, a word in 8.
 
 ## Where it is used
 
 - `build_story` writes the decision onto every line before any overlay runs.
-- Paper cut reads `tactile-explainer`. The local model names the board. The colours stay on that palette.
-- Paper cut is the picture look. It reads this line and eases on, then holds. Kinetic captions are the type: the word moves, then holds.
-- A fixed chart (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`) is not placed. The same shapes were landing on every caption.
-- A frame (film, camera, live frame) is one still. A hit (confetti, storm, glitch, light leak) is one short move. Neither is repeated on every line.
+- Paper cut reads `tactile-explainer`. The plan model names the subject and the action. The image model makes the picture.
+- Paper cut is the picture look. The subject and the action go to the image model, then the video model. Kinetic captions are the type: the spoken word moves, then holds.
+- A fixed chart (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`) is not placed.
+- A frame (film, camera, live frame) is one still clip. A hit (confetti, storm, glitch, light leak) is one short clip. Neither is repeated on every line.
 
 ## Do not
 

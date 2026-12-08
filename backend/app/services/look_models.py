@@ -1,0 +1,181 @@
+"""Models for a paper-cut picture. A finish is a clip. Kinetic captions keep the spoken line.
+
+Story asks Gemini for the whole talk. Caption asks Qwen about one line. The picture is a still
+from Gemini, then Flux, then a move from Veo. A missed still leaves the speaker.
+"""
+from __future__ import annotations
+
+import base64
+import os
+from pathlib import Path
+
+STORY_MODELS = (
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+)
+CAPTION_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+STILL_MODELS = ("gemini-3.1-flash-image", "gemini-2.5-flash-image")
+FLUX_MODEL = "flux"
+MOVE_MODELS = ("veo-3.1-generate-preview", "veo-2.0-generate-001")
+
+PAPER_STYLE = (
+    "Cream paper cutout on a cream ground, slate blue, mustard, and burnt orange. "
+    "Cut paper shapes with a soft shadow. No letters, no numbers, no captions, no watermark."
+)
+
+
+def plan_model(plan: str) -> str:
+    """The model that writes the shot list."""
+    if str(plan or "").strip().lower() == "caption":
+        return CAPTION_MODEL
+    return STORY_MODELS[0]
+
+
+def paper_prompt(subject: str, action: str) -> str:
+    """One style sentence plus the thing and the move copied from the line."""
+    parts = [PAPER_STYLE]
+    thing = " ".join(str(subject or "").split())
+    move = " ".join(str(action or "").split())
+    if thing:
+        parts.append(f"Subject: {thing}.")
+    if move:
+        parts.append(f"Action: {move}.")
+    return " ".join(parts)
+
+
+def assignment(look: str, finish: str, plan: str) -> dict:
+    """The models and the clip for one look and one finish."""
+    from app.services.overlay_styles import finish_file
+
+    picture = str(look or "") == "paper_cut"
+    return {
+        "plan": plan_model(plan),
+        "still": STILL_MODELS[0] if picture else "",
+        "still_fallback": list(STILL_MODELS[1:]) + [FLUX_MODEL] if picture else [],
+        "move": MOVE_MODELS[0] if picture else "",
+        "move_fallback": list(MOVE_MODELS[1:]) if picture else [],
+        "finish": finish_file(finish),
+    }
+
+
+def _under_test() -> bool:
+    return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
+
+
+def generate_paper_cut(subject: str, action: str, dest: Path) -> dict | None:
+    """Write a still, then a move. No still means the speaker stays."""
+    if _under_test():
+        return None
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    prompt = paper_prompt(subject, action)
+    still = _gemini_still(prompt, dest / "still.png") or _flux_still(prompt, dest / "still.jpg")
+    if not still:
+        return None
+    move = _veo_move(prompt, dest / "move.mp4")
+    return {
+        "still": still["path"],
+        "model": still["model"],
+        "move": move["path"] if move else "",
+        "move_model": move["model"] if move else "",
+        "prompt": prompt,
+    }
+
+
+def _gemini_still(prompt: str, output_path: Path) -> dict | None:
+    from app.services.media_providers.google_ai import GoogleAIProvider
+
+    api_key = GoogleAIProvider().get_api_key()
+    if not api_key:
+        return None
+    try:
+        from google import genai
+        from google.genai import types
+    except Exception:
+        return None
+    client = genai.Client(api_key=api_key)
+    for model in STILL_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_modalities=["image"],
+                    image_config=types.ImageConfig(aspect_ratio="9:16"),
+                ),
+            )
+        except Exception:
+            continue
+        for part in getattr(response, "parts", None) or []:
+            inline = getattr(part, "inline_data", None)
+            if not inline or not inline.data:
+                continue
+            raw = inline.data
+            if isinstance(raw, str):
+                raw = base64.b64decode(raw)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(raw)
+            return {"path": str(output_path), "model": model}
+    return None
+
+
+def _flux_still(prompt: str, output_path: Path) -> dict | None:
+    try:
+        import requests
+    except Exception:
+        return None
+    encoded = requests.utils.quote(prompt)
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true"
+    try:
+        response = requests.get(url, timeout=25)
+    except Exception:
+        return None
+    if response.status_code != 200 or "image" not in response.headers.get("content-type", ""):
+        return None
+    if len(response.content) < 5000:
+        return None
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(response.content)
+    return {"path": str(output_path), "model": FLUX_MODEL}
+
+
+def _veo_move(prompt: str, output_path: Path) -> dict | None:
+    from app.services.media_providers.google_ai import GoogleAIProvider
+
+    api_key = GoogleAIProvider().get_api_key()
+    if not api_key:
+        return None
+    try:
+        import time
+        from google import genai
+        from google.genai import types
+    except Exception:
+        return None
+    client = genai.Client(api_key=api_key)
+    for model in MOVE_MODELS:
+        try:
+            operation = client.models.generate_videos(
+                model=model,
+                source=types.GenerateVideosSource(prompt=prompt),
+                config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
+            )
+            polls = 0
+            while not operation.done and polls < 20:
+                time.sleep(4)
+                operation = client.operations.get(operation)
+                polls += 1
+            videos = getattr(getattr(operation, "response", None), "generated_videos", None) or []
+            if not operation.done or not videos:
+                continue
+            video_obj = videos[0].video
+            raw = getattr(video_obj, "video_bytes", None) or client.files.download(file=video_obj.uri)
+            if not raw:
+                continue
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(raw)
+            return {"path": str(output_path), "model": model}
+        except Exception:
+            continue
+    return None

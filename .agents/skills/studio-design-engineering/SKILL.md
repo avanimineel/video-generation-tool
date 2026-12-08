@@ -36,13 +36,13 @@ Read this skill before a step below. Implement one step when asked. Leave the la
 | Same edit, many shapes | 9:16, 1:1, and 16:9 read one timeline. The face stays in frame. SRT is another shape of the same words. |
 | Versions, not overwrites | Save story and Try again each keep a named plan. Pictures change only when that version is applied. |
 | Stock order | Pexels, then Pixabay, then Wikimedia. Wikimedia stays the fallback. |
-| Draw in code | The model names characters, action, motion, and words copied from the line. Code paints. A fixed chart is not a stand-in for the line. |
+| Picture from a model | Paper cut asks `gemini-3.1-flash-image`, then Flux, then `veo-3.1-generate-preview`. The caption keeps the spoken words. A missed still leaves the speaker. A finish is one clip. Kinetic captions keep the spoken line. |
 
 ## Where this lands
 
 - Captions: `CaptionReview`, caption styles, and the burn-in compositor.
 - Story: `StoryReview` and `ai_ingestion.storyline`.
-- Looks: `overlay_styles.py` and `LookEffect.tsx`. The chooser offers Paper cut and Kinetic captions. Each moves, then holds. A frame is one still and a hit is one short move. A fixed chart is not placed. Placement already refuses a second picture on the same seconds.
+- Looks: `overlay_styles.py`, `look_models.py`, and `LookEffect.tsx`. Paper cut is a still from Gemini, then a move from Veo. Kinetic captions keep the spoken line. A finish is one clip. A fixed chart is not placed. Placement already refuses a second picture on the same seconds.
 - Picture search: `contextual-stock-pipeline`.
 - Shot choice: `shot-direction`.
 - Export: the burn-in renderer. Apple VideoToolbox when the machine has it.
