@@ -99,12 +99,13 @@ function savedWhen(value?: string) {
 }
 
 function readingText(section: string, reading: Reading) {
-  if (reading.note) return reading.note;
   if (section === 'story') return reading.story || reading.reason || 'No story yet.';
-  if (!reading.show) return 'On the speaker';
-  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.motion].filter(Boolean);
-  if (section === 'move' && reading.move_model) parts.push(reading.move_model);
-  if (section === 'picture' && reading.still_model) parts.push(reading.still_model);
+  if (section === 'move') {
+    if (!reading.motion && !reading.show) return 'On the speaker';
+    return [reading.motion, reading.move_model].filter(Boolean).join(' · ') || 'No move yet.';
+  }
+  if (!reading.show && !reading.subject) return 'On the speaker';
+  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.still_model].filter(Boolean);
   return parts.join(' · ') || 'No picture yet.';
 }
 
