@@ -122,6 +122,8 @@ def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path)
     assert picture[0].parameters["effect"] == "paper_purple"
     assert picture[0].parameters["media_path"].endswith("compare_0.png")
     assert picture[0].media_url == "/api/media/visit/asset/compare_0.png"
+    assert picture[0].parameters["move_url"] == "/api/media/visit/asset/compare_0.mp4"
+    assert picture[0].parameters["move_path"].endswith("compare_0.mp4")
     assert any(item.template_id == "kinetic_typography" for item in online.graphics)
 
     local = _state("class")

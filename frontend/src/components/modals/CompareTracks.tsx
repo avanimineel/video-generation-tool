@@ -364,7 +364,7 @@ export function CompareTracks({
                     onClick={() => { void run({ action: 'picture', index: beat.index }, `picture-${beat.index}`); }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {working === `picture-${beat.index}` ? 'Making the picture…' : 'Make the online picture'}
+                    {working === `picture-${beat.index}` ? 'Making the picture and the move…' : 'Make the picture and the move'}
                   </button>
                   {openRow && versionBeat && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

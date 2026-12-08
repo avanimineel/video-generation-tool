@@ -199,6 +199,28 @@ def choose(state, index: int, section: str, track: str) -> dict:
     return document
 
 
+def _publish_pair(made: dict, folder, stem: str, project_id: str):
+    """Copy the still and the move next to the other assets so the preview can play them."""
+    from pathlib import Path
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    still_src = Path(made["still"])
+    still = folder / f"{stem}{still_src.suffix}"
+    if still.resolve() != still_src.resolve():
+        still.write_bytes(still_src.read_bytes())
+    move = ""
+    move_url = ""
+    raw_move = str(made.get("move") or "")
+    if raw_move and Path(raw_move).is_file():
+        flat_move = folder / f"{stem}.mp4"
+        if flat_move.resolve() != Path(raw_move).resolve():
+            flat_move.write_bytes(Path(raw_move).read_bytes())
+        move = str(flat_move)
+        move_url = f"/api/media/{project_id}/asset/{flat_move.name}"
+    return still, move, move_url
+
+
 def make_picture(state, index: int) -> dict:
     """Ask the online models for one line. A miss leaves that row without a file."""
     from pathlib import Path
@@ -232,11 +254,10 @@ def make_picture(state, index: int) -> dict:
     if not made:
         online["note"] = "Online did not return a picture. This line stays on the speaker."
     else:
-        still = Path(made["still"])
-        flat = dest.parent / f"compare_{index}{still.suffix}"
-        flat.write_bytes(still.read_bytes())
-        online["media_path"] = str(flat)
-        online["move_path"] = made.get("move") or ""
+        still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
+        online["media_path"] = str(still)
+        online["move_path"] = move
+        online["move_url"] = move_url
         online["still_model"] = made.get("model") or ""
         online["move_model"] = made.get("move_model") or ""
         online["note"] = ""
@@ -315,6 +336,7 @@ def _place_ready(state, ready: list, document: dict):
                 "media_path": beat.get("media_path") or "",
                 "media_url": "",
                 "move_path": online.get("move_path") or "",
+                "move_url": online.get("move_url") or "",
                 "still_model": online.get("still_model") or "",
                 "move_model": online.get("move_model") or "",
                 "scene_start": round(start, 2),
@@ -328,6 +350,8 @@ def _place_ready(state, ready: list, document: dict):
         name = Path(beat["media_path"]).name
         graphic.media_url = f"/api/media/{project_id}/asset/{name}"
         graphic.parameters["media_url"] = graphic.media_url
+        if online.get("move_url"):
+            graphic.parameters["move_url"] = online["move_url"]
         graphic.media_type = "video" if online.get("move_path") else "image"
         placed.append(graphic)
         spans.append((start, end))

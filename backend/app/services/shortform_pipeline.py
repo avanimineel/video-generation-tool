@@ -745,9 +745,8 @@ def place_storyline(graphics, document: dict, state=None):
         made = generate_paper_cut(subject, action, dest)
         if not made:
             continue
-        still = Path(made["still"])
-        flat = dest.parent / f"paper_{index}{still.suffix}"
-        flat.write_bytes(still.read_bytes())
+        from app.services.compare_tracks import _publish_pair
+        flat, move_path, move_url = _publish_pair(made, dest.parent, f"paper_{index}", project_id)
         media_url = f"/api/media/{project_id}/asset/{flat.name}"
         graphic = _graphic(
             f"paper_cut_{len(placed)}_{int(start * 100)}",
@@ -768,7 +767,8 @@ def place_storyline(graphics, document: dict, state=None):
                 "line": beat.get("text") or "",
                 "media_path": str(flat),
                 "media_url": media_url,
-                "move_path": made.get("move") or "",
+                "move_path": move_path,
+                "move_url": move_url,
                 "still_model": made.get("model") or "",
                 "move_model": made.get("move_model") or "",
                 "prompt": made.get("prompt") or "",

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface LookEffectProps {
   effect: string;
@@ -7,35 +7,54 @@ interface LookEffectProps {
   time: number;
   start?: number;
   media?: string;
+  move?: string;
   clip?: string;
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, media = '', clip = '' }) => {
-  const source = media || clip;
-  if (!source) return null;
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, media = '', move = '', clip = '' }) => {
+  const [moveFailed, setMoveFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const source = (!moveFailed && move) || media || clip;
   const elapsed = Math.max(0, time - start);
   const raw = Math.min(1, elapsed / 0.45);
-  const opacity = media ? 1 - (1 - raw) * (1 - raw) : 1;
+  const opacity = media || move ? 1 - (1 - raw) * (1 - raw) : 1;
   const video = /\.(mp4|webm|mov)(\?|$)/i.test(source);
+  const frame = effect === 'paper_purple' || Boolean(media || move);
   const box: React.CSSProperties = {
     position: 'absolute',
-    inset: 0,
-    width,
-    height,
+    inset: frame ? undefined : 0,
+    width: frame ? width * 0.72 : width,
+    height: frame ? height * 0.42 : height,
+    left: frame ? width * 0.14 : 0,
+    top: frame ? height * 0.28 : 0,
     pointerEvents: 'none',
     zIndex: 16,
     overflow: 'hidden',
     opacity,
+    objectFit: 'contain',
   };
+
+  useEffect(() => {
+    const node = videoRef.current;
+    if (!node || !video) return;
+    if (Math.abs(node.currentTime - elapsed) > 0.35) node.currentTime = elapsed;
+    if (node.paused) void node.play().catch(() => undefined);
+  }, [elapsed, video, source]);
+
+  if (!source) return null;
   if (video) {
-    return <video src={source} muted playsInline style={box} />;
+    return (
+      <video
+        ref={videoRef}
+        key={source}
+        src={source}
+        muted
+        playsInline
+        loop
+        onError={() => setMoveFailed(true)}
+        style={box}
+      />
+    );
   }
-  const frame = effect === 'paper_purple' || Boolean(media);
-  return (
-    <img
-      src={source}
-      alt=""
-      style={frame ? { ...box, width: width * 0.72, height: height * 0.42, left: width * 0.14, top: height * 0.28 } : box}
-    />
-  );
+  return <img src={source} alt="" style={box} />;
 };
