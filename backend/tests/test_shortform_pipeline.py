@@ -135,14 +135,15 @@ def test_a_story_drops_a_greeting_and_keeps_one_picture(monkeypatch):
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, [{"start": 0.2, "end": 1.0, "text": "hello"}])
     assert report["status"] == "story"
-    assert len(kept) == 1
-    assert kept[0].parameters["still_model"] == "gemini-3.1-flash-image"
-    assert kept[0].parameters["move_model"] == "veo-3.1-generate-preview"
-    assert kept[0].parameters["characters"] == "book"
-    assert kept[0].parameters["motion"] == "The book eases on."
-    assert kept[0].start == 2.0
+    assert report["scenes"] == 0
+    assert kept == []
     assert state.ai_ingestion["storyline"]["beats"][0]["kind"] == "speaker"
     assert "greeting" in state.ai_ingestion["storyline"]["beats"][0]["reason"]
+    online = state.ai_ingestion["compare"]["beats"][1]["online"]
+    assert online["subject"] == "book"
+    assert online["action"] == "discover"
+    assert online["words"] == "enough"
+    assert state.ai_ingestion["compare"]["beats"][1]["local"]["subject"]
 
 
 def test_a_board_is_kept_only_when_the_model_copies_the_line():
@@ -313,9 +314,11 @@ def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
 
     monkeypatch.setattr("app.services.tactile_explainer.boards_from_model", fake_model)
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
-    kept, _report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
-    assert [item.parameters["still_model"] for item in kept] == ["gemini-3.1-flash-image", "gemini-3.1-flash-image"]
-    assert "enough" in kept[0].parameters["line"]
+    kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
+    assert kept == []
+    assert report["scenes"] == 0
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["subject"] == "enough"
+    assert state.ai_ingestion["compare"]["beats"][0]["local"]["reason"]
 
 
 def test_paper_cut_is_built_from_the_spoken_line():

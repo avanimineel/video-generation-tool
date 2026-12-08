@@ -110,11 +110,12 @@ def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path)
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
-    from app.services.compare_tracks import apply_choices, build_compare, choose
+    from app.services.compare_tracks import apply_choices, build_compare, choose, make_picture
 
     online = _state("visit")
     build_compare(online)
     choose(online, 0, "picture", "online")
+    make_picture(online, 0)
     placed = apply_choices(online)
     assert placed["placed"] == 1
     picture = [item for item in online.graphics if item.template_id == "look_effect"]

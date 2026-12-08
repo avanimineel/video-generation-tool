@@ -625,6 +625,16 @@ class AutoProductionService:
         from app.services.shortform_pipeline import carry_storyline
         previous_ingestion = state.ai_ingestion or {}
         state.ai_ingestion = carry_storyline({'caption_layout_note':caption_note,'status':{'needs_attention':'needs_review','complete_with_gaps':'completed_with_gaps'}.get(report.get('outcome'),'needs_review' if report.get('needs_review') and not report.get('inserted') else 'completed') if report['status']=='complete' else 'needs_configuration','video_hash':video_hash,'completed_at':datetime.now().isoformat(),'summary':summary,'editorial_run':report['run_id'],'errors':report['errors'],'auto_produce_mode':produce_mode}, previous_ingestion)
+        if report.get('status') == 'complete':
+            from app.services.overlay_styles import selection_from_state
+            choice_made, _chosen, _note = selection_from_state(state)
+            compare = (state.ai_ingestion or {}).get('compare') or {}
+            if choice_made and state.captions and not compare.get('beats'):
+                try:
+                    from app.services.compare_tracks import build_compare
+                    build_compare(state)
+                except Exception:
+                    pass
         project_manager.save_project(state)
         return {'success':True,'project':state.model_dump(),'ingestion':state.ai_ingestion,'summary':summary,'reasoning_log':reasoning_log,'editorial_report':report}
 

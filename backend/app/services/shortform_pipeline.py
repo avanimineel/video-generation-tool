@@ -815,15 +815,35 @@ def refresh_storyline(state):
             "why": "Each caption was planned on its own.",
             "boards": boards_from_model([{"text": line["text"]} for line in lines]),
         }
-    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
+    boards = planned.get("boards") or {}
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
+    from app.services.compare_tracks import store_readings
+    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     return full
 
 
+def _drop_painted(graphics):
+    """Remove a code-drawn chart. A picture that already has a file stays until Compare places another."""
+    from app.services.overlay_styles import _RETIRED
+
+    kept = []
+    for graphic in graphics or []:
+        if getattr(graphic, "template_id", "") != "look_effect":
+            kept.append(graphic)
+            continue
+        params = getattr(graphic, "parameters", None) or {}
+        effect = params.get("effect")
+        if effect in _RETIRED or (effect == "paper_purple" and not params.get("media_path")):
+            continue
+        kept.append(graphic)
+    return kept
+
+
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """Build paper boards from the selected plan. Story uses Gemini. Caption uses the local model."""
+    """Save both readings for Compare. A picture is made later, one line at a time."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
     from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_plan
@@ -869,10 +889,11 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    full = keep_plan(previous, document, applied=True, always_new=True)
+    full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    placed, count = place_storyline(graphics, full, state)
-    return placed, {"status": plan, "scenes": count, "badges": 0, "cast_scenes": count}
+    from app.services.compare_tracks import store_readings
+    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
+    return _drop_painted(graphics), {"status": plan, "scenes": 0, "badges": 0, "cast_scenes": 0}
 
 
 def motion_agent(graphics):

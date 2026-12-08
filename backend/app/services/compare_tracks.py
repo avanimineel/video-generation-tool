@@ -31,13 +31,23 @@ def _reading(text: str, card: dict | None, story: str, why: str) -> dict:
     card = card or {}
     subject = " ".join(str(card.get("subject") or card.get("characters") or "").split())
     action = " ".join(str(card.get("action") or "").split())
-    show = bool(card.get("show")) if "show" in card else bool(subject)
-    if str(card.get("kind") or "") == "speaker":
+    words = " ".join(str(card.get("label") or card.get("words") or "").split())
+    motion = " ".join(str(card.get("motion") or "").split())
+    kind = str(card.get("kind") or "").strip().lower()
+    if "show" in card:
+        show = bool(card.get("show"))
+    else:
+        show = bool(subject or words) or kind not in {"", "speaker"}
+    if kind == "speaker":
         show = False
+    if show and not subject:
+        subject = words
     return {
         "show": show,
         "subject": subject if show else "",
         "action": action if show else "",
+        "words": words,
+        "motion": motion,
         "reason": " ".join(str(card.get("reason") or "").split()) or ("On the speaker." if not show else "Named from this line."),
         "story": story,
         "why": why,
@@ -67,14 +77,10 @@ def _online_cards(lines: list) -> tuple[str, str, dict]:
     if not isinstance(planned, dict):
         planned = {}
     boards = planned.get("boards") or {}
-    cards = {}
-    for index, board in boards.items():
-        if not isinstance(board, dict):
-            continue
-        try:
-            cards[int(index)] = board
-        except (TypeError, ValueError):
-            continue
+    cards = _cards(boards)
+    note = " ".join(str(boards.get("_note") or "").split()) if isinstance(boards, dict) else ""
+    if note:
+        cards["_note"] = note
     return (
         " ".join(str(planned.get("story") or "").split()),
         " ".join(str(planned.get("why") or "").split()),
@@ -82,12 +88,26 @@ def _online_cards(lines: list) -> tuple[str, str, dict]:
     )
 
 
-def build_compare(state) -> dict:
-    """Run both readings. Pictures are not placed and are not saved as training."""
+def _cards(boards) -> dict:
+    cards = {}
+    if not isinstance(boards, dict):
+        return cards
+    for index, board in boards.items():
+        if not isinstance(board, dict):
+            continue
+        try:
+            cards[int(index)] = board
+        except (TypeError, ValueError):
+            continue
+    return cards
+
+
+def store_readings(state, story: str = "", why: str = "", boards=None, save_version: bool = False) -> dict:
+    """Keep both readings on the project. This does not make a picture."""
     lines = _lines(state)
     local_story, local_why, local_cards = _local_cards(lines)
-    online_story, online_why, online_cards = _online_cards(lines)
-    online_note = " ".join(str(online_cards.pop("_note", "") or "").split())
+    note = " ".join(str((boards or {}).get("_note") or "").split()) if isinstance(boards, dict) else ""
+    online_cards = _cards(boards)
     beats = []
     for index, line in enumerate(lines):
         beats.append({
@@ -98,21 +118,49 @@ def build_compare(state) -> dict:
             "before": lines[index - 1]["text"] if index else "",
             "after": lines[index + 1]["text"] if index + 1 < len(lines) else "",
             "local": _reading(line["text"], local_cards.get(index), local_story, local_why),
-            "online": _reading(line["text"], online_cards.get(index), online_story, online_why),
+            "online": _reading(line["text"], online_cards.get(index), story, why),
             "choice": {"story": "", "picture": "", "move": ""},
         })
-        if online_note and not online_cards:
-            beats[-1]["online"]["note"] = online_note
+        if note and not online_cards:
+            beats[-1]["online"]["note"] = note
     document = {
         "story_local": local_story,
         "why_local": local_why,
-        "story_online": online_story,
-        "why_online": online_why,
+        "story_online": " ".join(str(story or "").split()),
+        "why_online": " ".join(str(why or "").split()),
         "beats": beats,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
     _remember(state, document)
+    if save_version and (document["story_online"] or any((beat.get("online") or {}).get("show") for beat in beats)):
+        _save_online_version(state, document)
     return document
+
+
+def _save_online_version(state, document: dict) -> None:
+    from app.services.shortform_pipeline import store_story
+
+    beats = []
+    for beat in document.get("beats") or []:
+        online = beat.get("online") or {}
+        beats.append({
+            "start": beat.get("start"),
+            "end": beat.get("end"),
+            "text": beat.get("text"),
+            "show": bool(online.get("show")),
+            "characters": online.get("subject") or "",
+            "action": online.get("action") or "",
+            "motion": online.get("motion") or "",
+            "label": online.get("words") or "",
+            "reason": online.get("reason") or "",
+        })
+    store_story(state, document.get("story_online") or "", document.get("why_online") or "", beats, False)
+
+
+def build_compare(state) -> dict:
+    """Run both readings. Pictures are not placed and are not saved as training."""
+    _story, _why, cards = _online_cards(_lines(state))
+    return store_readings(state, _story, _why, cards, save_version=True)
 
 
 def _remember(state, document: dict) -> None:
@@ -171,7 +219,7 @@ def make_picture(state, index: int) -> dict:
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     made = generate_paper_cut(
-        online.get("subject") or "",
+        online.get("subject") or online.get("words") or "",
         online.get("action") or "",
         dest,
         {
@@ -206,11 +254,6 @@ def apply_choices(state) -> dict:
         if choice.get("picture") != "online":
             continue
         online = beat.get("online") or {}
-        if not online.get("media_path"):
-            make_picture(state, int(beat.get("index") or 0))
-            document = _document(state)
-            beat = next(row for row in document.get("beats") or [] if row.get("index") == beat.get("index"))
-            online = beat.get("online") or {}
         if not online.get("show") or not online.get("media_path"):
             continue
         ready.append({

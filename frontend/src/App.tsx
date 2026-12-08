@@ -1,5 +1,4 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
-import {StoryReview} from './components/modals/StoryReview';
 import {CompareTracks} from './components/modals/CompareTracks';
 import { OverlayChooser } from './components/modals/OverlayChooser';
 import { LookTrainer } from './components/modals/LookTrainer';
@@ -99,7 +98,6 @@ export const App: React.FC = () => {
   });
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
-  const [storyOpen, setStoryOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
 
   const toggleRightSidebar = () => {
@@ -186,6 +184,7 @@ export const App: React.FC = () => {
         const updated = { ...result.project, video_url: api.getSourceVideoUrl(next.id) };
         setProject(updated);
         pushHistory(updated);
+        if (result.success !== false) setCompareOpen(true);
       }
       if (result && result.success === false) setSaveError(result.error || 'Visual production did not finish.');
     } catch (error) {
@@ -1243,17 +1242,8 @@ export const App: React.FC = () => {
             {project.captions.length > 0 && (
               <button
                 type="button"
-                onClick={() => setStoryOpen(true)}
-                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
-              >
-                View story
-              </button>
-            )}
-            {project.captions.length > 0 && (
-              <button
-                type="button"
                 onClick={() => setCompareOpen(true)}
-                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 transition"
+                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
               >
                 Compare
               </button>
@@ -1563,18 +1553,12 @@ export const App: React.FC = () => {
 
       {isBrandVideoOpen && <BrandVideoModal onClose={() => setIsBrandVideoOpen(false)} />}
       <LookTrainer open={lookTrainerOpen} onClose={() => setLookTrainerOpen(false)} />
-      <StoryReview
-        open={storyOpen}
-        project={project}
-        busy={isAutoProducing}
-        onClose={() => setStoryOpen(false)}
-        onSeek={setCurrentTime}
-        onSaved={(next) => { setProject(next); pushHistory(next); }}
-      />
       <CompareTracks
         open={compareOpen}
         project={project}
+        busy={isAutoProducing}
         onClose={() => setCompareOpen(false)}
+        onSeek={setCurrentTime}
         onSaved={(next) => { setProject(next); pushHistory(next); }}
       />
       <OverlayChooser
