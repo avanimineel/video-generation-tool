@@ -1,5 +1,6 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
 import {StoryReview} from './components/modals/StoryReview';
+import {CompareTracks} from './components/modals/CompareTracks';
 import { OverlayChooser } from './components/modals/OverlayChooser';
 import { LookTrainer } from './components/modals/LookTrainer';
 import React, { useState, useEffect, useRef } from 'react';
@@ -99,6 +100,7 @@ export const App: React.FC = () => {
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
   const [storyOpen, setStoryOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed((prev) => {
@@ -1247,6 +1249,15 @@ export const App: React.FC = () => {
                 View story
               </button>
             )}
+            {project.captions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCompareOpen(true)}
+                className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 transition"
+              >
+                Compare
+              </button>
+            )}
             {!captionsOnly && (
               <button
                 type="button"
@@ -1558,6 +1569,12 @@ export const App: React.FC = () => {
         busy={isAutoProducing}
         onClose={() => setStoryOpen(false)}
         onSeek={setCurrentTime}
+        onSaved={(next) => { setProject(next); pushHistory(next); }}
+      />
+      <CompareTracks
+        open={compareOpen}
+        project={project}
+        onClose={() => setCompareOpen(false)}
         onSaved={(next) => { setProject(next); pushHistory(next); }}
       />
       <OverlayChooser

@@ -69,22 +69,54 @@ def _saved_look() -> dict:
     return {}
 
 
-def paper_prompt(subject: str, action: str) -> str:
-    """The paper-cut look, any trained examples, then the thing copied from this line."""
+def context_examples(limit: int = 3) -> list:
+    """Saved choices from other talks. The spoken line alone is not the key."""
+    rows = _saved_look().get("examples") if isinstance(_saved_look(), dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)][-limit:]
+
+
+def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """The paper-cut look, examples from other talks, then this line in this story."""
     parts = [paper_style()]
     if style_reference_paths():
         parts.append("Match the paper-cut look of the reference images. Do not copy the objects in them.")
-    try:
-        from app.services.look_training import examples_for
-        for example in examples_for("paper_cut", 2):
-            card = example.get("card") or {}
-            spoken = " ".join(example.get("lines") or [])
-            if spoken and card.get("subject"):
-                parts.append(
-                    f"Example. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}."
-                )
-    except Exception:
-        pass
+    context = context or {}
+    others = context_examples(3)
+    if others:
+        parts.append("These examples are other talks. Do not reuse their subject when this story is different.")
+        for example in others:
+            parts.append(
+                "Another talk. "
+                f"Story: {example.get('story') or ''}. "
+                f"Before: {example.get('before') or ''}. "
+                f"Spoken: {example.get('spoken') or ''}. "
+                f"After: {example.get('after') or ''}. "
+                f"Subject: {example.get('subject') or ''}. "
+                f"Action: {example.get('action') or ''}."
+            )
+    else:
+        try:
+            from app.services.look_training import examples_for
+            for example in examples_for("paper_cut", 2):
+                card = example.get("card") or {}
+                spoken = " ".join(example.get("lines") or [])
+                if spoken and card.get("subject"):
+                    parts.append(
+                        f"Another talk. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
+                        "Do not reuse this subject when this story is different."
+                    )
+        except Exception:
+            pass
+    if context.get("story") or context.get("spoken"):
+        parts.append(
+            "This talk. "
+            f"Story: {context.get('story') or ''}. "
+            f"Before: {context.get('before') or ''}. "
+            f"Spoken: {context.get('spoken') or ''}. "
+            f"After: {context.get('after') or ''}."
+        )
     thing = " ".join(str(subject or "").split())
     move = " ".join(str(action or "").split())
     if thing:
@@ -114,13 +146,13 @@ def _under_test() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
 
 
-def generate_paper_cut(subject: str, action: str, dest: Path) -> dict | None:
+def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None) -> dict | None:
     """Write a still, then a move. No still means the speaker stays."""
     if _under_test():
         return None
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    prompt = paper_prompt(subject, action)
+    prompt = paper_prompt(subject, action, context)
     references = style_reference_paths()
     still = _gemini_still(prompt, dest / "still.png", references) or _flux_still(prompt, dest / "still.jpg")
     if not still:

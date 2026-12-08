@@ -646,11 +646,13 @@ def carry_storyline(fresh: dict, previous) -> dict:
     fresh = dict(fresh or {})
     if stored and "storyline" not in fresh:
         fresh["storyline"] = stored
-        return fresh
     incoming = fresh.get("storyline") if "storyline" in fresh else None
     if stored and isinstance(stored, dict) and stored.get("versions"):
         if not isinstance(incoming, dict) or not incoming.get("versions"):
             fresh["storyline"] = stored
+    previous_compare = previous.get("compare") if isinstance(previous, dict) else None
+    if previous_compare and not fresh.get("compare"):
+        fresh["compare"] = previous_compare
     return fresh
 
 

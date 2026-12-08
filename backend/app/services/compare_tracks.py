@@ -1,0 +1,362 @@
+"""Two readings of one talk. The editor picks a row. The pick is not a caption lookup.
+
+On this computer names a subject already in the line. Online asks Gemini for the
+story, then Gemini and Veo for a picture. The same words in another story stay free
+to take a different picture, because every saved example keeps the story around it.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+SECTIONS = ("story", "picture", "move")
+TRACKS = ("local", "online")
+
+
+def _lines(state) -> list:
+    rows = []
+    for caption in getattr(state, "captions", None) or []:
+        text = " ".join(str(getattr(caption, "translated_text", "") or getattr(caption, "text", "") or "").split())
+        if not text:
+            continue
+        rows.append({
+            "text": text,
+            "start": float(getattr(caption, "start", 0) or 0),
+            "end": float(getattr(caption, "end", 0) or 0),
+        })
+    return rows
+
+
+def _reading(text: str, card: dict | None, story: str, why: str) -> dict:
+    card = card or {}
+    subject = " ".join(str(card.get("subject") or card.get("characters") or "").split())
+    action = " ".join(str(card.get("action") or "").split())
+    show = bool(card.get("show")) if "show" in card else bool(subject)
+    if str(card.get("kind") or "") == "speaker":
+        show = False
+    return {
+        "show": show,
+        "subject": subject if show else "",
+        "action": action if show else "",
+        "reason": " ".join(str(card.get("reason") or "").split()) or ("On the speaker." if not show else "Named from this line."),
+        "story": story,
+        "why": why,
+        "media_path": "",
+        "move_path": "",
+        "still_model": "",
+        "move_model": "",
+        "note": "",
+    }
+
+
+def _local_cards(lines: list) -> tuple[str, str, dict]:
+    from app.services.look_training import briefs_from_speech
+
+    story = "The pictures follow the spoken lines."
+    why = "On this computer, a line with a thing gets that thing. A repeat stays on the speaker."
+    return story, why, briefs_from_speech([line["text"] for line in lines])
+
+
+def _online_cards(lines: list) -> tuple[str, str, dict]:
+    from app.services.tactile_explainer import story_plan
+
+    try:
+        planned = story_plan([{"text": line["text"]} for line in lines])
+    except Exception as exc:
+        return "", "", {"_note": str(exc)}
+    if not isinstance(planned, dict):
+        planned = {}
+    boards = planned.get("boards") or {}
+    cards = {}
+    for index, board in boards.items():
+        if not isinstance(board, dict):
+            continue
+        try:
+            cards[int(index)] = board
+        except (TypeError, ValueError):
+            continue
+    return (
+        " ".join(str(planned.get("story") or "").split()),
+        " ".join(str(planned.get("why") or "").split()),
+        cards,
+    )
+
+
+def build_compare(state) -> dict:
+    """Run both readings. Pictures are not placed and are not saved as training."""
+    lines = _lines(state)
+    local_story, local_why, local_cards = _local_cards(lines)
+    online_story, online_why, online_cards = _online_cards(lines)
+    online_note = " ".join(str(online_cards.pop("_note", "") or "").split())
+    beats = []
+    for index, line in enumerate(lines):
+        beats.append({
+            "index": index,
+            "start": line["start"],
+            "end": line["end"],
+            "text": line["text"],
+            "before": lines[index - 1]["text"] if index else "",
+            "after": lines[index + 1]["text"] if index + 1 < len(lines) else "",
+            "local": _reading(line["text"], local_cards.get(index), local_story, local_why),
+            "online": _reading(line["text"], online_cards.get(index), online_story, online_why),
+            "choice": {"story": "", "picture": "", "move": ""},
+        })
+        if online_note and not online_cards:
+            beats[-1]["online"]["note"] = online_note
+    document = {
+        "story_local": local_story,
+        "why_local": local_why,
+        "story_online": online_story,
+        "why_online": online_why,
+        "beats": beats,
+        "built_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _remember(state, document)
+    return document
+
+
+def _remember(state, document: dict) -> None:
+    ingestion = dict(getattr(state, "ai_ingestion", None) or {})
+    ingestion["compare"] = document
+    state.ai_ingestion = ingestion
+
+
+def _document(state) -> dict:
+    stored = (getattr(state, "ai_ingestion", None) or {}).get("compare")
+    return stored if isinstance(stored, dict) else {}
+
+
+def choose(state, index: int, section: str, track: str) -> dict:
+    """Mark one row. The video and the training file stay as they are."""
+    section = str(section or "").strip().lower()
+    track = str(track or "").strip().lower()
+    if section not in SECTIONS:
+        raise ValueError("Choose the story, the picture, or the move.")
+    if track not in TRACKS and track != "":
+        raise ValueError("Choose on this computer, or online.")
+    document = _document(state)
+    beats = document.get("beats") or []
+    found = False
+    for beat in beats:
+        if int(beat.get("index", -1)) != int(index):
+            continue
+        choice = dict(beat.get("choice") or {})
+        choice[section] = track
+        beat["choice"] = choice
+        found = True
+        break
+    if not found:
+        raise ValueError("That line is not in this comparison.")
+    _remember(state, document)
+    return document
+
+
+def make_picture(state, index: int) -> dict:
+    """Ask the online models for one line. A miss leaves that row without a file."""
+    from pathlib import Path
+
+    from app.core.config import settings
+    from app.services.look_models import generate_paper_cut
+
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That line is not in this comparison.")
+    online = beat.get("online") or {}
+    if not online.get("show"):
+        online["note"] = "Online left this line on the speaker."
+        beat["online"] = online
+        _remember(state, document)
+        return document
+    project_id = str(getattr(state, "id", "") or "preview")
+    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    made = generate_paper_cut(
+        online.get("subject") or "",
+        online.get("action") or "",
+        dest,
+        {
+            "story": document.get("story_online") or "",
+            "before": beat.get("before") or "",
+            "spoken": beat.get("text") or "",
+            "after": beat.get("after") or "",
+        },
+    )
+    if not made:
+        online["note"] = "Online did not return a picture. This line stays on the speaker."
+    else:
+        still = Path(made["still"])
+        flat = dest.parent / f"compare_{index}{still.suffix}"
+        flat.write_bytes(still.read_bytes())
+        online["media_path"] = str(flat)
+        online["move_path"] = made.get("move") or ""
+        online["still_model"] = made.get("model") or ""
+        online["move_model"] = made.get("move_model") or ""
+        online["note"] = ""
+    beat["online"] = online
+    _remember(state, document)
+    return document
+
+
+def apply_choices(state) -> dict:
+    """Place the online pictures the editor marked. A local pick stays a brief."""
+    document = _document(state)
+    ready = []
+    for beat in list(document.get("beats") or []):
+        choice = beat.get("choice") or {}
+        if choice.get("picture") != "online":
+            continue
+        online = beat.get("online") or {}
+        if not online.get("media_path"):
+            make_picture(state, int(beat.get("index") or 0))
+            document = _document(state)
+            beat = next(row for row in document.get("beats") or [] if row.get("index") == beat.get("index"))
+            online = beat.get("online") or {}
+        if not online.get("show") or not online.get("media_path"):
+            continue
+        ready.append({
+            "index": beat.get("index"),
+            "start": beat.get("start"),
+            "end": beat.get("end"),
+            "text": beat.get("text"),
+            "show": True,
+            "characters": online.get("subject") or "",
+            "action": online.get("action") or "",
+            "reason": online.get("reason") or "",
+            "media_path": online.get("media_path") or "",
+        })
+    graphics, count = _place_ready(state, ready, document)
+    state.graphics = graphics
+    return {"placed": count, "compare": _document(state)}
+
+
+def _place_ready(state, ready: list, document: dict):
+    """Put an online file that already exists onto the timeline. Do not draw a board."""
+    from app.services.overlay_styles import _RETIRED, _hits, _occupied
+    from app.services.shortform_pipeline import _graphic
+
+    graphics = list(getattr(state, "graphics", None) or [])
+    kept = [
+        graphic for graphic in graphics
+        if not (
+            getattr(graphic, "template_id", "") == "look_effect"
+            and (getattr(graphic, "parameters", None) or {}).get("effect") in {"paper_purple", *_RETIRED}
+        )
+    ]
+    spans = _occupied(kept)
+    placed = []
+    by_text = {row.get("text"): row for row in document.get("beats") or []}
+    for beat in ready:
+        if not beat.get("show") or not beat.get("media_path"):
+            continue
+        source = by_text.get(beat.get("text")) or {}
+        start = float(beat.get("start") or 0)
+        end = min(float(beat.get("end") or start), start + 3.2)
+        if end - start < 0.8:
+            end = start + 1.2
+        if _hits(start, end, spans):
+            continue
+        online = source.get("online") or {}
+        graphic = _graphic(
+            f"compare_{int(beat.get('index') or len(placed))}_{int(start * 100)}",
+            start,
+            end,
+            "look_effect",
+            beat.get("characters") or "picture",
+            {
+                "editorial_generated": True,
+                "effect": "paper_purple",
+                "look_overlay": True,
+                "subject": beat.get("characters") or "",
+                "characters": beat.get("characters") or "",
+                "action": beat.get("action") or "",
+                "media_path": beat.get("media_path") or "",
+                "media_url": "",
+                "move_path": online.get("move_path") or "",
+                "still_model": online.get("still_model") or "",
+                "move_model": online.get("move_model") or "",
+                "scene_start": round(start, 2),
+                "motion_curve": "ease_out",
+                "picture_plan": "story",
+            },
+        )
+        from pathlib import Path
+
+        project_id = str(getattr(state, "id", "") or "preview")
+        name = Path(beat["media_path"]).name
+        graphic.media_url = f"/api/media/{project_id}/asset/{name}"
+        graphic.parameters["media_url"] = graphic.media_url
+        graphic.media_type = "video" if online.get("move_path") else "image"
+        placed.append(graphic)
+        spans.append((start, end))
+    return kept + placed, len(placed)
+
+
+def _example_key(row: dict) -> tuple:
+    return (
+        row.get("story") or "",
+        row.get("before") or "",
+        row.get("spoken") or "",
+        row.get("after") or "",
+        row.get("section") or "",
+    )
+
+
+def teach(state) -> dict:
+    """Save the marked rows for the next talk. The caption text alone is not the key."""
+    from app.services.look_training import grounded, model_path
+
+    document = _document(state)
+    story_for = {
+        "local": document.get("story_local") or "",
+        "online": document.get("story_online") or "",
+    }
+    fresh = []
+    for beat in document.get("beats") or []:
+        choice = beat.get("choice") or {}
+        spoken = beat.get("text") or ""
+        for section in SECTIONS:
+            track = choice.get(section) or ""
+            if track not in TRACKS:
+                continue
+            reading = beat.get(track) or {}
+            subject = reading.get("subject") or ""
+            action = reading.get("action") or ""
+            if section != "story" and not grounded({"subject": subject, "action": action}, spoken):
+                continue
+            fresh.append({
+                "story": story_for.get(track) or reading.get("story") or "",
+                "before": beat.get("before") or "",
+                "spoken": beat.get("text") or "",
+                "after": beat.get("after") or "",
+                "subject": subject,
+                "action": action,
+                "reason": reading.get("reason") or "",
+                "section": section,
+                "chosen": track,
+                "picture": (reading.get("media_path") or "") if section == "picture" and track == "online" else "",
+            })
+    path = model_path("paper_cut")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    saved = {}
+    if path.is_file():
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    existing = [row for row in saved.get("examples") or [] if isinstance(row, dict)]
+    keys = {_example_key(row) for row in existing}
+    added = 0
+    for row in fresh:
+        key = _example_key(row)
+        if key in keys:
+            continue
+        existing.append(row)
+        keys.add(key)
+        added += 1
+    saved["examples"] = existing
+    saved.setdefault("look", "paper_cut")
+    saved["taught_at"] = datetime.now(timezone.utc).isoformat()
+    path.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"added": added, "examples": len(existing)}
