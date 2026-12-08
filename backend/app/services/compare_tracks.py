@@ -299,22 +299,70 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         online.get("subject") or online.get("words") or "",
         online.get("action") or "",
         dest,
-        {
-            "story": document.get("story_online") or "",
-            "before": beat.get("before") or "",
-            "spoken": beat.get("text") or "",
-            "after": beat.get("after") or "",
-        },
+        _picture_context(document, beat),
+        include_move=False,
     )
-    if not made:
-        online["note"] = "Online did not return a picture. This line stays on the speaker."
+    if not made or not made.get("still"):
+        online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
         still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
         online["media_path"] = str(still)
+        online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
         online["move_path"] = move
         online["move_url"] = move_url
         online["still_model"] = made.get("model") or ""
         online["move_model"] = made.get("move_model") or ""
+        online["prompt"] = made.get("prompt") or ""
+        online["note"] = ""
+    beat["online"] = online
+    _remember(state, document)
+    return document
+
+
+def _picture_context(document: dict, beat: dict) -> dict:
+    return {
+        "story": document.get("story_online") or "",
+        "before": beat.get("before") or "",
+        "spoken": beat.get("text") or "",
+        "after": beat.get("after") or "",
+    }
+
+
+def make_move(state, index: int) -> dict:
+    """Ask for the move after the graphic is already on the line."""
+    from app.core.config import settings
+    from app.services.look_models import _veo_move, paper_prompt
+
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That line is not in this comparison.")
+    online = dict(beat.get("online") or {})
+    if online.get("move_url"):
+        beat["online"] = online
+        _remember(state, document)
+        return document
+    if not online.get("media_path"):
+        online["note"] = "The graphic is not ready yet."
+        beat["online"] = online
+        _remember(state, document)
+        return document
+    project_id = str(getattr(state, "id", "") or "preview")
+    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    prompt = online.get("prompt") or paper_prompt(
+        online.get("subject") or "",
+        online.get("action") or "",
+        _picture_context(document, beat),
+    )
+    made = _veo_move(prompt, dest / "move.mp4")
+    if not made.get("path"):
+        online["note"] = made.get("error") or "The move did not come back, so this line keeps the graphic."
+    else:
+        _still = {"still": online["media_path"], "move": made["path"]}
+        _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+        online["move_path"] = move
+        online["move_url"] = move_url
+        online["move_model"] = made.get("model") or ""
         online["note"] = ""
     beat["online"] = online
     _remember(state, document)

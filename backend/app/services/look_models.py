@@ -146,7 +146,7 @@ def _under_test() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
 
 
-def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None) -> dict | None:
+def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None, include_move: bool = True) -> dict | None:
     """Write a still, then a move. No still means the speaker stays."""
     if _under_test():
         return None
@@ -154,30 +154,39 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     dest.mkdir(parents=True, exist_ok=True)
     prompt = paper_prompt(subject, action, context)
     references = style_reference_paths()
-    still = _gemini_still(prompt, dest / "still.png", references) or _flux_still(prompt, dest / "still.jpg")
+    still, still_note = _gemini_still(prompt, dest / "still.png", references)
     if not still:
-        return None
-    move = _veo_move(prompt, dest / "move.mp4")
+        still, flux_note = _flux_still(prompt, dest / "still.jpg")
+        still_note = " ".join(part for part in (still_note, flux_note) if part)
+    if not still:
+        return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
+    move = _veo_move(prompt, dest / "move.mp4") if include_move else {"path": "", "model": "", "error": ""}
     return {
         "still": still["path"],
         "model": still["model"],
-        "move": move["path"] if move else "",
-        "move_model": move["model"] if move else "",
+        "move": move.get("path") or "",
+        "move_model": move.get("model") or "",
+        "move_error": move.get("error") or "",
         "prompt": prompt,
     }
 
 
-def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | None:
+def _limit(exc: Exception) -> bool:
+    text = str(exc)
+    return "429" in text or "RESOURCE_EXHAUSTED" in text
+
+
+def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
     from app.services.media_providers.google_ai import GoogleAIProvider
 
     api_key = GoogleAIProvider().get_api_key()
     if not api_key:
-        return None
+        return None, "No picture key is set."
     try:
         from google import genai
         from google.genai import types
     except Exception:
-        return None
+        return None, "The first picture service is not available."
     client = genai.Client(api_key=api_key)
     contents = []
     for ref in list(references or [])[:3]:
@@ -189,6 +198,7 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | Non
         except Exception:
             continue
     contents.append(prompt)
+    limited = False
     for model in STILL_MODELS:
         try:
             response = client.models.generate_content(
@@ -199,7 +209,8 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | Non
                     image_config=types.ImageConfig(aspect_ratio="9:16"),
                 ),
             )
-        except Exception:
+        except Exception as exc:
+            limited = limited or _limit(exc)
             continue
         for part in getattr(response, "parts", None) or []:
             inline = getattr(part, "inline_data", None)
@@ -210,42 +221,44 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | Non
                 raw = base64.b64decode(raw)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(raw)
-            return {"path": str(output_path), "model": model}
-    return None
+            return {"path": str(output_path), "model": model}, ""
+    if limited:
+        return None, "The first picture service is over its limit."
+    return None, "The first picture service did not return a graphic."
 
 
-def _flux_still(prompt: str, output_path: Path) -> dict | None:
+def _flux_still(prompt: str, output_path: Path) -> tuple:
     try:
         import requests
     except Exception:
-        return None
+        return None, "The backup picture service is not available."
     encoded = requests.utils.quote(prompt)
     url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true"
     try:
-        response = requests.get(url, timeout=25)
+        response = requests.get(url, timeout=45)
     except Exception:
-        return None
+        return None, "The backup picture service took too long."
     if response.status_code != 200 or "image" not in response.headers.get("content-type", ""):
-        return None
+        return None, "The backup picture did not come back."
     if len(response.content) < 5000:
-        return None
+        return None, "The backup picture did not come back."
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(response.content)
-    return {"path": str(output_path), "model": FLUX_MODEL}
+    return {"path": str(output_path), "model": FLUX_MODEL}, ""
 
 
-def _veo_move(prompt: str, output_path: Path) -> dict | None:
+def _veo_move(prompt: str, output_path: Path) -> dict:
     from app.services.media_providers.google_ai import GoogleAIProvider
 
     api_key = GoogleAIProvider().get_api_key()
     if not api_key:
-        return None
+        return {"error": "No picture key is set, so this line keeps the graphic."}
     try:
         import time
         from google import genai
         from google.genai import types
     except Exception:
-        return None
+        return {"error": "The move service is not available, so this line keeps the graphic."}
     client = genai.Client(api_key=api_key)
     for model in MOVE_MODELS:
         try:
@@ -269,6 +282,8 @@ def _veo_move(prompt: str, output_path: Path) -> dict | None:
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(raw)
             return {"path": str(output_path), "model": model}
-        except Exception:
+        except Exception as exc:
+            if _limit(exc):
+                return {"error": "The move service is over its limit, so this line keeps the graphic."}
             continue
-    return None
+    return {"error": "The move did not come back, so this line keeps the graphic."}

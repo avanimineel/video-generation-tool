@@ -13,7 +13,9 @@ interface Reading {
   story?: string;
   note?: string;
   media_path?: string;
+  media_url?: string;
   move_path?: string;
+  move_url?: string;
   still_model?: string;
   move_model?: string;
 }
@@ -186,23 +188,64 @@ export function CompareTracks({
 
   if (!open) return null;
 
-  async function run(body: { action: 'build' | 'choose' | 'picture' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
+  function pictureNote(compare: { beats?: CompareBeat[] } | undefined, index?: number) {
+    const row = (compare?.beats || []).find((item) => item.index === index);
+    return row?.online;
+  }
+
+  async function run(body: { action: 'build' | 'choose' | 'picture' | 'move' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
     setWorking(label);
     setNote('');
     try {
       const result = await api.compareTracks(project.id, body);
       onSaved(result.project);
-      if (body.action === 'picture') {
-        const rows = ((result.compare as { beats?: CompareBeat[] }).beats) || [];
-        const row = rows.find((item) => item.index === body.index);
-        const made = row?.online || {};
-        if (made.note) setNote(made.note);
-        else if (made.move_path || made.media_path) setNote(made.move_path ? 'The picture and the move are ready. Mark Picture, then use them on this video.' : 'The picture is ready. The move did not come back, so this line keeps the still. Mark Picture, then use it on this video.');
+      if (body.action === 'picture' || body.action === 'move') {
+        const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
+        if (made?.note) setNote(made.note);
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the move are on this line. Mark Picture, then use them on this video.' : 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+        else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
       }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
       if (body.action === 'apply') setNote('Online pictures that already have a file are on this video. Make the picture on a marked line that does not have one yet.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The comparison could not be saved.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function makePicture(index: number, online: Reading) {
+    if (!online.subject && !online.action && !online.words) {
+      setEditing(index);
+      setNote('Type the characters or the action for this line, then make the picture.');
+      return;
+    }
+    setWorking(`picture-${index}`);
+    setNote('');
+    try {
+      const picture = await api.compareTracks(project.id, {
+        action: 'picture',
+        index,
+        subject: online.subject || '',
+        picture_action: online.action || '',
+        motion: online.motion || '',
+        words: online.words || '',
+      });
+      onSaved(picture.project);
+      const made = pictureNote(picture.compare as { beats?: CompareBeat[] }, index);
+      if (!made?.media_url) {
+        setNote(made?.note || 'The graphic did not come back. This line stays on the speaker.');
+        return;
+      }
+      setWorking(`move-${index}`);
+      setNote('The graphic is on this line. Asking for the move.');
+      const move = await api.compareTracks(project.id, { action: 'move', index });
+      onSaved(move.project);
+      const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
+      if (finished?.move_url) setNote('The graphic and the move are on this line. Mark Picture, then use them on this video.');
+      else setNote(finished?.note || 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
     } finally {
       setWorking('');
     }
@@ -370,25 +413,20 @@ export function CompareTracks({
                   <button
                     type="button"
                     disabled={working !== ''}
-                    onClick={() => {
-                      if (!online.subject && !online.action && !online.words) {
-                        setEditing(beat.index);
-                        setNote('Type the characters or the action for this line, then make the picture.');
-                        return;
-                      }
-                      void run({
-                        action: 'picture',
-                        index: beat.index,
-                        subject: online.subject || '',
-                        picture_action: online.action || '',
-                        motion: online.motion || '',
-                        words: online.words || '',
-                      }, `picture-${beat.index}`);
-                    }}
+                    onClick={() => { void makePicture(beat.index, online); }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {working === `picture-${beat.index}` ? 'Making the picture and the move…' : 'Make the picture and the move'}
+                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the move…' : 'Make the picture and the move'}
                   </button>
+                  {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.media_url || online.move_url || online.note) && (
+                    <div className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-2">
+                      {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
+                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking for the move.</p>}
+                      {online.media_url && <img src={online.media_url} alt="" className="h-40 w-auto rounded border border-neutral-200 bg-white" />}
+                      {online.move_url && <video src={online.move_url} className="h-40 w-auto rounded border border-neutral-200 bg-white" muted playsInline loop autoPlay />}
+                      {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
+                    </div>
+                  )}
                   {openRow && versionBeat && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <label className="text-[11px] text-neutral-600">Characters

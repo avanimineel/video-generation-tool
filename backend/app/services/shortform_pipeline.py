@@ -743,7 +743,7 @@ def place_storyline(graphics, document: dict, state=None):
         from app.core.config import settings
         dest = settings.projects_dir / project_id / "assets" / f"paper_{index}"
         made = generate_paper_cut(subject, action, dest)
-        if not made:
+        if not made or not made.get("still"):
             continue
         from app.services.compare_tracks import _publish_pair
         flat, move_path, move_url = _publish_pair(made, dest.parent, f"paper_{index}", project_id)

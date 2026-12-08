@@ -50,7 +50,7 @@ def _plans():
     return plan
 
 
-def _paper_file(subject, action, dest, context=None):
+def _paper_file(subject, action, dest, context=None, include_move=True):
     from pathlib import Path
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -156,6 +156,50 @@ def test_an_edited_speaker_line_makes_a_picture(monkeypatch, tmp_path):
     assert story["characters"] == "seat"
     assert story["show"] is True
     assert story["kind"] == "picture"
+
+
+def test_a_missing_graphic_is_told_on_the_line(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "The first picture service is over its limit."})
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("busy")
+    build_compare(state)
+    made = make_picture(state, 0)
+    online = made["beats"][0]["online"]
+    assert online["media_path"] == ""
+    assert "limit" in online["note"]
+
+
+def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+
+    def still_only(subject, action, dest, context=None, include_move=True):
+        made = _paper_file(subject, action, dest, context)
+        made["move"] = ""
+        made["move_model"] = ""
+        return made
+
+    def veo(_prompt, path):
+        from pathlib import Path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(b"video")
+        return {"path": str(path), "model": "veo-3.1-generate-preview"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
+    monkeypatch.setattr("app.services.look_models._veo_move", veo)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("order")
+    build_compare(state)
+    picture = make_picture(state, 0)
+    online = picture["beats"][0]["online"]
+    assert online["media_url"].endswith("compare_0.png")
+    assert online["move_url"] == ""
+    moved = make_move(state, 0)
+    assert moved["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
 
 
 def test_a_browser_save_keeps_the_comparison():
