@@ -53,7 +53,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-neutral-900/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-start justify-center bg-neutral-900/40 p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-labelledby="studio-keys-title"

@@ -170,17 +170,6 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           </button>
         </div>
 
-        {onOpenKeys && (
-          <button
-            onClick={onOpenKeys}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-neutral-800 hover:bg-neutral-50 border border-neutral-200 shadow-2xs transition shrink-0"
-            title="Studio keys. Every project uses these."
-          >
-            <Key className="h-3.5 w-3.5 text-neutral-700" />
-            <span>Keys</span>
-          </button>
-        )}
-
         {/* Project Name Editable Field */}
         <div className="flex items-center gap-2 ml-1 min-w-0">
           {isEditingName ? (
@@ -280,6 +269,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       {/* Right: Create · tools · Resolve · Export (secondary chrome quieter than Export) */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <div className="flex items-center gap-1">
+          {onOpenKeys && (
+            <button
+              onClick={onOpenKeys}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-neutral-900 hover:bg-neutral-50 border border-neutral-900 shadow-2xs transition shrink-0"
+              title="Add Gemini keys. Every project uses these."
+            >
+              <Key className="h-3.5 w-3.5" />
+              <span>Keys</span>
+            </button>
+          )}
           {onOpenStudio && (
             <button
               onClick={onOpenStudio}

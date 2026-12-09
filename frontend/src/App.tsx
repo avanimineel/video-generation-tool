@@ -1576,7 +1576,7 @@ export const App: React.FC = () => {
         onClose={() => setOverlayChooserOpen(false)}
         onStart={(styles, note, plan) => { void startWithOverlays(styles, note, plan); }}
       />
-      {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} />}
+      {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} onOpenKeys={() => setStudioKeysOpen(true)} />}
 
       {/* 8. Human-in-the-Loop AI Feedback & Training Data Modal */}
       <EditorialFeedbackModal

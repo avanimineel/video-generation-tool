@@ -22,7 +22,7 @@ Answer these before editing a component:
 4. Where is that job's home already? Put the control there.
 5. What must it not sit next to?
 
-A studio account (a Gemini key, a Pexels key, a Pixabay key) belongs on the top bar, in **Keys**. It does not belong on a saved story, a spoken line, or Compare. A story action (delete a story, delete a picture) belongs on that story.
+A studio account (a Gemini key, a Pexels key, a Pixabay key) belongs in **Keys**. The button sits on the right of the top bar, before Studio, where the bar cannot clip it. It does not belong on a saved story, a spoken line, or Compare. A story action (delete a story, delete a picture) belongs on that story. The film screen may open that same Keys box. It does not grow a second form.
 
 ## Then the screen
 
