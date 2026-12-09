@@ -305,7 +305,7 @@ export function CompareTracks({
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-neutral-200">
           <div>
             <h2 className="text-base font-semibold">Compare</h2>
-            <p className="text-xs text-neutral-500 mt-1 max-w-xl">Choose look reads both. Mark Story, Picture, or Move, then use that row on this video or save it for the next one. A picture is made one line at a time.</p>
+            <p className="text-xs text-neutral-500 mt-1 max-w-xl">On this computer names the words in the sentence. It does not draw. Online draws the graphic, then the move, one line at a time.</p>
           </div>
           <div className="flex items-center gap-2">
             <button type="button" disabled={busy || working !== ''} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">

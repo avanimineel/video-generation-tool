@@ -176,6 +176,11 @@ def _limit(exc: Exception) -> bool:
     return "429" in text or "RESOURCE_EXHAUSTED" in text
 
 
+def _missing(exc: Exception) -> bool:
+    text = str(exc)
+    return "404" in text or "NOT_FOUND" in text or "not found" in text.lower()
+
+
 def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
     from app.services.media_providers.google_ai import GoogleAIProvider
 
@@ -223,8 +228,8 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
             output_path.write_bytes(raw)
             return {"path": str(output_path), "model": model}, ""
     if limited:
-        return None, "The first picture service is over its limit."
-    return None, "The first picture service did not return a graphic."
+        return None, "The online picture service is over its limit."
+    return None, "The online picture service did not return a graphic."
 
 
 def _flux_still(prompt: str, output_path: Path) -> tuple:
@@ -238,6 +243,10 @@ def _flux_still(prompt: str, output_path: Path) -> tuple:
         response = requests.get(url, timeout=45)
     except Exception:
         return None, "The backup picture service took too long."
+    if response.status_code in {402, 403}:
+        return None, "The backup picture service is not accepting pictures."
+    if response.status_code == 503:
+        return None, "The backup picture service is not available."
     if response.status_code != 200 or "image" not in response.headers.get("content-type", ""):
         return None, "The backup picture did not come back."
     if len(response.content) < 5000:
@@ -285,5 +294,7 @@ def _veo_move(prompt: str, output_path: Path) -> dict:
         except Exception as exc:
             if _limit(exc):
                 return {"error": "The move service is over its limit, so this line keeps the graphic."}
+            if _missing(exc):
+                return {"error": "The move model is not available on this key, so this line keeps the graphic."}
             continue
     return {"error": "The move did not come back, so this line keeps the graphic."}

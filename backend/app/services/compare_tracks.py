@@ -306,17 +306,55 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
         still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
-        online["media_path"] = str(still)
-        online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
-        online["move_path"] = move
-        online["move_url"] = move_url
-        online["still_model"] = made.get("model") or ""
-        online["move_model"] = made.get("move_model") or ""
-        online["prompt"] = made.get("prompt") or ""
-        online["note"] = ""
+        if _same_graphic(still):
+            still.unlink(missing_ok=True)
+            online["media_path"] = ""
+            online["media_url"] = ""
+            online["move_path"] = ""
+            online["move_url"] = ""
+            online["note"] = "The online picture service is over its limit. The backup returned the same graphic as another line, so this line stays on the speaker."
+        else:
+            online["media_path"] = str(still)
+            online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
+            online["move_path"] = move
+            online["move_url"] = move_url
+            online["still_model"] = made.get("model") or ""
+            online["move_model"] = made.get("move_model") or ""
+            online["prompt"] = made.get("prompt") or ""
+            online["note"] = ""
     beat["online"] = online
     _remember(state, document)
     return document
+
+
+def _same_graphic(path) -> bool:
+    """A backup that repeats another line is not a picture of this line."""
+    from pathlib import Path
+
+    from PIL import Image
+
+    path = Path(path)
+    if not path.is_file():
+        return False
+
+    def mark(file):
+        image = Image.open(file).convert("L").resize((16, 16))
+        raw = image.tobytes()
+        average = sum(raw) / len(raw)
+        return bytes(1 if pixel > average else 0 for pixel in raw)
+
+    this = mark(path)
+    for other in path.parent.glob("compare_*"):
+        if not other.is_file() or other.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            continue
+        if other.resolve() == path.resolve():
+            continue
+        try:
+            if mark(other) == this:
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _picture_context(document: dict, beat: dict) -> dict:

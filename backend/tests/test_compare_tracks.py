@@ -202,6 +202,22 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     assert moved["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
 
 
+def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("repeat")
+    build_compare(state)
+    first = make_picture(state, 0)
+    assert first["beats"][0]["online"]["media_url"].endswith("compare_0.png")
+    second = make_picture(state, 1, {"subject": "room", "action": "walk"})
+    online = second["beats"][1]["online"]
+    assert online["media_url"] == ""
+    assert "same graphic" in online["note"]
+
+
 def test_a_browser_save_keeps_the_comparison():
     from app.services.shortform_pipeline import carry_storyline
     kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})
