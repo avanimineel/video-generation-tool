@@ -276,6 +276,20 @@ def test_each_save_and_retry_keeps_its_own_story_until_one_is_applied(monkeypatc
     assert state.graphics[-1].parameters["still_model"] == "gemini-3.1-flash-image"
 
 
+def test_deleting_one_story_leaves_the_others():
+    from app.services.shortform_pipeline import drop_story, store_story
+    state = SimpleNamespace(graphics=[], settings=SimpleNamespace(picture_plan="story"), ai_ingestion={})
+    beats = [{"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."}]
+    first, _count = store_story(state, "A door.", "The greeting stays.", beats, False)
+    second, _count = store_story(state, "A window.", "The greeting stays.", beats, False, "Window")
+    kept = drop_story(state, first["versions"][0]["id"])
+    assert [item["name"] for item in kept["versions"]] == ["Window"]
+    assert kept["active"] == second["versions"][1]["id"]
+    empty = drop_story(state, kept["active"])
+    assert empty["versions"] == []
+    assert empty["story"] == ""
+
+
 def test_an_edited_story_replaces_the_paper_board(monkeypatch):
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     from app.services.shortform_pipeline import place_storyline, storyline_document

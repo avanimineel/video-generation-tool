@@ -669,6 +669,37 @@ def store_story(state, story: str, why: str, beats: list, apply_pictures: bool =
     return full, count
 
 
+def drop_story(state, version_id: str) -> dict:
+    """Remove one saved story. The other stories stay. Pictures already made stay until they are deleted."""
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    versions = _versions_from(previous)
+    kept = [item for item in versions if item.get("id") != version_id]
+    if len(kept) == len(versions):
+        raise ValueError("That story is not on this project.")
+    applied = _applied_id(previous, versions)
+    if applied == version_id:
+        applied = ""
+    if not kept:
+        empty = {
+            "plan": (previous or {}).get("plan") or "story",
+            "story": "",
+            "why": "",
+            "beats": [],
+            "name": "",
+            "active": "",
+            "applied": "",
+            "versions": [],
+        }
+        remember_storyline(state, empty)
+        return empty
+    active = str((previous or {}).get("active") or "")
+    if active not in {item.get("id") for item in kept}:
+        active = kept[0]["id"]
+    full = _mirror_story(kept, active, applied)
+    remember_storyline(state, full)
+    return full
+
+
 def focus_story(state, version_id: str, apply_pictures: bool = False):
     """Open a saved plan, or put that plan's pictures on the video."""
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None

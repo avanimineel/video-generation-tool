@@ -218,6 +218,39 @@ def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
     assert "same graphic" in online["note"]
 
 
+def test_a_picture_or_a_move_can_be_deleted_on_its_own(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from pathlib import Path
+
+    from app.services.compare_tracks import build_compare, drop_media, make_picture
+
+    state = _state("drop")
+    build_compare(state)
+    made = make_picture(state, 0)
+    online = made["beats"][0]["online"]
+    still = Path(online["media_path"])
+    move = Path(online["move_path"])
+    state.graphics.append(SimpleNamespace(
+        id="card",
+        template_id="look_effect",
+        media_url=online["media_url"],
+        parameters={"media_url": online["media_url"], "media_path": online["media_path"], "move_url": online["move_url"], "move_path": online["move_path"]},
+    ))
+    dropped = drop_media(state, 0, "online", "picture")
+    assert dropped["beats"][0]["online"]["media_url"] == ""
+    assert dropped["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
+    assert not still.is_file()
+    assert move.is_file()
+    assert state.graphics[-1].parameters["media_url"] == ""
+    assert state.graphics[-1].parameters["move_url"].endswith("compare_0.mp4")
+    cleared = drop_media(state, 0, "online", "move")
+    assert cleared["beats"][0]["online"]["move_url"] == ""
+    assert not move.is_file()
+    assert all(getattr(graphic, "id", "") != "card" for graphic in state.graphics)
+
+
 def test_a_browser_save_keeps_the_comparison():
     from app.services.shortform_pipeline import carry_storyline
     kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})

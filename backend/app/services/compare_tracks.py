@@ -366,6 +366,85 @@ def _picture_context(document: dict, beat: dict) -> dict:
     }
 
 
+def drop_media(state, index: int, track: str, kind: str) -> dict:
+    """Remove one saved picture or video. The other files on the line stay."""
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    track = str(track or "").strip().lower()
+    kind = str(kind or "").strip().lower()
+    if track not in TRACKS:
+        raise ValueError("Choose on this computer, or online.")
+    if kind not in {"picture", "move"}:
+        raise ValueError("Choose the picture or the move.")
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That line is not in this comparison.")
+    reading = dict(beat.get(track) or {})
+    path_key, url_key = ("media_path", "media_url") if kind == "picture" else ("move_path", "move_url")
+    path = str(reading.get(path_key) or "")
+    url = str(reading.get(url_key) or "")
+    reading[path_key] = ""
+    reading[url_key] = ""
+    if kind == "picture":
+        reading["still_model"] = ""
+    else:
+        reading["move_model"] = ""
+    if reading.get("note") and track == "online":
+        reading["note"] = ""
+    beat[track] = reading
+    _unlink_asset(state, path, settings)
+    folder = settings.projects_dir / str(getattr(state, "id", "") or "") / "assets" / f"compare_{index}"
+    if kind == "picture":
+        for extra in folder.glob("still.*"):
+            _unlink_asset(state, str(extra), settings)
+    else:
+        _unlink_asset(state, str(folder / "move.mp4"), settings)
+    _drop_placed(state, url, path, kind)
+    _remember(state, document)
+    return document
+
+
+def _unlink_asset(state, path: str, settings) -> None:
+    from pathlib import Path
+
+    file = Path(path)
+    if not path or not file.is_file():
+        return
+    root = (settings.projects_dir / str(getattr(state, "id", "") or "") / "assets").resolve()
+    try:
+        file.resolve().relative_to(root)
+    except ValueError:
+        return
+    file.unlink()
+
+
+def _drop_placed(state, url: str, path: str, kind: str) -> None:
+    kept = []
+    for graphic in list(getattr(state, "graphics", None) or []):
+        params = dict(getattr(graphic, "parameters", None) or {})
+        picture = {params.get("media_url"), params.get("media_path"), getattr(graphic, "media_url", "")}
+        move = {params.get("move_url"), params.get("move_path")}
+        matches = (url and url in (picture if kind == "picture" else move)) or (path and path in (picture if kind == "picture" else move))
+        if not matches:
+            kept.append(graphic)
+            continue
+        if kind == "picture":
+            params["media_path"] = ""
+            params["media_url"] = ""
+            if getattr(graphic, "media_url", "") == url:
+                graphic.media_url = ""
+        else:
+            params["move_path"] = ""
+            params["move_url"] = ""
+        graphic.parameters = params
+        if params.get("media_url") or params.get("media_path") or params.get("move_url") or params.get("move_path") or getattr(graphic, "media_url", ""):
+            kept.append(graphic)
+    state.graphics = kept
+
+
 def make_move(state, index: int) -> dict:
     """Ask for the move after the graphic is already on the line."""
     from app.core.config import settings

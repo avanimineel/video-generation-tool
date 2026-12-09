@@ -144,6 +144,8 @@ export function CompareTracks({
   const [working, setWorking] = useState('');
   const [note, setNote] = useState('');
   const [confirmRetry, setConfirmRetry] = useState(false);
+  const [confirmStory, setConfirmStory] = useState('');
+  const [geminiKeys, setGeminiKeys] = useState('');
   const [editing, setEditing] = useState<number | null>(null);
   const started = useRef(false);
   const saved = project.ai_ingestion?.storyline;
@@ -193,7 +195,7 @@ export function CompareTracks({
     return row?.online;
   }
 
-  async function run(body: { action: 'build' | 'choose' | 'picture' | 'move' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
+  async function run(body: { action: 'build' | 'choose' | 'picture' | 'move' | 'delete' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
     setWorking(label);
     setNote('');
     try {
@@ -284,6 +286,51 @@ export function CompareTracks({
     }
   }
 
+  async function removeStory(id: string) {
+    setWorking('delete-story');
+    setNote('');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'delete', version_id: id });
+      onSaved({ ...updated, video_url: project.video_url });
+      setConfirmStory('');
+      const savedStory = updated.ai_ingestion?.storyline;
+      const next = versionsOf(savedStory).find((version) => version.id === savedStory?.active) || versionsOf(savedStory)[0];
+      if (next) chooseVersion(next);
+      else {
+        setSelectedId('');
+        setStory('');
+        setWhy('');
+        setName('');
+        setStoryBeats([]);
+      }
+      setNote('That story was deleted. Pictures already made stay until you delete them on the line.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The story could not be deleted.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function saveGeminiKeys() {
+    const lines = geminiKeys.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (!lines.length) {
+      setNote('Paste one Gemini key on each line, then save.');
+      return;
+    }
+    setWorking('keys');
+    setNote('');
+    try {
+      const saved = await api.saveProviderKeys({ gemini_api_key: lines.join('\n') });
+      if (!saved) throw new Error('The keys could not be saved.');
+      setGeminiKeys('');
+      setNote(lines.length > 1 ? `${lines.length} Gemini keys are saved. The next key is used when one is over its limit.` : 'The Gemini key is saved. Add another line when you have a second key.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The keys could not be saved.');
+    } finally {
+      setWorking('');
+    }
+  }
+
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
@@ -315,17 +362,35 @@ export function CompareTracks({
           </div>
         </div>
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <aside className="md:w-52 shrink-0 border-b md:border-b-0 md:border-r border-neutral-200 overflow-y-auto px-3 py-3 space-y-1.5">
-            <p className="px-1 text-[11px] font-semibold text-neutral-500">Saved stories</p>
-            {versions.length === 0 && <p className="px-1 py-2 text-xs text-neutral-500">The first reading is saved when both finish.</p>}
-            {versions.map((version) => (
-              <button key={version.id} type="button" onClick={() => chooseVersion(version)} className={`w-full rounded-lg border px-2.5 py-2 text-left ${version.id === selected?.id ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
-                <span className="block text-xs font-semibold text-neutral-900">{version.name || 'Story'}</span>
-                {version.saved_at && <span className="mt-0.5 block text-[10px] text-neutral-500">{savedWhen(version.saved_at)}</span>}
-                {version.id === appliedId && <span className="mt-1 inline-block rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">On the video</span>}
-                {version.id === activeId && version.id !== appliedId && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
-              </button>
-            ))}
+          <aside className="md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-neutral-200 overflow-y-auto px-3 py-3 space-y-3">
+            <div className="space-y-1.5">
+              <p className="px-1 text-[11px] font-semibold text-neutral-500">Saved stories</p>
+              {versions.length === 0 && <p className="px-1 py-2 text-xs text-neutral-500">The first reading is saved when both finish.</p>}
+              {versions.map((version) => (
+                <div key={version.id} className={`rounded-lg border px-2.5 py-2 ${version.id === selected?.id ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white'}`}>
+                  <button type="button" onClick={() => chooseVersion(version)} className="w-full text-left">
+                    <span className="block text-xs font-semibold text-neutral-900">{version.name || 'Story'}</span>
+                    {version.saved_at && <span className="mt-0.5 block text-[10px] text-neutral-500">{savedWhen(version.saved_at)}</span>}
+                    {version.id === appliedId && <span className="mt-1 inline-block rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">On the video</span>}
+                    {version.id === activeId && version.id !== appliedId && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
+                  </button>
+                  {confirmStory === version.id ? (
+                    <div className="mt-1.5 flex gap-1">
+                      <button type="button" disabled={working !== ''} onClick={() => { void removeStory(version.id); }} className="rounded border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-50">Delete</button>
+                      <button type="button" onClick={() => setConfirmStory('')} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold">Cancel</button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => setConfirmStory(version.id)} className="mt-1.5 text-[10px] font-semibold text-neutral-600 underline">Delete</button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1 border-t border-neutral-200 pt-3">
+              <p className="px-1 text-[11px] font-semibold text-neutral-500">Google Gemini API keys</p>
+              <textarea value={geminiKeys} onChange={(event) => setGeminiKeys(event.target.value)} rows={3} placeholder="One key per line. The next key is used when one is over its limit." className="w-full rounded-md border border-neutral-300 px-2 py-1 text-[10px] font-mono" />
+              <button type="button" disabled={working !== ''} onClick={() => { void saveGeminiKeys(); }} className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-[10px] font-semibold hover:bg-neutral-50 disabled:opacity-50">{working === 'keys' ? 'Saving…' : 'Save keys'}</button>
+              <p className="px-1 text-[10px] text-neutral-500">The Cursor key already saved with the studio is tried after these keys.</p>
+            </div>
           </aside>
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
             {confirmRetry && (
@@ -418,12 +483,28 @@ export function CompareTracks({
                   >
                     {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the move…' : 'Make the picture and the move'}
                   </button>
-                  {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.media_url || online.move_url || online.note) && (
-                    <div className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    {([
+                      ['local', 'picture', 'Picture on this computer', beat.local?.media_url || ''],
+                      ['online', 'picture', 'Picture online', online.media_url || ''],
+                      ['local', 'move', 'Video on this computer', beat.local?.move_url || ''],
+                      ['online', 'move', 'Video online', online.move_url || ''],
+                    ] as const).map(([track, kind, label, url]) => (
+                      <div key={`${track}-${kind}`} className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-semibold text-neutral-600">{label}</span>
+                          <button type="button" disabled={working !== '' || !url} onClick={() => { void run({ action: 'delete', index: beat.index, track, section: kind }, `delete-${track}-${kind}-${beat.index}`); }} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-40">{working === `delete-${track}-${kind}-${beat.index}` ? 'Deleting…' : 'Delete'}</button>
+                        </div>
+                        {url && kind === 'picture' && <img src={url} alt="" className="h-24 w-auto rounded border border-neutral-200 bg-white" />}
+                        {url && kind === 'move' && <video src={url} className="h-24 w-auto rounded border border-neutral-200 bg-white" muted playsInline controls />}
+                        {!url && <p className="text-[10px] text-neutral-400">None yet</p>}
+                      </div>
+                    ))}
+                  </div>
+                  {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.note) && (
+                    <div className="rounded-md border border-neutral-200 bg-white p-2">
                       {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
                       {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking for the move.</p>}
-                      {online.media_url && <img src={online.media_url} alt="" className="h-40 w-auto rounded border border-neutral-200 bg-white" />}
-                      {online.move_url && <video src={online.move_url} className="h-40 w-auto rounded border border-neutral-200 bg-white" muted playsInline loop autoPlay />}
                       {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
                     </div>
                   )}
