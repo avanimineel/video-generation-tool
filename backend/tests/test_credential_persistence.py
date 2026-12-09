@@ -56,6 +56,12 @@ def test_corrupt_store_is_not_silently_overwritten(vault):
     assert vault.read_text()=='{broken'
 
 
+def test_picture_keys_are_tried_in_order(vault):
+    config.save_gemini_keys(['first-real-secret', 'second-real-secret', 'first-real-secret'])
+    config.save_env_key('GOOGLE_API_KEY', 'alias-real-secret')
+    assert config.provider_keys() == ['first-real-secret', 'alias-real-secret', 'second-real-secret']
+
+
 def test_google_alias_and_provider_share_lookup(vault):
     from app.services.media_providers.google_ai import GoogleAIProvider
     config.save_env_key('GOOGLE_API_KEY','alias-real-secret')

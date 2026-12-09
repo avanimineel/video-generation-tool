@@ -14,7 +14,7 @@ import threading
 import fcntl
 from contextlib import contextmanager
 
-CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY'}
+CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEYS', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY'}
 CREDENTIAL_FILE = Path(os.getenv('COMPANION_CREDENTIAL_FILE', str(BASE_DIR / '.private' / 'credentials.json')))
 _CONFIG_LOCK = threading.RLock()
 
@@ -92,6 +92,52 @@ def get_provider_key(name):
     reload_env()
     names = ('GEMINI_API_KEY', 'GOOGLE_API_KEY') if name == 'GEMINI_API_KEY' else (name,)
     return next((os.getenv(k, '').strip() for k in names if usable_key(os.getenv(k))), '')
+
+def split_keys(value):
+    parts = []
+    for chunk in str(value or '').replace(';', '\n').replace(',', '\n').splitlines():
+        key = chunk.strip()
+        if key:
+            parts.append(key)
+    return parts
+
+def provider_keys(name='GEMINI_API_KEY'):
+    """Picture keys in the order they are tried. A later key is used when an earlier one is over its limit."""
+    reload_env()
+    found = []
+
+    def add(value):
+        value = (value or '').strip()
+        if usable_key(value) and value not in found:
+            found.append(value)
+
+    if name == 'GEMINI_API_KEY':
+        add(os.getenv('GEMINI_API_KEY'))
+        add(os.getenv('GOOGLE_API_KEY'))
+        for key in split_keys(os.getenv('GEMINI_API_KEYS')):
+            add(key)
+        for index in range(2, 9):
+            add(os.getenv(f'GEMINI_API_KEY_{index}'))
+        return found
+    add(os.getenv(name))
+    return found
+
+def save_gemini_keys(keys):
+    """Keep the first key as the primary key and the rest for the next try."""
+    cleaned = []
+    for key in keys:
+        key = str(key or '').strip()
+        if not key:
+            continue
+        if not usable_key(key):
+            raise ValueError('A placeholder or test API key cannot replace saved credentials. Enter a real provider key.')
+        if key not in cleaned:
+            cleaned.append(key)
+    if not cleaned:
+        return
+    save_env_key('GEMINI_API_KEY', cleaned[0])
+    if len(cleaned) > 1:
+        save_env_key('GEMINI_API_KEYS', ','.join(cleaned[1:]))
 
 def save_env_key(key: str, value: str):
     key, value = key.strip(), value.strip()

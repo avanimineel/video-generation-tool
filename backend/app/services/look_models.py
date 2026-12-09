@@ -181,18 +181,29 @@ def _missing(exc: Exception) -> bool:
     return "404" in text or "NOT_FOUND" in text or "not found" in text.lower()
 
 
-def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
-    from app.services.media_providers.google_ai import GoogleAIProvider
+def _google_keys() -> list:
+    from app.core.config import provider_keys
 
-    api_key = GoogleAIProvider().get_api_key()
-    if not api_key:
+    return provider_keys("GEMINI_API_KEY")
+
+
+def _write_still(output_path: Path, raw) -> dict:
+    if isinstance(raw, str):
+        raw = base64.b64decode(raw)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(raw)
+    return {"path": str(output_path)}
+
+
+def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
+    keys = _google_keys()
+    if not keys:
         return None, "No picture key is set."
     try:
         from google import genai
         from google.genai import types
     except Exception:
-        return None, "The first picture service is not available."
-    client = genai.Client(api_key=api_key)
+        return None, "The online picture service is not available."
     contents = []
     for ref in list(references or [])[:3]:
         file = Path(ref)
@@ -204,32 +215,36 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
             continue
     contents.append(prompt)
     limited = False
-    for model in STILL_MODELS:
-        try:
-            response = client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_modalities=["image"],
-                    image_config=types.ImageConfig(aspect_ratio="9:16"),
-                ),
-            )
-        except Exception as exc:
-            limited = limited or _limit(exc)
-            continue
-        for part in getattr(response, "parts", None) or []:
-            inline = getattr(part, "inline_data", None)
-            if not inline or not inline.data:
+    for api_key in keys:
+        client = genai.Client(api_key=api_key)
+        for model in STILL_MODELS:
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["image"],
+                        image_config=types.ImageConfig(aspect_ratio="9:16"),
+                    ),
+                )
+            except Exception as exc:
+                if _limit(exc):
+                    limited = True
+                    break
                 continue
-            raw = inline.data
-            if isinstance(raw, str):
-                raw = base64.b64decode(raw)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(raw)
-            return {"path": str(output_path), "model": model}, ""
+            for part in getattr(response, "parts", None) or []:
+                inline = getattr(part, "inline_data", None)
+                if not inline or not inline.data:
+                    continue
+                made = _write_still(output_path, inline.data)
+                made["model"] = model
+                return made, ""
+    cursor = _cursor_still(prompt, output_path)
+    if cursor:
+        return cursor, ""
     if limited:
-        return None, "The online picture service is over its limit."
-    return None, "The online picture service did not return a graphic."
+        return None, "The online picture service is over its limit. The next saved key was tried, then Cursor."
+    return None, "The online picture service did not return a graphic. Cursor was tried after the saved keys."
 
 
 def _flux_still(prompt: str, output_path: Path) -> tuple:
@@ -256,11 +271,74 @@ def _flux_still(prompt: str, output_path: Path) -> tuple:
     return {"path": str(output_path), "model": FLUX_MODEL}, ""
 
 
-def _veo_move(prompt: str, output_path: Path) -> dict:
-    from app.services.media_providers.google_ai import GoogleAIProvider
+def _cursor_key() -> str:
+    from app.core.config import reload_env
 
-    api_key = GoogleAIProvider().get_api_key()
-    if not api_key:
+    reload_env()
+    return os.getenv("CURSOR_API_KEY", "").strip()
+
+
+def _cursor_still(prompt: str, output_path: Path) -> dict | None:
+    """Ask the configured Cursor model after the Gemini keys. A text reply is not a graphic."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    key = _cursor_key()
+    if len(key) < 8:
+        return None
+    model = os.getenv("CURSOR_MODEL", "composer-2.5").strip() or "composer-2.5"
+    try:
+        import tempfile
+        import threading
+        from cursor_sdk import Agent, AgentOptions, LocalAgentOptions
+    except Exception:
+        return None
+    with tempfile.TemporaryDirectory(prefix="cursor-still-") as folder:
+        options = AgentOptions(api_key=key, model=model, tools=[], local=LocalAgentOptions(cwd=folder))
+        holder = {}
+
+        def run():
+            try:
+                holder["result"] = Agent.prompt(
+                    "Reply with one PNG as base64 only, no words. Cream paper cutout. " + prompt[:800],
+                    options,
+                )
+            except Exception as exc:
+                holder["error"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(25)
+        if holder.get("error") or thread.is_alive():
+            return None
+        result = holder.get("result")
+        if getattr(result, "status", None) != "finished":
+            return None
+        text = str(getattr(result, "result", "") or "")
+    raw = _png_from_text(text)
+    if not raw:
+        return None
+    made = _write_still(output_path, raw)
+    made["model"] = model
+    return made
+
+
+def _png_from_text(text: str) -> bytes | None:
+    import re
+    match = re.search(r"(iVBORw0KGgo[A-Za-z0-9+/=\s]{80,})", text or "")
+    if not match:
+        return None
+    try:
+        raw = base64.b64decode("".join(match.group(1).split()))
+    except Exception:
+        return None
+    if raw.startswith(b"\x89PNG") and len(raw) > 32:
+        return raw
+    return None
+
+
+def _veo_move(prompt: str, output_path: Path) -> dict:
+    keys = _google_keys()
+    if not keys:
         return {"error": "No picture key is set, so this line keeps the graphic."}
     try:
         import time
@@ -268,33 +346,44 @@ def _veo_move(prompt: str, output_path: Path) -> dict:
         from google.genai import types
     except Exception:
         return {"error": "The move service is not available, so this line keeps the graphic."}
-    client = genai.Client(api_key=api_key)
-    for model in MOVE_MODELS:
-        try:
-            operation = client.models.generate_videos(
-                model=model,
-                source=types.GenerateVideosSource(prompt=prompt),
-                config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
-            )
-            polls = 0
-            while not operation.done and polls < 20:
-                time.sleep(4)
-                operation = client.operations.get(operation)
-                polls += 1
-            videos = getattr(getattr(operation, "response", None), "generated_videos", None) or []
-            if not operation.done or not videos:
+    limited = False
+    missing = False
+    for api_key in keys:
+        client = genai.Client(api_key=api_key)
+        for model in MOVE_MODELS:
+            try:
+                operation = client.models.generate_videos(
+                    model=model,
+                    source=types.GenerateVideosSource(prompt=prompt),
+                    config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
+                )
+                polls = 0
+                while not operation.done and polls < 20:
+                    time.sleep(4)
+                    operation = client.operations.get(operation)
+                    polls += 1
+                videos = getattr(getattr(operation, "response", None), "generated_videos", None) or []
+                if not operation.done or not videos:
+                    continue
+                video_obj = videos[0].video
+                raw = getattr(video_obj, "video_bytes", None) or client.files.download(file=video_obj.uri)
+                if not raw:
+                    continue
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_bytes(raw)
+                return {"path": str(output_path), "model": model}
+            except Exception as exc:
+                if _limit(exc):
+                    limited = True
+                    break
+                if _missing(exc):
+                    missing = True
+                    continue
                 continue
-            video_obj = videos[0].video
-            raw = getattr(video_obj, "video_bytes", None) or client.files.download(file=video_obj.uri)
-            if not raw:
-                continue
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(raw)
-            return {"path": str(output_path), "model": model}
-        except Exception as exc:
-            if _limit(exc):
-                return {"error": "The move service is over its limit, so this line keeps the graphic."}
-            if _missing(exc):
-                return {"error": "The move model is not available on this key, so this line keeps the graphic."}
-            continue
+    if limited and missing:
+        return {"error": "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."}
+    if limited:
+        return {"error": "The move service is over its limit on every saved key, so this line keeps the graphic."}
+    if missing:
+        return {"error": "The move model is not available on the saved keys, so this line keeps the graphic."}
     return {"error": "The move did not come back, so this line keeps the graphic."}
