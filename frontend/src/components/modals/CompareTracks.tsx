@@ -145,7 +145,6 @@ export function CompareTracks({
   const [note, setNote] = useState('');
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [confirmStory, setConfirmStory] = useState('');
-  const [geminiKeys, setGeminiKeys] = useState('');
   const [editing, setEditing] = useState<number | null>(null);
   const started = useRef(false);
   const saved = project.ai_ingestion?.storyline;
@@ -311,26 +310,6 @@ export function CompareTracks({
     }
   }
 
-  async function saveGeminiKeys() {
-    const lines = geminiKeys.split('\n').map((line) => line.trim()).filter(Boolean);
-    if (!lines.length) {
-      setNote('Paste one Gemini key on each line, then save.');
-      return;
-    }
-    setWorking('keys');
-    setNote('');
-    try {
-      const saved = await api.saveProviderKeys({ gemini_api_key: lines.join('\n') });
-      if (!saved) throw new Error('The keys could not be saved.');
-      setGeminiKeys('');
-      setNote(lines.length > 1 ? `${lines.length} Gemini keys are saved. The next key is used when one is over its limit.` : 'The Gemini key is saved. Add another line when you have a second key.');
-    } catch (error) {
-      setNote(error instanceof Error ? error.message : 'The keys could not be saved.');
-    } finally {
-      setWorking('');
-    }
-  }
-
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
@@ -384,12 +363,6 @@ export function CompareTracks({
                   )}
                 </div>
               ))}
-            </div>
-            <div className="space-y-1 border-t border-neutral-200 pt-3">
-              <p className="px-1 text-[11px] font-semibold text-neutral-500">Google Gemini API keys</p>
-              <textarea value={geminiKeys} onChange={(event) => setGeminiKeys(event.target.value)} rows={3} placeholder="One key per line. The next key is used when one is over its limit." className="w-full rounded-md border border-neutral-300 px-2 py-1 text-[10px] font-mono" />
-              <button type="button" disabled={working !== ''} onClick={() => { void saveGeminiKeys(); }} className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-[10px] font-semibold hover:bg-neutral-50 disabled:opacity-50">{working === 'keys' ? 'Saving…' : 'Save keys'}</button>
-              <p className="px-1 text-[10px] text-neutral-500">The Cursor key already saved with the studio is tried after these keys.</p>
             </div>
           </aside>
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">

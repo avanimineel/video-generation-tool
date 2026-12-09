@@ -15,6 +15,7 @@ import { VisualReasoningLogModal } from './components/modals/VisualReasoningLogM
 import { EditorialFeedbackModal } from './components/modals/EditorialFeedbackModal';
 import { BrandVideoModal } from './components/modals/BrandVideoModal';
 import { Studio } from './components/studio/Studio';
+import { StudioKeys } from './components/modals/StudioKeys';
 import { api, DEFAULT_TEMPLATES, VisualReasoningItem } from './services/api';
 import { ProjectState, ProjectSummary, DaVinciStatus, GraphicTemplate, CaptionItem, MotionGraphicItem, FeedbackStats, ProjectDomain } from './types';
 
@@ -53,6 +54,7 @@ export const App: React.FC = () => {
   const [overlayChooserOpen, setOverlayChooserOpen] = useState(false);
   const [lookTrainerOpen, setLookTrainerOpen] = useState(false);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
+  const [studioKeysOpen, setStudioKeysOpen] = useState(false);
   const [saveRetry, setSaveRetry] = useState(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isRendering, setIsRendering] = useState<boolean>(false);
@@ -1149,8 +1151,10 @@ export const App: React.FC = () => {
         onOpenBrandVideo={() => setIsBrandVideoOpen(true)}
         onOpenLookTrainer={() => setLookTrainerOpen(true)}
         onOpenStudio={() => setIsStudioOpen(true)}
+        onOpenKeys={() => setStudioKeysOpen(true)}
         feedbackStats={feedbackStats}
       />
+      <StudioKeys open={studioKeysOpen} onClose={() => setStudioKeysOpen(false)} />
 
 
       <EditorialPlanPanel
