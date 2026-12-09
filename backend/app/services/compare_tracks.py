@@ -312,7 +312,10 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["media_url"] = ""
             online["move_path"] = ""
             online["move_url"] = ""
-            online["note"] = "The online picture service is over its limit. The backup returned the same graphic as another line, so this line stays on the speaker."
+            online["note"] = " ".join(part for part in (
+                (made or {}).get("note"),
+                "The backup returned the same graphic as another line, so this line stays on the speaker.",
+            ) if part)
         else:
             online["media_path"] = str(still)
             online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"

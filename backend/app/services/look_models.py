@@ -167,6 +167,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
         "move": move.get("path") or "",
         "move_model": move.get("model") or "",
         "move_error": move.get("error") or "",
+        "note": still_note if still.get("model") == FLUX_MODEL else "",
         "prompt": prompt,
     }
 
@@ -239,12 +240,11 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                 made = _write_still(output_path, inline.data)
                 made["model"] = model
                 return made, ""
-    cursor = _cursor_still(prompt, output_path)
+    cursor, cursor_note = _cursor_still(prompt, output_path)
     if cursor:
         return cursor, ""
-    if limited:
-        return None, "The online picture service is over its limit. The next saved key was tried, then Cursor."
-    return None, "The online picture service did not return a graphic. Cursor was tried after the saved keys."
+    lead = "The online picture service is over its limit. The next saved key was tried." if limited else "The online picture service did not return a graphic."
+    return None, " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
 
 
 def _flux_still(prompt: str, output_path: Path) -> tuple:
@@ -278,20 +278,20 @@ def _cursor_key() -> str:
     return os.getenv("CURSOR_API_KEY", "").strip()
 
 
-def _cursor_still(prompt: str, output_path: Path) -> dict | None:
+def _cursor_still(prompt: str, output_path: Path) -> tuple:
     """Ask the configured Cursor model after the Gemini keys. A text reply is not a graphic."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
-        return None
+        return None, ""
     key = _cursor_key()
-    if len(key) < 8:
-        return None
     model = os.getenv("CURSOR_MODEL", "composer-2.5").strip() or "composer-2.5"
+    if len(key) < 8:
+        return None, "No Cursor key is saved."
     try:
         import tempfile
         import threading
         from cursor_sdk import Agent, AgentOptions, LocalAgentOptions
     except Exception:
-        return None
+        return None, "Cursor could not be started."
     with tempfile.TemporaryDirectory(prefix="cursor-still-") as folder:
         options = AgentOptions(api_key=key, model=model, tools=[], local=LocalAgentOptions(cwd=folder))
         holder = {}
@@ -308,18 +308,17 @@ def _cursor_still(prompt: str, output_path: Path) -> dict | None:
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         thread.join(25)
-        if holder.get("error") or thread.is_alive():
-            return None
-        result = holder.get("result")
-        if getattr(result, "status", None) != "finished":
-            return None
-        text = str(getattr(result, "result", "") or "")
+        if thread.is_alive():
+            return None, f"Cursor ({model}) took too long and did not return a picture."
+        if holder.get("error") or getattr(holder.get("result"), "status", None) != "finished":
+            return None, f"Cursor ({model}) did not return a picture."
+        text = str(getattr(holder.get("result"), "result", "") or "")
     raw = _png_from_text(text)
     if not raw:
-        return None
+        return None, f"Cursor ({model}) was asked and returned words, not a picture."
     made = _write_still(output_path, raw)
     made["model"] = model
-    return made
+    return made, ""
 
 
 def _png_from_text(text: str) -> bytes | None:

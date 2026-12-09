@@ -61,6 +61,27 @@ def test_the_next_gemini_key_is_used_when_the_first_is_over_its_limit(monkeypatc
     assert (tmp_path / "still.png").read_bytes() == b"png-bytes"
 
 
+def test_a_text_reply_from_cursor_is_not_a_picture(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["spent-key"])
+    monkeypatch.setattr(look_models, "_cursor_still", lambda *args, **kwargs: (None, "Cursor (composer-2.5) was asked and returned words, not a picture."))
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    made, note = look_models._gemini_still("a door", tmp_path / "still.png")
+    assert made is None
+    assert "composer-2.5" in note
+    assert "words" in note
+
+
 def test_a_missed_model_is_not_called_during_tests():
     from pathlib import Path
     from app.services.look_models import generate_paper_cut
