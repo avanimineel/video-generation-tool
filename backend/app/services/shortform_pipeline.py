@@ -646,11 +646,13 @@ def carry_storyline(fresh: dict, previous) -> dict:
     fresh = dict(fresh or {})
     if stored and "storyline" not in fresh:
         fresh["storyline"] = stored
-        return fresh
     incoming = fresh.get("storyline") if "storyline" in fresh else None
     if stored and isinstance(stored, dict) and stored.get("versions"):
         if not isinstance(incoming, dict) or not incoming.get("versions"):
             fresh["storyline"] = stored
+    previous_compare = previous.get("compare") if isinstance(previous, dict) else None
+    if previous_compare and not fresh.get("compare"):
+        fresh["compare"] = previous_compare
     return fresh
 
 
@@ -665,6 +667,37 @@ def store_story(state, story: str, why: str, beats: list, apply_pictures: bool =
         graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full, state)
         state.graphics = graphics
     return full, count
+
+
+def drop_story(state, version_id: str) -> dict:
+    """Remove one saved story. The other stories stay. Pictures already made stay until they are deleted."""
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    versions = _versions_from(previous)
+    kept = [item for item in versions if item.get("id") != version_id]
+    if len(kept) == len(versions):
+        raise ValueError("That story is not on this project.")
+    applied = _applied_id(previous, versions)
+    if applied == version_id:
+        applied = ""
+    if not kept:
+        empty = {
+            "plan": (previous or {}).get("plan") or "story",
+            "story": "",
+            "why": "",
+            "beats": [],
+            "name": "",
+            "active": "",
+            "applied": "",
+            "versions": [],
+        }
+        remember_storyline(state, empty)
+        return empty
+    active = str((previous or {}).get("active") or "")
+    if active not in {item.get("id") for item in kept}:
+        active = kept[0]["id"]
+    full = _mirror_story(kept, active, applied)
+    remember_storyline(state, full)
+    return full
 
 
 def focus_story(state, version_id: str, apply_pictures: bool = False):
@@ -741,11 +774,10 @@ def place_storyline(graphics, document: dict, state=None):
         from app.core.config import settings
         dest = settings.projects_dir / project_id / "assets" / f"paper_{index}"
         made = generate_paper_cut(subject, action, dest)
-        if not made:
+        if not made or not made.get("still"):
             continue
-        still = Path(made["still"])
-        flat = dest.parent / f"paper_{index}{still.suffix}"
-        flat.write_bytes(still.read_bytes())
+        from app.services.compare_tracks import _publish_pair
+        flat, move_path, move_url = _publish_pair(made, dest.parent, f"paper_{index}", project_id)
         media_url = f"/api/media/{project_id}/asset/{flat.name}"
         graphic = _graphic(
             f"paper_cut_{len(placed)}_{int(start * 100)}",
@@ -766,7 +798,8 @@ def place_storyline(graphics, document: dict, state=None):
                 "line": beat.get("text") or "",
                 "media_path": str(flat),
                 "media_url": media_url,
-                "move_path": made.get("move") or "",
+                "move_path": move_path,
+                "move_url": move_url,
                 "still_model": made.get("model") or "",
                 "move_model": made.get("move_model") or "",
                 "prompt": made.get("prompt") or "",
@@ -813,15 +846,35 @@ def refresh_storyline(state):
             "why": "Each caption was planned on its own.",
             "boards": boards_from_model([{"text": line["text"]} for line in lines]),
         }
-    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, planned.get("boards") or {}))
+    boards = planned.get("boards") or {}
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
+    from app.services.compare_tracks import store_readings
+    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     return full
 
 
+def _drop_painted(graphics):
+    """Remove a code-drawn chart. A picture that already has a file stays until Compare places another."""
+    from app.services.overlay_styles import _RETIRED
+
+    kept = []
+    for graphic in graphics or []:
+        if getattr(graphic, "template_id", "") != "look_effect":
+            kept.append(graphic)
+            continue
+        params = getattr(graphic, "parameters", None) or {}
+        effect = params.get("effect")
+        if effect in _RETIRED or (effect == "paper_purple" and not params.get("media_path")):
+            continue
+        kept.append(graphic)
+    return kept
+
+
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """Build paper boards from the selected plan. Story uses Gemini. Caption uses the local model."""
+    """Save both readings for Compare. A picture is made later, one line at a time."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
     from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_plan
@@ -867,10 +920,11 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    full = keep_plan(previous, document, applied=True, always_new=True)
+    full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    placed, count = place_storyline(graphics, full, state)
-    return placed, {"status": plan, "scenes": count, "badges": 0, "cast_scenes": count}
+    from app.services.compare_tracks import store_readings
+    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
+    return _drop_painted(graphics), {"status": plan, "scenes": 0, "badges": 0, "cast_scenes": 0}
 
 
 def motion_agent(graphics):

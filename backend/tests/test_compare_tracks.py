@@ -1,0 +1,258 @@
+"""The same spoken line in two stories stays two examples. A choice does not place a picture."""
+import json
+from types import SimpleNamespace
+
+from PIL import Image
+
+
+def _caption(start, end, text):
+    return SimpleNamespace(start=start, end=end, text=text, translated_text=text)
+
+
+def _state(story_id="talk"):
+    return SimpleNamespace(
+        id=story_id,
+        captions=[
+            _caption(0.2, 2.4, "when you walk into a room, greet everyone in it"),
+            _caption(3.0, 5.2, "get up and offer your seat"),
+        ],
+        graphics=[
+            SimpleNamespace(id="title", template_id="kinetic_typography", start=0.2, end=2.0, title="Title", parameters={}),
+        ],
+        ai_ingestion={},
+        settings=SimpleNamespace(picture_plan="story"),
+    )
+
+
+def _plans():
+    plans = [
+        {
+            "story": "A guest walks into a room.",
+            "why": "The visit comes first.",
+            "boards": {
+                0: {"show": True, "characters": "room", "action": "walk", "kind": "picture", "reason": "The line names a room."},
+                1: {"show": False, "kind": "speaker", "reason": "The seat stays for the next idea."},
+            },
+        },
+        {
+            "story": "A student gives up a seat.",
+            "why": "The offer is the point.",
+            "boards": {
+                0: {"show": True, "characters": "room", "action": "greet", "kind": "picture", "reason": "This story greets the room."},
+                1: {"show": True, "characters": "seat", "action": "offer", "kind": "picture", "reason": "The line names a seat."},
+            },
+        },
+    ]
+
+    def plan(_lines):
+        return plans.pop(0)
+
+    return plan
+
+
+def _paper_file(subject, action, dest, context=None, include_move=True):
+    from pathlib import Path
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    still = dest / "still.png"
+    move = dest / "move.mp4"
+    Image.new("RGBA", (8, 8), (59, 110, 156, 255)).save(still)
+    move.write_bytes(b"video")
+    return {
+        "still": str(still),
+        "model": "gemini-3.1-flash-image",
+        "move": str(move),
+        "move_model": "veo-3.1-generate-preview",
+        "prompt": f"{subject} {action} {(context or {}).get('story', '')}".strip(),
+    }
+
+
+def test_the_same_caption_in_two_stories_is_not_one_picture(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import build_compare, choose, teach
+    from app.services.look_models import paper_prompt
+
+    first = _state("visit")
+    second = _state("class")
+    build_compare(first)
+    build_compare(second)
+    choose(first, 0, "picture", "online")
+    choose(second, 0, "picture", "online")
+    assert first.graphics[0].template_id == "kinetic_typography"
+    assert len(first.graphics) == 1
+    teach(first)
+    taught = teach(second)
+    assert taught["added"] >= 1
+    saved = json.loads((tmp_path / "look_models" / "paper_cut.json").read_text(encoding="utf-8"))
+    pictures = [row for row in saved["examples"] if row["section"] == "picture" and row["spoken"].startswith("when you walk")]
+    stories = {row["story"] for row in pictures}
+    assert "A guest walks into a room." in stories
+    assert "A student gives up a seat." in stories
+    assert len(pictures) == 2
+    prompt = paper_prompt("seat", "offer", {"story": "A different afternoon.", "spoken": "when you walk into a room, greet everyone in it"})
+    assert "Another talk" in prompt
+    assert "this story is different" in prompt
+    assert "A different afternoon." in prompt
+    again = teach(second)
+    assert again["added"] == 0
+    from app.services.look_training import train_lines
+    train_lines(
+        ["when you walk into a room, greet everyone in it", "get up and offer your seat"],
+        "paper_cut",
+    )
+    kept = json.loads((tmp_path / "look_models" / "paper_cut.json").read_text(encoding="utf-8"))
+    assert len([row for row in kept["examples"] if row["section"] == "picture"]) == 2
+    assert "pairs" in kept
+
+
+def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import apply_choices, build_compare, choose, make_picture
+
+    online = _state("visit")
+    build_compare(online)
+    choose(online, 0, "picture", "online")
+    make_picture(online, 0)
+    placed = apply_choices(online)
+    assert placed["placed"] == 1
+    picture = [item for item in online.graphics if item.template_id == "look_effect"]
+    assert picture[0].parameters["effect"] == "paper_purple"
+    assert picture[0].parameters["media_path"].endswith("compare_0.png")
+    assert picture[0].media_url == "/api/media/visit/asset/compare_0.png"
+    assert picture[0].parameters["move_url"] == "/api/media/visit/asset/compare_0.mp4"
+    assert picture[0].parameters["move_path"].endswith("compare_0.mp4")
+    assert any(item.template_id == "kinetic_typography" for item in online.graphics)
+
+    local = _state("class")
+    build_compare(local)
+    choose(local, 0, "picture", "local")
+    stayed = apply_choices(local)
+    assert stayed["placed"] == 0
+    assert [item.template_id for item in local.graphics] == ["kinetic_typography"]
+
+
+def test_an_edited_speaker_line_makes_a_picture(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("seat")
+    build_compare(state)
+    skipped = make_picture(state, 1)
+    assert skipped["beats"][1]["online"]["media_path"] == ""
+    assert "characters" in skipped["beats"][1]["online"]["note"]
+
+    made = make_picture(state, 1, {"subject": "seat", "action": "offer", "words": "seat", "motion": "stands"})
+    online = made["beats"][1]["online"]
+    assert online["show"] is True
+    assert online["media_path"].endswith("compare_1.png")
+    assert online["move_url"].endswith("compare_1.mp4")
+    assert online["note"] == ""
+    story = state.ai_ingestion["storyline"]["beats"][1]
+    assert story["characters"] == "seat"
+    assert story["show"] is True
+    assert story["kind"] == "picture"
+
+
+def test_a_missing_graphic_is_told_on_the_line(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "The first picture service is over its limit."})
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("busy")
+    build_compare(state)
+    made = make_picture(state, 0)
+    online = made["beats"][0]["online"]
+    assert online["media_path"] == ""
+    assert "limit" in online["note"]
+
+
+def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+
+    def still_only(subject, action, dest, context=None, include_move=True):
+        made = _paper_file(subject, action, dest, context)
+        made["move"] = ""
+        made["move_model"] = ""
+        return made
+
+    def veo(_prompt, path):
+        from pathlib import Path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(b"video")
+        return {"path": str(path), "model": "veo-3.1-generate-preview"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
+    monkeypatch.setattr("app.services.look_models._veo_move", veo)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("order")
+    build_compare(state)
+    picture = make_picture(state, 0)
+    online = picture["beats"][0]["online"]
+    assert online["media_url"].endswith("compare_0.png")
+    assert online["move_url"] == ""
+    moved = make_move(state, 0)
+    assert moved["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
+
+
+def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("repeat")
+    build_compare(state)
+    first = make_picture(state, 0)
+    assert first["beats"][0]["online"]["media_url"].endswith("compare_0.png")
+    second = make_picture(state, 1, {"subject": "room", "action": "walk"})
+    online = second["beats"][1]["online"]
+    assert online["media_url"] == ""
+    assert "same graphic" in online["note"]
+
+
+def test_a_picture_or_a_move_can_be_deleted_on_its_own(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from pathlib import Path
+
+    from app.services.compare_tracks import build_compare, drop_media, make_picture
+
+    state = _state("drop")
+    build_compare(state)
+    made = make_picture(state, 0)
+    online = made["beats"][0]["online"]
+    still = Path(online["media_path"])
+    move = Path(online["move_path"])
+    state.graphics.append(SimpleNamespace(
+        id="card",
+        template_id="look_effect",
+        media_url=online["media_url"],
+        parameters={"media_url": online["media_url"], "media_path": online["media_path"], "move_url": online["move_url"], "move_path": online["move_path"]},
+    ))
+    dropped = drop_media(state, 0, "online", "picture")
+    assert dropped["beats"][0]["online"]["media_url"] == ""
+    assert dropped["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
+    assert not still.is_file()
+    assert move.is_file()
+    assert state.graphics[-1].parameters["media_url"] == ""
+    assert state.graphics[-1].parameters["move_url"].endswith("compare_0.mp4")
+    cleared = drop_media(state, 0, "online", "move")
+    assert cleared["beats"][0]["online"]["move_url"] == ""
+    assert not move.is_file()
+    assert all(getattr(graphic, "id", "") != "card" for graphic in state.graphics)
+
+
+def test_a_browser_save_keeps_the_comparison():
+    from app.services.shortform_pipeline import carry_storyline
+    kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})
+    assert kept["compare"]["beats"][0]["text"] == "Hello"
+    assert kept["storyline"]["story"] == "A door."

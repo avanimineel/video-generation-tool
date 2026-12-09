@@ -1,5 +1,5 @@
 import {EditorialPlanPanel} from './components/modals/EditorialPlanPanel';
-import {StoryReview} from './components/modals/StoryReview';
+import {CompareTracks} from './components/modals/CompareTracks';
 import { OverlayChooser } from './components/modals/OverlayChooser';
 import { LookTrainer } from './components/modals/LookTrainer';
 import React, { useState, useEffect, useRef } from 'react';
@@ -15,6 +15,7 @@ import { VisualReasoningLogModal } from './components/modals/VisualReasoningLogM
 import { EditorialFeedbackModal } from './components/modals/EditorialFeedbackModal';
 import { BrandVideoModal } from './components/modals/BrandVideoModal';
 import { Studio } from './components/studio/Studio';
+import { StudioKeys } from './components/modals/StudioKeys';
 import { api, DEFAULT_TEMPLATES, VisualReasoningItem } from './services/api';
 import { ProjectState, ProjectSummary, DaVinciStatus, GraphicTemplate, CaptionItem, MotionGraphicItem, FeedbackStats, ProjectDomain } from './types';
 
@@ -53,6 +54,7 @@ export const App: React.FC = () => {
   const [overlayChooserOpen, setOverlayChooserOpen] = useState(false);
   const [lookTrainerOpen, setLookTrainerOpen] = useState(false);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
+  const [studioKeysOpen, setStudioKeysOpen] = useState(false);
   const [saveRetry, setSaveRetry] = useState(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isRendering, setIsRendering] = useState<boolean>(false);
@@ -98,7 +100,7 @@ export const App: React.FC = () => {
   });
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
-  const [storyOpen, setStoryOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed((prev) => {
@@ -184,6 +186,7 @@ export const App: React.FC = () => {
         const updated = { ...result.project, video_url: api.getSourceVideoUrl(next.id) };
         setProject(updated);
         pushHistory(updated);
+        if (result.success !== false) setCompareOpen(true);
       }
       if (result && result.success === false) setSaveError(result.error || 'Visual production did not finish.');
     } catch (error) {
@@ -1148,8 +1151,10 @@ export const App: React.FC = () => {
         onOpenBrandVideo={() => setIsBrandVideoOpen(true)}
         onOpenLookTrainer={() => setLookTrainerOpen(true)}
         onOpenStudio={() => setIsStudioOpen(true)}
+        onOpenKeys={() => setStudioKeysOpen(true)}
         feedbackStats={feedbackStats}
       />
+      <StudioKeys open={studioKeysOpen} onClose={() => setStudioKeysOpen(false)} />
 
 
       <EditorialPlanPanel
@@ -1241,10 +1246,10 @@ export const App: React.FC = () => {
             {project.captions.length > 0 && (
               <button
                 type="button"
-                onClick={() => setStoryOpen(true)}
+                onClick={() => setCompareOpen(true)}
                 className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 transition shadow-2xs"
               >
-                View story
+                Compare
               </button>
             )}
             {!captionsOnly && (
@@ -1552,11 +1557,11 @@ export const App: React.FC = () => {
 
       {isBrandVideoOpen && <BrandVideoModal onClose={() => setIsBrandVideoOpen(false)} />}
       <LookTrainer open={lookTrainerOpen} onClose={() => setLookTrainerOpen(false)} />
-      <StoryReview
-        open={storyOpen}
+      <CompareTracks
+        open={compareOpen}
         project={project}
         busy={isAutoProducing}
-        onClose={() => setStoryOpen(false)}
+        onClose={() => setCompareOpen(false)}
         onSeek={setCurrentTime}
         onSaved={(next) => { setProject(next); pushHistory(next); }}
       />
@@ -1571,7 +1576,7 @@ export const App: React.FC = () => {
         onClose={() => setOverlayChooserOpen(false)}
         onStart={(styles, note, plan) => { void startWithOverlays(styles, note, plan); }}
       />
-      {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} />}
+      {isStudioOpen && <Studio onClose={() => setIsStudioOpen(false)} onOpenKeys={() => setStudioKeysOpen(true)} />}
 
       {/* 8. Human-in-the-Loop AI Feedback & Training Data Modal */}
       <EditorialFeedbackModal

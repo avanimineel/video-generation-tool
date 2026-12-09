@@ -708,21 +708,48 @@ def _ease(elapsed: float) -> float:
     return 1 - (1 - raw) * (1 - raw)
 
 
+_MOVE_FRAMES: dict = {}
+
+
+def _move_plate(path: str, elapsed: float):
+    """One frame of a generated move. A still is used when the file cannot be read."""
+    frames = _MOVE_FRAMES.get(path)
+    if frames is None:
+        frames = []
+        try:
+            import av
+            container = av.open(path)
+            for frame in container.decode(container.streams.video[0]):
+                frames.append(frame.to_image().convert("RGBA"))
+                if len(frames) >= 240:
+                    break
+        except Exception:
+            frames = []
+        _MOVE_FRAMES[path] = frames
+    if not frames:
+        return None
+    return frames[int(max(0.0, elapsed) * 30) % len(frames)]
+
+
 def paint_look_effect(image, effect: str, t: float, parameters=None):
-    """Lay a generated still or a finish clip on the frame. No shape is drawn."""
+    """Lay a generated still, its move, or a finish clip on the frame. No shape is drawn."""
     from PIL import Image
 
     parameters = parameters or {}
-    path = str(parameters.get("media_path") or parameters.get("clip") or finish_file(effect) or "")
-    file = Path(path)
-    if not file.is_file():
-        return image
-    try:
-        plate = Image.open(file).convert("RGBA")
-    except Exception:
-        return image
+    elapsed = float(t) - float(parameters.get("scene_start") or 0)
+    move = str(parameters.get("move_path") or "")
+    plate = _move_plate(move, elapsed) if move.lower().endswith((".mp4", ".webm", ".mov")) else None
+    if plate is None:
+        path = str(parameters.get("media_path") or parameters.get("clip") or finish_file(effect) or "")
+        file = Path(path)
+        if not file.is_file():
+            return image
+        try:
+            plate = Image.open(file).convert("RGBA")
+        except Exception:
+            return image
     width, height = image.size
-    progress = _ease(float(t) - float(parameters.get("scene_start") or 0))
+    progress = _ease(elapsed)
     if parameters.get("media_path"):
         card_w = max(8, int(width * 0.72))
         card_h = max(8, int(height * 0.42))

@@ -213,7 +213,7 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
         }
         if (graphic.template_id === 'authored_title') return null;
         if (graphic.template_id === 'look_effect') {
-          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} media={String(graphic.parameters.media_url || graphic.media_url || '')} clip={String(graphic.parameters.clip_url || '')} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} />;
+          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} media={String(graphic.parameters.media_url || graphic.media_url || '')} move={String(graphic.parameters.move_url || '')} clip={String(graphic.parameters.clip_url || '')} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} />;
         }
 
         // Same camera maths as the export (burnin_renderer.camera_pose): scale, shift (fraction of frame), rotation.

@@ -69,22 +69,54 @@ def _saved_look() -> dict:
     return {}
 
 
-def paper_prompt(subject: str, action: str) -> str:
-    """The paper-cut look, any trained examples, then the thing copied from this line."""
+def context_examples(limit: int = 3) -> list:
+    """Saved choices from other talks. The spoken line alone is not the key."""
+    rows = _saved_look().get("examples") if isinstance(_saved_look(), dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)][-limit:]
+
+
+def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """The paper-cut look, examples from other talks, then this line in this story."""
     parts = [paper_style()]
     if style_reference_paths():
         parts.append("Match the paper-cut look of the reference images. Do not copy the objects in them.")
-    try:
-        from app.services.look_training import examples_for
-        for example in examples_for("paper_cut", 2):
-            card = example.get("card") or {}
-            spoken = " ".join(example.get("lines") or [])
-            if spoken and card.get("subject"):
-                parts.append(
-                    f"Example. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}."
-                )
-    except Exception:
-        pass
+    context = context or {}
+    others = context_examples(3)
+    if others:
+        parts.append("These examples are other talks. Do not reuse their subject when this story is different.")
+        for example in others:
+            parts.append(
+                "Another talk. "
+                f"Story: {example.get('story') or ''}. "
+                f"Before: {example.get('before') or ''}. "
+                f"Spoken: {example.get('spoken') or ''}. "
+                f"After: {example.get('after') or ''}. "
+                f"Subject: {example.get('subject') or ''}. "
+                f"Action: {example.get('action') or ''}."
+            )
+    else:
+        try:
+            from app.services.look_training import examples_for
+            for example in examples_for("paper_cut", 2):
+                card = example.get("card") or {}
+                spoken = " ".join(example.get("lines") or [])
+                if spoken and card.get("subject"):
+                    parts.append(
+                        f"Another talk. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
+                        "Do not reuse this subject when this story is different."
+                    )
+        except Exception:
+            pass
+    if context.get("story") or context.get("spoken"):
+        parts.append(
+            "This talk. "
+            f"Story: {context.get('story') or ''}. "
+            f"Before: {context.get('before') or ''}. "
+            f"Spoken: {context.get('spoken') or ''}. "
+            f"After: {context.get('after') or ''}."
+        )
     thing = " ".join(str(subject or "").split())
     move = " ".join(str(action or "").split())
     if thing:
@@ -114,39 +146,65 @@ def _under_test() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
 
 
-def generate_paper_cut(subject: str, action: str, dest: Path) -> dict | None:
+def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None, include_move: bool = True) -> dict | None:
     """Write a still, then a move. No still means the speaker stays."""
     if _under_test():
         return None
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    prompt = paper_prompt(subject, action)
+    prompt = paper_prompt(subject, action, context)
     references = style_reference_paths()
-    still = _gemini_still(prompt, dest / "still.png", references) or _flux_still(prompt, dest / "still.jpg")
+    still, still_note = _gemini_still(prompt, dest / "still.png", references)
     if not still:
-        return None
-    move = _veo_move(prompt, dest / "move.mp4")
+        still, flux_note = _flux_still(prompt, dest / "still.jpg")
+        still_note = " ".join(part for part in (still_note, flux_note) if part)
+    if not still:
+        return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
+    move = _veo_move(prompt, dest / "move.mp4") if include_move else {"path": "", "model": "", "error": ""}
     return {
         "still": still["path"],
         "model": still["model"],
-        "move": move["path"] if move else "",
-        "move_model": move["model"] if move else "",
+        "move": move.get("path") or "",
+        "move_model": move.get("model") or "",
+        "move_error": move.get("error") or "",
+        "note": still_note if still.get("model") == FLUX_MODEL else "",
         "prompt": prompt,
     }
 
 
-def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | None:
-    from app.services.media_providers.google_ai import GoogleAIProvider
+def _limit(exc: Exception) -> bool:
+    text = str(exc)
+    return "429" in text or "RESOURCE_EXHAUSTED" in text
 
-    api_key = GoogleAIProvider().get_api_key()
-    if not api_key:
-        return None
+
+def _missing(exc: Exception) -> bool:
+    text = str(exc)
+    return "404" in text or "NOT_FOUND" in text or "not found" in text.lower()
+
+
+def _google_keys() -> list:
+    from app.core.config import provider_keys
+
+    return provider_keys("GEMINI_API_KEY")
+
+
+def _write_still(output_path: Path, raw) -> dict:
+    if isinstance(raw, str):
+        raw = base64.b64decode(raw)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(raw)
+    return {"path": str(output_path)}
+
+
+def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
+    keys = _google_keys()
+    if not keys:
+        return None, "No picture key is set."
     try:
         from google import genai
         from google.genai import types
     except Exception:
-        return None
-    client = genai.Client(api_key=api_key)
+        return None, "The online picture service is not available."
     contents = []
     for ref in list(references or [])[:3]:
         file = Path(ref)
@@ -157,86 +215,174 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> dict | Non
         except Exception:
             continue
     contents.append(prompt)
-    for model in STILL_MODELS:
-        try:
-            response = client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_modalities=["image"],
-                    image_config=types.ImageConfig(aspect_ratio="9:16"),
-                ),
-            )
-        except Exception:
-            continue
-        for part in getattr(response, "parts", None) or []:
-            inline = getattr(part, "inline_data", None)
-            if not inline or not inline.data:
+    limited = False
+    for api_key in keys:
+        client = genai.Client(api_key=api_key)
+        for model in STILL_MODELS:
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["image"],
+                        image_config=types.ImageConfig(aspect_ratio="9:16"),
+                    ),
+                )
+            except Exception as exc:
+                if _limit(exc):
+                    limited = True
+                    break
                 continue
-            raw = inline.data
-            if isinstance(raw, str):
-                raw = base64.b64decode(raw)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(raw)
-            return {"path": str(output_path), "model": model}
-    return None
+            for part in getattr(response, "parts", None) or []:
+                inline = getattr(part, "inline_data", None)
+                if not inline or not inline.data:
+                    continue
+                made = _write_still(output_path, inline.data)
+                made["model"] = model
+                return made, ""
+    cursor, cursor_note = _cursor_still(prompt, output_path)
+    if cursor:
+        return cursor, ""
+    lead = "The online picture service is over its limit. The next saved key was tried." if limited else "The online picture service did not return a graphic."
+    return None, " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
 
 
-def _flux_still(prompt: str, output_path: Path) -> dict | None:
+def _flux_still(prompt: str, output_path: Path) -> tuple:
     try:
         import requests
     except Exception:
-        return None
+        return None, "The backup picture service is not available."
     encoded = requests.utils.quote(prompt)
     url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true"
     try:
-        response = requests.get(url, timeout=25)
+        response = requests.get(url, timeout=45)
     except Exception:
-        return None
+        return None, "The backup picture service took too long."
+    if response.status_code in {402, 403}:
+        return None, "The backup picture service is not accepting pictures."
+    if response.status_code == 503:
+        return None, "The backup picture service is not available."
     if response.status_code != 200 or "image" not in response.headers.get("content-type", ""):
-        return None
+        return None, "The backup picture did not come back."
     if len(response.content) < 5000:
-        return None
+        return None, "The backup picture did not come back."
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(response.content)
-    return {"path": str(output_path), "model": FLUX_MODEL}
+    return {"path": str(output_path), "model": FLUX_MODEL}, ""
 
 
-def _veo_move(prompt: str, output_path: Path) -> dict | None:
-    from app.services.media_providers.google_ai import GoogleAIProvider
+def _cursor_key() -> str:
+    from app.core.config import reload_env
 
-    api_key = GoogleAIProvider().get_api_key()
-    if not api_key:
+    reload_env()
+    return os.getenv("CURSOR_API_KEY", "").strip()
+
+
+def _cursor_still(prompt: str, output_path: Path) -> tuple:
+    """Ask the configured Cursor model after the Gemini keys. A text reply is not a graphic."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None, ""
+    key = _cursor_key()
+    model = os.getenv("CURSOR_MODEL", "composer-2.5").strip() or "composer-2.5"
+    if len(key) < 8:
+        return None, "No Cursor key is saved."
+    try:
+        import tempfile
+        import threading
+        from cursor_sdk import Agent, AgentOptions, LocalAgentOptions
+    except Exception:
+        return None, "Cursor could not be started."
+    with tempfile.TemporaryDirectory(prefix="cursor-still-") as folder:
+        options = AgentOptions(api_key=key, model=model, tools=[], local=LocalAgentOptions(cwd=folder))
+        holder = {}
+
+        def run():
+            try:
+                holder["result"] = Agent.prompt(
+                    "Reply with one PNG as base64 only, no words. Cream paper cutout. " + prompt[:800],
+                    options,
+                )
+            except Exception as exc:
+                holder["error"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(25)
+        if thread.is_alive():
+            return None, f"Cursor ({model}) took too long and did not return a picture."
+        if holder.get("error") or getattr(holder.get("result"), "status", None) != "finished":
+            return None, f"Cursor ({model}) did not return a picture."
+        text = str(getattr(holder.get("result"), "result", "") or "")
+    raw = _png_from_text(text)
+    if not raw:
+        return None, f"Cursor ({model}) was asked and returned words, not a picture."
+    made = _write_still(output_path, raw)
+    made["model"] = model
+    return made, ""
+
+
+def _png_from_text(text: str) -> bytes | None:
+    import re
+    match = re.search(r"(iVBORw0KGgo[A-Za-z0-9+/=\s]{80,})", text or "")
+    if not match:
         return None
+    try:
+        raw = base64.b64decode("".join(match.group(1).split()))
+    except Exception:
+        return None
+    if raw.startswith(b"\x89PNG") and len(raw) > 32:
+        return raw
+    return None
+
+
+def _veo_move(prompt: str, output_path: Path) -> dict:
+    keys = _google_keys()
+    if not keys:
+        return {"error": "No picture key is set, so this line keeps the graphic."}
     try:
         import time
         from google import genai
         from google.genai import types
     except Exception:
-        return None
-    client = genai.Client(api_key=api_key)
-    for model in MOVE_MODELS:
-        try:
-            operation = client.models.generate_videos(
-                model=model,
-                source=types.GenerateVideosSource(prompt=prompt),
-                config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
-            )
-            polls = 0
-            while not operation.done and polls < 20:
-                time.sleep(4)
-                operation = client.operations.get(operation)
-                polls += 1
-            videos = getattr(getattr(operation, "response", None), "generated_videos", None) or []
-            if not operation.done or not videos:
+        return {"error": "The move service is not available, so this line keeps the graphic."}
+    limited = False
+    missing = False
+    for api_key in keys:
+        client = genai.Client(api_key=api_key)
+        for model in MOVE_MODELS:
+            try:
+                operation = client.models.generate_videos(
+                    model=model,
+                    source=types.GenerateVideosSource(prompt=prompt),
+                    config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
+                )
+                polls = 0
+                while not operation.done and polls < 20:
+                    time.sleep(4)
+                    operation = client.operations.get(operation)
+                    polls += 1
+                videos = getattr(getattr(operation, "response", None), "generated_videos", None) or []
+                if not operation.done or not videos:
+                    continue
+                video_obj = videos[0].video
+                raw = getattr(video_obj, "video_bytes", None) or client.files.download(file=video_obj.uri)
+                if not raw:
+                    continue
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_bytes(raw)
+                return {"path": str(output_path), "model": model}
+            except Exception as exc:
+                if _limit(exc):
+                    limited = True
+                    break
+                if _missing(exc):
+                    missing = True
+                    continue
                 continue
-            video_obj = videos[0].video
-            raw = getattr(video_obj, "video_bytes", None) or client.files.download(file=video_obj.uri)
-            if not raw:
-                continue
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(raw)
-            return {"path": str(output_path), "model": model}
-        except Exception:
-            continue
-    return None
+    if limited and missing:
+        return {"error": "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."}
+    if limited:
+        return {"error": "The move service is over its limit on every saved key, so this line keeps the graphic."}
+    if missing:
+        return {"error": "The move model is not available on the saved keys, so this line keeps the graphic."}
+    return {"error": "The move did not come back, so this line keeps the graphic."}

@@ -157,6 +157,13 @@ def train_lines(lines: list, look_id: str, analyze=None) -> dict:
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "pairs": trained,
     }
+    if path.is_file():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = {}
+        if isinstance(previous, dict) and previous.get("examples"):
+            payload["examples"] = previous["examples"]
     if look_id == "paper_cut":
         from app.services.look_models import PAPER_STYLE, style_reference_paths
         payload["style"] = PAPER_STYLE

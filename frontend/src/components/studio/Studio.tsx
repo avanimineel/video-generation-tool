@@ -69,7 +69,7 @@ function Section({ title, children, right }: { title: string; children: React.Re
 }
 
 /* ---------- New film ---------- */
-function NewFilm({ onMade, recent, onOpen, engines }: { onMade: (s: Obj) => void; recent: Obj[]; onOpen: (id: string) => void; engines: Obj }) {
+function NewFilm({ onMade, recent, onOpen, engines, onAddKeys }: { onMade: (s: Obj) => void; recent: Obj[]; onOpen: (id: string) => void; engines: Obj; onAddKeys: () => void }) {
   const [url, setUrl] = useState(""); const [prompt, setPrompt] = useState(""); const [aspect, setAspect] = useState("16:9");
   const [engine, setEngine] = useState("claude"); const [duration, setDuration] = useState<number | undefined>(24); const [error, setError] = useState("");
   const start = async () => {
@@ -97,7 +97,12 @@ function NewFilm({ onMade, recent, onOpen, engines }: { onMade: (s: Obj) => void
         <label className="flex items-center gap-1 text-neutral-600">Length <input type="number" value={duration ?? ""} onChange={e => setDuration(e.target.value ? Number(e.target.value) : undefined)} className="w-16 rounded-md border border-neutral-200 px-2 py-2" /> s</label>
         <button onClick={start} disabled={!url.trim() && !prompt.trim()} className="ml-auto flex items-center gap-1.5 rounded-md bg-neutral-900 px-4 py-2 font-semibold text-white hover:bg-neutral-800 disabled:opacity-40"><Wand2 className="h-4 w-4" /> Make film</button>
       </div>
-      {engine === "gemini" && <p className="text-xs text-amber-700">Gemini calls use your API key and may be billed.</p>}
+      {engine === "gemini" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-xs text-amber-700">Gemini uses the keys saved for this studio, and a call may be billed.</p>
+          <button type="button" onClick={onAddKeys} className="rounded-md border border-neutral-900 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-900 hover:bg-neutral-50">Add Gemini keys</button>
+        </div>
+      )}
       {error && <CopyableNotice text={error} className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" />}
     </div>
     {recent.length > 0 && <div className="rounded-xl border border-neutral-200 bg-white">
@@ -385,7 +390,7 @@ function Inspector({ film, selection, assets, time, onChange, onSelect }: {
 }
 
 /* ---------- The Studio screen ---------- */
-export function Studio({ onClose }: { onClose: () => void }) {
+export function Studio({ onClose, onOpenKeys }: { onClose: () => void; onOpenKeys: () => void }) {
   const [recent, setRecent] = useState<Obj[]>([]);
   const [engines, setEngines] = useState<Obj>({}); const [sounds, setSounds] = useState<Obj[]>([]);
   const [job, setJob] = useState<Obj | null>(null);
@@ -555,7 +560,7 @@ export function Studio({ onClose }: { onClose: () => void }) {
   </div>;
 
   if (!job) return <div className="fixed inset-0 z-50 flex flex-col bg-neutral-50 text-neutral-900">{header}
-    <div className="flex-1 overflow-y-auto"><NewFilm engines={engines} recent={recent} onOpen={open} onMade={s => { setJob(s); setFilm(null); }} /></div></div>;
+    <div className="flex-1 overflow-y-auto"><NewFilm engines={engines} recent={recent} onOpen={open} onAddKeys={onOpenKeys} onMade={s => { setJob(s); setFilm(null); }} /></div></div>;
 
   if (!film) return <div className="fixed inset-0 z-50 flex flex-col bg-neutral-50 text-neutral-900">{header}
     <div className="flex flex-1 items-center justify-center">

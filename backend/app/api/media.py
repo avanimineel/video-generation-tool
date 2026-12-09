@@ -104,7 +104,8 @@ async def save_provider_keys(req: ProviderKeysRequest):
     if req.pixabay_api_key is not None:
         save_env_key("PIXABAY_API_KEY", req.pixabay_api_key.strip())
     if req.gemini_api_key is not None:
-        save_env_key("GEMINI_API_KEY", req.gemini_api_key.strip())
+        from app.core.config import save_gemini_keys, split_keys
+        save_gemini_keys(split_keys(req.gemini_api_key))
     reload_env()
     return {
         "success": True,

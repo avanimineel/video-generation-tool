@@ -554,7 +554,24 @@ export const api = {
     return `${API_BASE}/media/${projectId}/download-mp4?subtitles_only=${subtitlesOnly}${saved}`;
   },
 
-  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'save' | 'open' | 'apply'; story?: string; why?: string; beats?: Array<Record<string, unknown>>; name?: string; version_id?: string }): Promise<ProjectState> {
+  async compareTracks(projectId: string, body: { action: 'build' | 'choose' | 'picture' | 'move' | 'delete' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }): Promise<{ project: ProjectState; compare: Record<string, unknown> }> {
+    const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/compare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = typeof data.detail === 'string' ? data.detail : '';
+      if (res.status === 404 && (!detail || detail === 'Not Found')) {
+        throw new Error('Compare is not available on the server that is running. Restart the studio, then open Compare again.');
+      }
+      throw new Error(detail || 'The comparison could not be saved.');
+    }
+    return data;
+  },
+
+  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'save' | 'open' | 'apply' | 'delete'; story?: string; why?: string; beats?: object[]; name?: string; version_id?: string }): Promise<ProjectState> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/storyline`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

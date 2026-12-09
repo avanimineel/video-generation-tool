@@ -1423,14 +1423,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-[9px] font-bold text-neutral-700 block mb-0.5">Google Gemini API Key:</label>
-                    <input
-                      type="password"
+                    <label className="text-[9px] font-bold text-neutral-700 block mb-0.5">Google Gemini API keys:</label>
+                    <textarea
                       value={geminiKeyInput}
                       onChange={(e) => setGeminiKeyInput(e.target.value)}
-                      placeholder="Paste Gemini API Key (AIzaSy...)"
+                      placeholder={"One Gemini key per line. The next key is used when one is over its limit."}
+                      rows={3}
                       className="w-full bg-neutral-50 border border-neutral-300 rounded px-2 py-1 text-[10px] text-neutral-900 placeholder-neutral-400 outline-none focus:border-cyan-500 font-mono"
                     />
+                    <p className="mt-0.5 text-[9px] text-neutral-500">The saved Cursor key is tried after these keys for a picture.</p>
                   </div>
                   <button
                     onClick={handleSaveApiKeys}

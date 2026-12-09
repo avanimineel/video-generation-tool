@@ -1,0 +1,12 @@
+---
+description: UI review before any new or moved editor control. Load on every session; deepen via skill ui-ux-review.
+alwaysApply: true
+---
+
+# UI review (always on)
+
+Before adding or moving a button, panel, modal, label, or key field, read `.agents/skills/ui-ux-review/SKILL.md`.
+
+each option added should be checked by UI / UX expert before updating GUI
+
+A studio account lives under Keys on the top bar. A story action lives on that story.

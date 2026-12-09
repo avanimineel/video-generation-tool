@@ -151,7 +151,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     """Save a named story, open one already saved, or apply its pictures to this video."""
     from starlette.concurrency import run_in_threadpool
     from app.services.auto_jobs import active
-    from app.services.shortform_pipeline import focus_story, refresh_storyline, store_story
+    from app.services.shortform_pipeline import drop_story, focus_story, refresh_storyline, store_story
 
     if active(project_id):
         raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then try the story again.")
@@ -162,6 +162,8 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     try:
         if action == "retry":
             await run_in_threadpool(refresh_storyline, state)
+        elif action == "delete":
+            await run_in_threadpool(drop_story, state, str(req.version_id or "").strip())
         elif action == "open":
             await run_in_threadpool(focus_story, state, str(req.version_id or "").strip(), False)
         elif action == "apply" and req.version_id and not req.beats:
@@ -180,6 +182,64 @@ async def update_storyline(project_id: str, req: StorylineRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     project_manager.save_project(state)
     return project_manager.get_project(project_id)
+
+
+class CompareRequest(BaseModel):
+    action: str = "build"
+    index: int = 0
+    section: str = ""
+    track: str = ""
+    subject: str = ""
+    picture_action: str = ""
+    motion: str = ""
+    words: str = ""
+
+
+@router.post("/{project_id}/compare")
+async def compare_tracks(project_id: str, req: CompareRequest):
+    """Build both readings, mark a row, place the chosen pictures, or teach the next video."""
+    from starlette.concurrency import run_in_threadpool
+    from app.services.auto_jobs import active
+    from app.services.compare_tracks import apply_choices, build_compare, choose, drop_media, make_move, make_picture, teach
+
+    if active(project_id):
+        raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then compare again.")
+    state = project_manager.get_project(project_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Project not found")
+    action = str(req.action or "build").strip().lower()
+    try:
+        if action == "build":
+            await run_in_threadpool(build_compare, state)
+        elif action == "choose":
+            await run_in_threadpool(choose, state, req.index, req.section, req.track)
+        elif action == "picture":
+            await run_in_threadpool(
+                make_picture,
+                state,
+                req.index,
+                {
+                    "subject": req.subject,
+                    "action": req.picture_action,
+                    "motion": req.motion,
+                    "words": req.words,
+                },
+            )
+        elif action == "move":
+            await run_in_threadpool(make_move, state, req.index)
+        elif action == "delete":
+            await run_in_threadpool(drop_media, state, req.index, req.track, req.section)
+        elif action == "apply":
+            await run_in_threadpool(apply_choices, state)
+        elif action == "teach":
+            await run_in_threadpool(teach, state)
+        else:
+            raise HTTPException(status_code=400, detail="Choose build, choose, picture, move, delete, apply, or teach.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    project_manager.save_project(state)
+    project = project_manager.get_project(project_id)
+    return {"project": project, "compare": (project.ai_ingestion or {}).get("compare") or {}}
 
 
 @router.post("/{project_id}/rename")

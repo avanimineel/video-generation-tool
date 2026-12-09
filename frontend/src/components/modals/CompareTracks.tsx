@@ -1,0 +1,517 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ProjectState } from '../../types';
+import { api } from '../../services/api';
+import { CopyableNotice } from '../common/CopyableNotice';
+
+interface Reading {
+  show?: boolean;
+  subject?: string;
+  action?: string;
+  words?: string;
+  motion?: string;
+  reason?: string;
+  story?: string;
+  note?: string;
+  media_path?: string;
+  media_url?: string;
+  move_path?: string;
+  move_url?: string;
+  still_model?: string;
+  move_model?: string;
+}
+
+interface CompareBeat {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  before?: string;
+  after?: string;
+  local: Reading;
+  online: Reading;
+  choice: { story?: string; picture?: string; move?: string };
+}
+
+interface StoryBeat {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  show?: boolean;
+  kind?: string;
+  characters?: string;
+  action?: string;
+  motion?: string;
+  label?: string;
+  reason?: string;
+}
+
+interface StoryVersion {
+  id: string;
+  name: string;
+  saved_at?: string;
+  story: string;
+  why: string;
+  beats: StoryBeat[];
+}
+
+interface CompareDocument {
+  story_local?: string;
+  story_online?: string;
+  why_local?: string;
+  why_online?: string;
+  beats?: CompareBeat[];
+}
+
+const SECTIONS: { id: 'story' | 'picture' | 'move'; label: string }[] = [
+  { id: 'story', label: 'Story' },
+  { id: 'picture', label: 'Picture' },
+  { id: 'move', label: 'Move' },
+];
+
+function versionsOf(saved: { versions?: StoryVersion[]; beats?: StoryBeat[]; active?: string; name?: string; story?: string; why?: string; saved_at?: string } | undefined): StoryVersion[] {
+  if (Array.isArray(saved?.versions) && saved.versions.length > 0) return saved.versions;
+  if (Array.isArray(saved?.beats) && saved.beats.length > 0) {
+    return [{
+      id: String(saved.active || 'story-1'),
+      name: String(saved.name || 'Story 1'),
+      saved_at: saved.saved_at,
+      story: String(saved.story || ''),
+      why: String(saved.why || ''),
+      beats: saved.beats,
+    }];
+  }
+  return [];
+}
+
+function savedWhen(value?: string) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(date);
+}
+
+function readingText(section: string, reading: Reading) {
+  if (section === 'story') return reading.story || reading.reason || 'No story yet.';
+  if (!reading.show && !reading.subject && !reading.motion) return 'On the speaker';
+  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.motion].filter(Boolean);
+  if (section === 'move' && reading.move_model) parts.push(reading.move_model);
+  if (section === 'picture' && reading.still_model) parts.push(reading.still_model);
+  return parts.join(' · ') || (section === 'move' ? 'No move yet.' : 'No picture yet.');
+}
+
+function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Reading {
+  if (!beat) return fallback;
+  const words = beat.label || fallback.words || '';
+  const subject = beat.characters || words || fallback.subject || '';
+  const action = beat.action || fallback.action || '';
+  const motion = beat.motion || fallback.motion || '';
+  const named = Boolean(subject || action || words || motion);
+  return {
+    ...fallback,
+    show: named,
+    subject: named ? subject : '',
+    action: named ? action : '',
+    words,
+    motion,
+    reason: beat.reason || fallback.reason,
+    story: fallback.story,
+  };
+}
+
+export function CompareTracks({
+  open,
+  project,
+  busy = false,
+  onClose,
+  onSeek,
+  onSaved,
+}: {
+  open: boolean;
+  project: ProjectState;
+  busy?: boolean;
+  onClose: () => void;
+  onSeek: (time: number) => void;
+  onSaved: (project: ProjectState) => void;
+}) {
+  const [working, setWorking] = useState('');
+  const [note, setNote] = useState('');
+  const [confirmRetry, setConfirmRetry] = useState(false);
+  const [confirmStory, setConfirmStory] = useState('');
+  const [editing, setEditing] = useState<number | null>(null);
+  const started = useRef(false);
+  const saved = project.ai_ingestion?.storyline;
+  const versions = versionsOf(saved);
+  const activeId = String(saved?.active || versions[0]?.id || '');
+  const appliedId = String(saved?.applied || '');
+  const [selectedId, setSelectedId] = useState(activeId);
+  const [seenId, setSeenId] = useState(project.id);
+  const [seenActive, setSeenActive] = useState(activeId);
+  const stored = (project.ai_ingestion?.compare || null) as CompareDocument | null;
+  const beats = stored?.beats || [];
+  const selected = versions.find((version) => version.id === selectedId) || versions.find((version) => version.id === activeId) || versions[0];
+  const [story, setStory] = useState(selected?.story || stored?.story_online || '');
+  const [why, setWhy] = useState(selected?.why || stored?.why_online || '');
+  const [name, setName] = useState(selected?.name || '');
+  const [storyBeats, setStoryBeats] = useState<StoryBeat[]>(selected?.beats || []);
+
+  if (seenId !== project.id || seenActive !== activeId) {
+    const next = versions.find((version) => version.id === activeId) || versions[0];
+    setSeenId(project.id);
+    setSeenActive(activeId);
+    setSelectedId(next?.id || '');
+    setStory(next?.story || stored?.story_online || '');
+    setWhy(next?.why || stored?.why_online || '');
+    setName(next?.name || '');
+    setStoryBeats(next?.beats || []);
+    setEditing(null);
+    setConfirmRetry(false);
+  }
+
+  const marked = beats.some((beat) => beat.choice?.story || beat.choice?.picture || beat.choice?.move);
+
+  useEffect(() => {
+    if (!open) {
+      started.current = false;
+      return;
+    }
+    if (busy || beats.length || started.current) return;
+    started.current = true;
+    void run({ action: 'build' }, 'build');
+  }, [open, busy, beats.length, project.id]);
+
+  if (!open) return null;
+
+  function pictureNote(compare: { beats?: CompareBeat[] } | undefined, index?: number) {
+    const row = (compare?.beats || []).find((item) => item.index === index);
+    return row?.online;
+  }
+
+  async function run(body: { action: 'build' | 'choose' | 'picture' | 'move' | 'delete' | 'apply' | 'teach'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string }, label: string) {
+    setWorking(label);
+    setNote('');
+    try {
+      const result = await api.compareTracks(project.id, body);
+      onSaved(result.project);
+      if (body.action === 'picture' || body.action === 'move') {
+        const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
+        if (made?.note) setNote(made.note);
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the move are on this line. Mark Picture, then use them on this video.' : 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+        else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
+      }
+      if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
+      if (body.action === 'apply') setNote('Online pictures that already have a file are on this video. Make the picture on a marked line that does not have one yet.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The comparison could not be saved.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function makePicture(index: number, online: Reading) {
+    if (!online.subject && !online.action && !online.words) {
+      setEditing(index);
+      setNote('Type the characters or the action for this line, then make the picture.');
+      return;
+    }
+    setWorking(`picture-${index}`);
+    setNote('');
+    try {
+      const picture = await api.compareTracks(project.id, {
+        action: 'picture',
+        index,
+        subject: online.subject || '',
+        picture_action: online.action || '',
+        motion: online.motion || '',
+        words: online.words || '',
+      });
+      onSaved(picture.project);
+      const made = pictureNote(picture.compare as { beats?: CompareBeat[] }, index);
+      if (!made?.media_url) {
+        setNote(made?.note || 'The graphic did not come back. This line stays on the speaker.');
+        return;
+      }
+      setWorking(`move-${index}`);
+      setNote('The graphic is on this line. Asking for the move.');
+      const move = await api.compareTracks(project.id, { action: 'move', index });
+      onSaved(move.project);
+      const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
+      if (finished?.move_url) setNote('The graphic and the move are on this line. Mark Picture, then use them on this video.');
+      else setNote(finished?.note || 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  function chooseVersion(version: StoryVersion) {
+    setSelectedId(version.id);
+    setName(version.name || '');
+    setStory(version.story || '');
+    setWhy(version.why || '');
+    setStoryBeats(version.beats || []);
+    setEditing(null);
+  }
+
+  function patch(index: number, next: Partial<StoryBeat>) {
+    setStoryBeats((current) => current.map((beat) => (beat.index === index ? { ...beat, ...next } : beat)));
+  }
+
+  async function saveStory(apply: boolean) {
+    setWorking(apply ? 'apply-story' : 'save');
+    setNote('');
+    try {
+      const updated = await api.saveStoryline(project.id, {
+        action: apply ? 'apply' : 'save',
+        story,
+        why,
+        beats: storyBeats,
+        name: name.trim() && name.trim() !== selected?.name ? name.trim() : '',
+      });
+      onSaved({ ...updated, video_url: project.video_url });
+      setNote(apply ? 'Applied to this video. The other stories stay on the project.' : 'Saved on this project.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The story could not be saved.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function removeStory(id: string) {
+    setWorking('delete-story');
+    setNote('');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'delete', version_id: id });
+      onSaved({ ...updated, video_url: project.video_url });
+      setConfirmStory('');
+      const savedStory = updated.ai_ingestion?.storyline;
+      const next = versionsOf(savedStory).find((version) => version.id === savedStory?.active) || versionsOf(savedStory)[0];
+      if (next) chooseVersion(next);
+      else {
+        setSelectedId('');
+        setStory('');
+        setWhy('');
+        setName('');
+        setStoryBeats([]);
+      }
+      setNote('That story was deleted. Pictures already made stay until you delete them on the line.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The story could not be deleted.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function retry() {
+    setConfirmRetry(false);
+    setWorking('retry');
+    setNote('Reading the talk again…');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'retry' });
+      onSaved({ ...updated, video_url: project.video_url });
+      setNote('A new story is saved. Pictures stay until you use one on this video.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The story could not be read again.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="bg-white border border-neutral-200 rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col text-neutral-900 select-text">
+        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-neutral-200">
+          <div>
+            <h2 className="text-base font-semibold">Compare</h2>
+            <p className="text-xs text-neutral-500 mt-1 max-w-xl">On this computer names the words in the sentence. It does not draw. Online draws the graphic, then the move, one line at a time.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={busy || working !== ''} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
+              {working === 'retry' ? 'Trying again…' : 'Try again'}
+            </button>
+            <button type="button" onClick={onClose} className="px-2 py-1 text-xs font-semibold rounded-md border border-neutral-200 hover:bg-neutral-50">Close</button>
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <aside className="md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-neutral-200 overflow-y-auto px-3 py-3 space-y-3">
+            <div className="space-y-1.5">
+              <p className="px-1 text-[11px] font-semibold text-neutral-500">Saved stories</p>
+              {versions.length === 0 && <p className="px-1 py-2 text-xs text-neutral-500">The first reading is saved when both finish.</p>}
+              {versions.map((version) => (
+                <div key={version.id} className={`rounded-lg border px-2.5 py-2 ${version.id === selected?.id ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white'}`}>
+                  <button type="button" onClick={() => chooseVersion(version)} className="w-full text-left">
+                    <span className="block text-xs font-semibold text-neutral-900">{version.name || 'Story'}</span>
+                    {version.saved_at && <span className="mt-0.5 block text-[10px] text-neutral-500">{savedWhen(version.saved_at)}</span>}
+                    {version.id === appliedId && <span className="mt-1 inline-block rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">On the video</span>}
+                    {version.id === activeId && version.id !== appliedId && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
+                  </button>
+                  {confirmStory === version.id ? (
+                    <div className="mt-1.5 flex gap-1">
+                      <button type="button" disabled={working !== ''} onClick={() => { void removeStory(version.id); }} className="rounded border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white disabled:opacity-50">Delete</button>
+                      <button type="button" onClick={() => setConfirmStory('')} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold">Cancel</button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => setConfirmStory(version.id)} className="mt-1.5 text-[10px] font-semibold text-neutral-600 underline">Delete</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </aside>
+          <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
+            {confirmRetry && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-2">
+                <p className="text-xs text-amber-950">Try again keeps this story and writes another. Pictures stay until you use one on this video.</p>
+                <div className="flex gap-2">
+                  <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Write another story</button>
+                  <button type="button" onClick={() => setConfirmRetry(false)} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold">Cancel</button>
+                </div>
+              </div>
+            )}
+            {busy && <p className="text-xs text-neutral-600">Choose look is still reading this video.</p>}
+            {working === 'build' && <p className="text-xs text-neutral-600">Reading both…</p>}
+            {!busy && !beats.length && working !== 'build' && (
+              <div className="space-y-2">
+                <p className="text-xs text-neutral-600">Both readings start with Choose look. This video does not have them yet.</p>
+                <button type="button" onClick={() => { started.current = true; void run({ action: 'build' }, 'build'); }} className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50">Read both again</button>
+              </div>
+            )}
+            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 space-y-2">
+              <label className="block text-[11px] font-semibold text-neutral-700">
+                Name
+                <input value={name} onChange={(event) => setName(event.target.value)} className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900" />
+              </label>
+              <label className="block text-[11px] font-semibold text-neutral-700">
+                The story
+                <textarea value={story} onChange={(event) => setStory(event.target.value)} rows={2} className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900" />
+              </label>
+              <label className="block text-[11px] font-semibold text-neutral-700">
+                Why this order
+                <textarea value={why} onChange={(event) => setWhy(event.target.value)} rows={2} className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900" />
+              </label>
+              {stored?.story_local && <p className="text-[11px] text-neutral-700"><span className="font-semibold">On this computer. </span>{stored.story_local}</p>}
+              <button type="button" disabled={busy || working !== ''} onClick={() => { void saveStory(false); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">
+                {working === 'save' ? 'Saving…' : 'Save story'}
+              </button>
+            </div>
+            {(beats.length ? beats : storyBeats.map((row) => ({
+              index: row.index,
+              start: row.start,
+              end: row.end,
+              text: row.text,
+              before: '',
+              after: '',
+              local: { reason: 'On this computer has not been read for this line yet.' } as Reading,
+              online: onlineFromVersion(row, {}),
+              choice: {} as CompareBeat['choice'],
+            }))).map((beat) => {
+              const versionBeat = storyBeats.find((row) => row.index === beat.index) || storyBeats.find((row) => row.text === beat.text);
+              const online = onlineFromVersion(versionBeat, beat.online || {});
+              const openRow = editing === beat.index;
+              return (
+                <article key={beat.index} className="rounded-lg border border-neutral-200 p-3 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <button type="button" onClick={() => onSeek(beat.start)} className="shrink-0 rounded bg-neutral-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-neutral-800 hover:bg-neutral-200">
+                      {Number(beat.start).toFixed(2)}s
+                    </button>
+                    <p className="text-xs text-neutral-900 flex-1">{beat.text}</p>
+                    <button type="button" onClick={() => setEditing(openRow ? null : beat.index)} className="shrink-0 rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">
+                      {openRow ? 'Close' : 'Edit'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-neutral-500">{beat.before ? `Before: ${beat.before}` : 'Start of the talk'}{beat.after ? ` · After: ${beat.after}` : ''}</p>
+                  {SECTIONS.map((section) => (
+                    <div key={section.id} className="grid grid-cols-[4.5rem_1fr_1fr] gap-2 items-stretch">
+                      <span className="text-[11px] font-semibold text-neutral-500 self-center">{section.label}</span>
+                      {(['local', 'online'] as const).map((track) => {
+                        const picked = beat.choice?.[section.id] === track;
+                        const reading = track === 'local' ? (beat.local || {}) : online;
+                        return (
+                          <button
+                            key={track}
+                            type="button"
+                            disabled={working !== ''}
+                            onClick={() => { void run({ action: 'choose', index: beat.index, section: section.id, track: picked ? '' : track }, 'choose'); }}
+                            className={`text-left rounded-md border px-2 py-1.5 text-[11px] ${picked ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}
+                          >
+                            <span className="block font-semibold text-neutral-800">{track === 'local' ? 'On this computer' : 'Online'}</span>
+                            <span className="block text-neutral-600 mt-0.5">{readingText(section.id, reading)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={working !== ''}
+                    onClick={() => { void makePicture(beat.index, online); }}
+                    className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the move…' : 'Make the picture and the move'}
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([
+                      ['local', 'picture', 'Picture on this computer', beat.local?.media_url || ''],
+                      ['online', 'picture', 'Picture online', online.media_url || ''],
+                      ['local', 'move', 'Video on this computer', beat.local?.move_url || ''],
+                      ['online', 'move', 'Video online', online.move_url || ''],
+                    ] as const).map(([track, kind, label, url]) => (
+                      <div key={`${track}-${kind}`} className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-semibold text-neutral-600">{label}</span>
+                          <button type="button" disabled={working !== '' || !url} onClick={() => { void run({ action: 'delete', index: beat.index, track, section: kind }, `delete-${track}-${kind}-${beat.index}`); }} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-40">{working === `delete-${track}-${kind}-${beat.index}` ? 'Deleting…' : 'Delete'}</button>
+                        </div>
+                        {url && kind === 'picture' && <img src={url} alt="" className="h-24 w-auto rounded border border-neutral-200 bg-white" />}
+                        {url && kind === 'move' && <video src={url} className="h-24 w-auto rounded border border-neutral-200 bg-white" muted playsInline controls />}
+                        {!url && <p className="text-[10px] text-neutral-400">None yet</p>}
+                      </div>
+                    ))}
+                  </div>
+                  {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.note) && (
+                    <div className="rounded-md border border-neutral-200 bg-white p-2">
+                      {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
+                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking for the move.</p>}
+                      {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
+                    </div>
+                  )}
+                  {openRow && versionBeat && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label className="text-[11px] text-neutral-600">Characters
+                        <input value={versionBeat.characters || ''} onChange={(event) => patch(versionBeat.index, { characters: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                      </label>
+                      <label className="text-[11px] text-neutral-600">Action
+                        <input value={versionBeat.action || ''} onChange={(event) => patch(versionBeat.index, { action: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                      </label>
+                      <label className="text-[11px] text-neutral-600">Motion
+                        <input value={versionBeat.motion || ''} onChange={(event) => patch(versionBeat.index, { motion: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                      </label>
+                      <label className="text-[11px] text-neutral-600">Words
+                        <input value={versionBeat.label || ''} onChange={(event) => patch(versionBeat.index, { label: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                      </label>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+            {note && <CopyableNotice text={note} className="text-xs text-neutral-700" />}
+          </div>
+        </div>
+        <div className="px-5 py-3 border-t border-neutral-200 flex justify-end gap-2">
+          <button type="button" disabled={working !== '' || !marked} onClick={() => { void run({ action: 'apply' }, 'apply'); }} className="px-3 py-1.5 text-xs font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
+            {working === 'apply' ? 'Placing…' : 'Use on this video'}
+          </button>
+          <button type="button" disabled={working !== '' || !marked} onClick={() => { void run({ action: 'teach' }, 'teach'); }} className="px-3 py-1.5 text-xs font-semibold rounded-md bg-neutral-900 text-white hover:bg-neutral-800 disabled:opacity-50">
+            {working === 'teach' ? 'Saving…' : 'Use for the next video'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
