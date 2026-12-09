@@ -402,12 +402,27 @@ def test_pause_tighten_closes_the_gap_and_keeps_the_words():
     assert graphic.start == 1.12
 
 
-def test_remotion_composition_counts_frames_from_the_captions():
+def test_remotion_composition_counts_frames_from_the_captions(tmp_path):
+    from app.services.shortform_pipeline import remotion_composition
     captions = [_caption(0.0, 2.0, "Hello there")]
-    state = SimpleNamespace(captions=captions, graphics=[], duration_seconds=2, settings=SimpleNamespace(domain_profile="education"), ai_ingestion={})
-    _, report = run_shortform_agents(state, [], [], False, None)
+    state = SimpleNamespace(captions=captions, graphics=[], duration_seconds=2, settings=SimpleNamespace(domain_profile="education"), ai_ingestion={}, source_media_path="")
+    _, report = run_shortform_agents(state, [], [], False, tmp_path)
     assert report["style_pack"] == "documentary"
     assert report["story"]["spine"]["hook"] == "Hello there"
+    assert report["remotion"]["composition"].endswith("remotion_composition.json")
+    card = SimpleNamespace(
+        id="card", start=0.0, end=1.0, template_id="look_effect", title="A new city",
+        parameters={"effect": "paper_cut", "end_scale": 1.12},
+    )
+    composition = remotion_composition(state, [card], report["story"], "documentary")
+    assert composition["durationInFrames"] == 60
+    assert composition["captions"][0]["text"] == "Hello there"
+    assert composition["captions"][0]["startMs"] == 0
+    assert composition["captions"][0]["endMs"] == 2000
+    assert composition["tracks"][0]["title"] == ""
+    assert composition["tracks"][0]["from"] == 0
+    assert composition["tracks"][0]["durationInFrames"] == 30
+    assert composition["story"]["hook"] == "Hello there"
 
 
 def test_grade_warms_direct_response_and_export_is_vertical_1080():

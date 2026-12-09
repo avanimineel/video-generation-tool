@@ -1,0 +1,237 @@
+import {loadFont} from '@remotion/google-fonts/Inter';
+import React from 'react';
+import {AbsoluteFill, Easing, Img, OffthreadVideo, Sequence, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
+
+const {fontFamily} = loadFont('normal', {weights: ['400'], subsets: ['latin']});
+
+export type CaptionLine = {
+  text: string;
+  startMs: number;
+  endMs: number;
+  timestampMs: number | null;
+  confidence: number | null;
+};
+
+export type Track = {
+  id: string;
+  template: string;
+  from: number;
+  durationInFrames: number;
+  effect: string;
+  title: string;
+  easing: string;
+  blend: string;
+  vfx: string;
+  endScale: number;
+  media: string;
+  move: string;
+};
+
+export type ShortFormProps = {
+  fps: number;
+  width: number;
+  height: number;
+  durationInFrames: number;
+  stylePack: string;
+  source: string;
+  story: Record<string, string>;
+  captions: CaptionLine[];
+  tracks: Track[];
+};
+
+const GROUND: Record<string, string> = {
+  direct_response: '#1c1917',
+  explainer: '#f4efe4',
+  documentary: '#111111',
+};
+
+export const calculateShortForm = ({props}: {props: ShortFormProps}) => {
+  return {
+    durationInFrames: Math.max(1, Math.round(props.durationInFrames || 30)),
+    fps: props.fps || 30,
+    width: props.width || 1080,
+    height: props.height || 1920,
+  };
+};
+
+const ease = {
+  easing: Easing.bezier(0.16, 1, 0.3, 1),
+  extrapolateLeft: 'clamp' as const,
+  extrapolateRight: 'clamp' as const,
+};
+
+function steppedFrame(frame: number, fps: number, effect: string) {
+  if (effect !== 'paper_craft' && effect !== 'scrapbook') return frame;
+  const step = Math.max(1, Math.round(fps / 12));
+  return Math.floor(frame / step) * step;
+}
+
+function PunchScale({tracks, children}: {tracks: Track[]; children: React.ReactNode}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const hit = tracks.find((track) => track.template === 'source_reframe' && frame >= track.from && frame < track.from + track.durationInFrames);
+  const scale = hit
+    ? interpolate(frame - hit.from, [0, Math.max(1, hit.durationInFrames - 1)], [1, hit.endScale || 1.15], ease)
+    : 1;
+  return (
+    <AbsoluteFill style={{scale}}>
+      {children}
+    </AbsoluteFill>
+  );
+}
+
+function Weather({effect}: {effect: string}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const local = steppedFrame(frame, fps, effect);
+  if (effect === 'fog') {
+    const opacity = interpolate(local, [0, 0.4 * fps], [0, 0.45], ease);
+    return <AbsoluteFill style={{background: '#e7e5e4', opacity}} />;
+  }
+  if (effect === 'rain') {
+    return (
+      <AbsoluteFill>
+        {Array.from({length: 18}, (_, index) => (
+          <div
+            key={index}
+            style={{
+              position: 'absolute',
+              left: `${(index * 53) % 100}%`,
+              top: interpolate((local + index * 4) % 30, [0, 30], [-10, 110], ease),
+              width: 2,
+              height: 36,
+              background: 'rgba(255,255,255,0.55)',
+            }}
+          />
+        ))}
+      </AbsoluteFill>
+    );
+  }
+  if (effect === 'confetti') {
+    return (
+      <AbsoluteFill>
+        {Array.from({length: 12}, (_, index) => (
+          <div
+            key={index}
+            style={{
+              position: 'absolute',
+              left: `${(index * 17) % 90}%`,
+              top: interpolate((local + index * 6) % 40, [0, 40], [-8, 100], ease),
+              width: 14,
+              height: 8,
+              background: ['#b45309', '#1d4ed8', '#b91c1c', '#a16207'][index % 4],
+            }}
+          />
+        ))}
+      </AbsoluteFill>
+    );
+  }
+  if (effect === 'light_leak') {
+    const opacity = interpolate(local % 20, [0, 10, 20], [0.15, 0.45, 0.15], ease);
+    return <AbsoluteFill style={{background: 'linear-gradient(120deg, rgba(251,146,60,0.0), rgba(251,146,60,0.85))', opacity}} />;
+  }
+  return null;
+}
+
+function Card({track}: {track: Track}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const local = steppedFrame(frame, fps, track.effect);
+  const opacity = interpolate(local, [0, 0.2 * fps], [0, 1], ease);
+  const picture = track.move || track.media;
+  const stream = track.template.includes('stream') || track.effect === 'live_frame';
+  return (
+    <AbsoluteFill style={{opacity, justifyContent: 'center', alignItems: 'center'}}>
+      <div
+        style={{
+          width: '72%',
+          height: '42%',
+          marginTop: '-8%',
+          background: '#f4efe4',
+          border: stream ? '8px solid #111' : '1px solid #d6d3d1',
+          boxShadow: '0 18px 40px rgba(0,0,0,0.18)',
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'center',
+        }}
+      >
+        {picture ? (
+          picture.endsWith('.mp4') ? (
+            <OffthreadVideo src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+          ) : (
+            <Img src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+          )
+        ) : (
+          <div style={{padding: 36, fontFamily, fontSize: 42, lineHeight: 1.25, color: '#1c1917', textAlign: 'center'}}>
+            {track.title}
+          </div>
+        )}
+        {stream ? <div style={{position: 'absolute', left: '14%', right: '14%', bottom: '22%', height: 10, background: '#111'}} /> : null}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+function TrackView({track}: {track: Track}) {
+  const effect = track.effect || track.vfx;
+  if (track.template === 'source_reframe') return null;
+  if (effect === 'fog' || effect === 'rain' || effect === 'confetti' || effect === 'light_leak') {
+    return <Weather effect={effect} />;
+  }
+  if (track.template === 'kinetic_typography') {
+    return <Card track={{...track, media: '', move: ''}} />;
+  }
+  return <Card track={track} />;
+}
+
+function CaptionLineView({line}: {line: CaptionLine}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const opacity = interpolate(frame, [0, 0.12 * fps], [0, 1], ease);
+  return (
+    <AbsoluteFill style={{justifyContent: 'flex-end', alignItems: 'center', paddingBottom: '18%'}}>
+      <div
+        style={{
+          opacity,
+          maxWidth: 900,
+          background: 'rgba(0,0,0,0.72)',
+          color: '#fff',
+          fontFamily,
+          fontSize: 42,
+          lineHeight: 1.3,
+          textAlign: 'center',
+          padding: '16px 28px',
+          borderRadius: 8,
+        }}
+      >
+        {line.text}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+export const ShortForm: React.FC<ShortFormProps> = ({stylePack, source, captions, tracks}) => {
+  const {fps} = useVideoConfig();
+  return (
+    <AbsoluteFill style={{background: GROUND[stylePack] || GROUND.documentary}}>
+      <PunchScale tracks={tracks}>
+        {source ? <OffthreadVideo src={source} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
+      </PunchScale>
+      {tracks.map((track) => (
+        <Sequence key={track.id || `${track.template}-${track.from}`} from={track.from} durationInFrames={Math.max(1, track.durationInFrames)}>
+          <TrackView track={track} />
+        </Sequence>
+      ))}
+      {captions.map((line) => {
+        const from = Math.max(0, Math.round((line.startMs / 1000) * fps));
+        const end = Math.max(from + 1, Math.round((line.endMs / 1000) * fps));
+        return (
+          <Sequence key={`${line.timestampMs}-${line.text}`} from={from} durationInFrames={end - from}>
+            <CaptionLineView line={line} />
+          </Sequence>
+        );
+      })}
+    </AbsoluteFill>
+  );
+};

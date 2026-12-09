@@ -32,6 +32,8 @@ interface TopNavBarProps {
   isSavingDaVinciProject?: boolean;
   onExportComp: () => void;
   onBurnAndDownload: (subtitlesOnly?: boolean, forceRerender?: boolean) => void;
+  onRenderComposition?: () => void;
+  compositionNote?: string;
   isRightSidebarCollapsed?: boolean;
   onToggleRightSidebar?: () => void;
   onOpenFeedbackDashboard?: () => void;
@@ -62,6 +64,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onSaveDaVinciProject,
   isSavingDaVinciProject = false,
   onBurnAndDownload,
+  onRenderComposition,
+  compositionNote,
   isRightSidebarCollapsed = false,
   onToggleRightSidebar,
   onOpenFeedbackDashboard,
@@ -495,7 +499,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             </span>
           </div>
         ) : (
-          <div className="relative flex items-center" ref={exportMenuRef}>
+          <div className="relative flex items-center gap-2" ref={exportMenuRef}>
+            {compositionNote && <span className="max-w-[12rem] shrink-0 truncate text-[10px] text-neutral-600" title={compositionNote}>{compositionNote}</span>}
             <div className="inline-flex rounded-md shadow-2xs">
               <button
                 onClick={() => onBurnAndDownload(false, false)}
@@ -559,6 +564,24 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                     <div className="text-[10px] text-neutral-500">Subtitles, graphics, B-roll, and splits</div>
                   </div>
                 </button>
+                {onRenderComposition && (
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onRenderComposition();
+                    }}
+                    className="w-full flex items-start gap-2 p-2 rounded hover:bg-neutral-50 text-left transition mt-0.5"
+                  >
+                    <Film className="h-4 w-4 text-neutral-600 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-semibold text-neutral-900">Composition MP4</div>
+                      <div className="text-[10px] text-neutral-500">Remotion draw of this edit. Sound stays on the full export.</div>
+                    </div>
+                  </button>
+                )}
+                {project?.ai_ingestion?.remotion_export?.url && (
+                  <a href={project.ai_ingestion.remotion_export.url} className="block px-2 py-1.5 text-[10px] font-semibold text-neutral-700 underline">Open the composition file</a>
+                )}
               </div>
             )}
           </div>

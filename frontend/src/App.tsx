@@ -101,6 +101,7 @@ export const App: React.FC = () => {
   const [editorialPlanOpen, setEditorialPlanOpen] = useState(false);
   const [editorialFocus, setEditorialFocus] = useState<'captions' | 'plan'>('plan');
   const [compareOpen, setCompareOpen] = useState(false);
+  const [compositionNote, setCompositionNote] = useState('');
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed((prev) => {
@@ -1109,6 +1110,33 @@ export const App: React.FC = () => {
     setSelectedGraphicId(newG.id);
   };
 
+  const handleRenderComposition = async () => {
+    if (!project?.id) return;
+    setCompositionNote('Rendering the composition. Sound stays on the full export.');
+    try {
+      await api.renderComposition(project.id, 'video');
+      const started = Date.now();
+      const timer = window.setInterval(async () => {
+        try {
+          const fresh = await api.getProject(project.id);
+          const exp = fresh.ai_ingestion?.remotion_export;
+          if (exp?.status === 'ready') {
+            window.clearInterval(timer);
+            setProject({...fresh, video_url: project.video_url});
+            setCompositionNote('The composition file is ready. Open it from the export menu.');
+          } else if (exp?.status === 'failed' || Date.now() - started > 20 * 60 * 1000) {
+            window.clearInterval(timer);
+            setCompositionNote(exp?.detail || 'The composition did not render.');
+          }
+        } catch {
+          window.clearInterval(timer);
+        }
+      }, 4000);
+    } catch (error) {
+      setCompositionNote(error instanceof Error ? error.message : 'The composition did not render.');
+    }
+  };
+
   return (
     <div className="h-screen w-screen flex flex-col bg-neutral-100 text-neutral-900 overflow-hidden font-sans">
       {/* 1. Top Navigation Bar */}
@@ -1145,6 +1173,8 @@ export const App: React.FC = () => {
         isSavingDaVinciProject={isSavingDaVinciProject}
         onExportComp={() => {}}
         onBurnAndDownload={handleBurnAndDownload}
+        onRenderComposition={() => { void handleRenderComposition(); }}
+        compositionNote={compositionNote}
         isRightSidebarCollapsed={isRightSidebarCollapsed}
         onToggleRightSidebar={toggleRightSidebar}
         onOpenFeedbackDashboard={() => setIsFeedbackModalOpen(true)}
