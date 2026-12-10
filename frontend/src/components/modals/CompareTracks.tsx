@@ -203,7 +203,7 @@ export function CompareTracks({
       if (body.action === 'picture' || body.action === 'move') {
         const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
         if (made?.note) setNote(made.note);
-        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the move are on this line. Mark Picture, then use them on this video.' : 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this line. Mark Picture, then use them on this video.' : 'The graphic is on this line. The animation did not come back, so this line keeps the graphic.');
         else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
       }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
@@ -239,12 +239,12 @@ export function CompareTracks({
         return;
       }
       setWorking(`move-${index}`);
-      setNote('The graphic is on this line. Asking for the move.');
+      setNote('The graphic is on this line. Asking the saved keys for the animation.');
       const move = await api.compareTracks(project.id, { action: 'move', index });
       onSaved(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
-      if (finished?.move_url) setNote('The graphic and the move are on this line. Mark Picture, then use them on this video.');
-      else setNote(finished?.note || 'The graphic is on this line. The move did not come back, so this line keeps the graphic.');
+      if (finished?.move_url) setNote('The graphic and the animation are on this line. Mark Picture, then use them on this video.');
+      else setNote(finished?.note || 'The graphic is on this line. The animation did not come back, so this line keeps the graphic.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
     } finally {
@@ -454,7 +454,7 @@ export function CompareTracks({
                     onClick={() => { void makePicture(beat.index, online); }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the move…' : 'Make the picture and the move'}
+                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the animation…' : 'Make the picture and the animation'}
                   </button>
                   <div className="grid grid-cols-2 gap-2">
                     {([
@@ -477,7 +477,7 @@ export function CompareTracks({
                   {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.note) && (
                     <div className="rounded-md border border-neutral-200 bg-white p-2">
                       {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
-                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking for the move.</p>}
+                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking the saved keys for the animation.</p>}
                       {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
                     </div>
                   )}
