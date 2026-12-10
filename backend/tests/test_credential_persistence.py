@@ -82,6 +82,21 @@ def test_cloudflare_account_is_saved_for_the_studio(vault, monkeypatch):
     assert caught.value.status_code == 400
 
 
+def test_krea_key_is_saved_for_the_studio(vault, monkeypatch):
+    from fastapi import HTTPException
+    from app.api import media
+    monkeypatch.setattr(media.media_search_service, 'get_providers_status', lambda: {})
+    saved = asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(krea_api_key='krea-studio-token-9f3ab2')))
+    assert saved['success'] is True
+    status = asyncio.run(media.get_provider_configuration())
+    assert status['krea_saved'] is True
+    assert 'krea-studio' not in str(status)
+    assert config.get_provider_key('KREA_API_KEY') == 'krea-studio-token-9f3ab2'
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(krea_api_key='your_krea_key')))
+    assert caught.value.status_code == 400
+
+
 def test_picture_keys_are_tried_in_order(vault):
     config.save_gemini_keys(['first-real-secret', 'second-real-secret', 'first-real-secret'])
     config.save_env_key('GOOGLE_API_KEY', 'alias-real-secret')

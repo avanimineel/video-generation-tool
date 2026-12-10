@@ -9,7 +9,9 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
   const [pixabay, setPixabay] = useState('');
   const [cloudflareAccount, setCloudflareAccount] = useState('');
   const [cloudflareToken, setCloudflareToken] = useState('');
+  const [krea, setKrea] = useState('');
   const [geminiSaved, setGeminiSaved] = useState(false);
+  const [kreaSaved, setKreaSaved] = useState(false);
   const [cloudflareAccountSaved, setCloudflareAccountSaved] = useState(false);
   const [cloudflareTokenSaved, setCloudflareTokenSaved] = useState(false);
   const [note, setNote] = useState('');
@@ -22,10 +24,12 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       setGeminiSaved(Boolean(status.gemini_saved));
       setCloudflareAccountSaved(Boolean(status.cloudflare_account_saved));
       setCloudflareTokenSaved(Boolean(status.cloudflare_token_saved));
+      setKreaSaved(Boolean(status.krea_saved));
     }).catch(() => {
       setGeminiSaved(false);
       setCloudflareAccountSaved(false);
       setCloudflareTokenSaved(false);
+      setKreaSaved(false);
     });
   }, [open]);
 
@@ -39,8 +43,8 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       setNote('Paste the Cloudflare account id and the API token together.');
       return;
     }
-    if (!lines.length && !pexels.trim() && !pixabay.trim() && !account) {
-      setNote('Paste one Gemini key on each line, a Pexels or Pixabay key, or the Cloudflare account.');
+    if (!lines.length && !pexels.trim() && !pixabay.trim() && !account && !krea.trim()) {
+      setNote('Paste one Gemini key on each line, a Pexels or Pixabay key, the Cloudflare account, or a Krea key.');
       return;
     }
     setWorking(true);
@@ -52,6 +56,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         pixabay_api_key: pixabay.trim() || undefined,
         cloudflare_account_id: account || undefined,
         cloudflare_api_token: token || undefined,
+        krea_api_key: krea.trim() || undefined,
       });
       if (!saved) throw new Error('The keys could not be saved.');
       setGemini('');
@@ -59,7 +64,9 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       setPixabay('');
       setCloudflareAccount('');
       setCloudflareToken('');
+      setKrea('');
       if (lines.length) setGeminiSaved(true);
+      if (krea.trim()) setKreaSaved(true);
       if (account) {
         setCloudflareAccountSaved(true);
         setCloudflareTokenSaved(true);
@@ -68,6 +75,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       if (lines.length > 1) parts.push(`${lines.length} Gemini keys are saved for this studio. The next key is used when one is over its limit.`);
       else if (lines.length === 1) parts.push('The Gemini key is saved for this studio. Add another line when you have a second key.');
       if (account) parts.push('The Cloudflare account is saved for this studio. Every project uses it.');
+      if (krea.trim()) parts.push('The Krea key is saved for this studio. Every project uses it.');
       setNote(parts.length ? parts.join(' ') : 'Saved for this studio. Every project uses these keys.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The keys could not be saved.');
@@ -114,6 +122,10 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         {cloudflareAccountSaved && cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">A Cloudflare account is already saved for this studio. Paste both again to replace them.</p>}
         {cloudflareAccountSaved && !cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">The Cloudflare account id is saved. Paste the API token as well.</p>}
         {!cloudflareAccountSaved && cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">The Cloudflare API token is saved. Paste the account id as well.</p>}
+        <label className="mt-3 block text-xs font-semibold" htmlFor="studio-krea-key">Krea API key</label>
+        <input id="studio-krea-key" type="password" value={krea} onChange={(event) => setKrea(event.target.value)} autoComplete="off" placeholder="From krea.ai/app/api/tokens" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
+        <p className="mt-1 text-[11px] text-neutral-500">Used for pictures and video from Krea. A saved key is not shown again.</p>
+        {kreaSaved && <p className="mt-1 text-[11px] text-neutral-700">A Krea key is already saved for this studio. Paste it again to replace it.</p>}
         {note && <CopyableNotice text={note} className="mt-3 text-xs text-neutral-800" />}
         <button type="button" disabled={working} onClick={() => { void save(); }} className="mt-3 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           {working ? 'Saving…' : 'Save keys'}
