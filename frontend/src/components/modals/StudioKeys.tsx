@@ -7,22 +7,40 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
   const [gemini, setGemini] = useState('');
   const [pexels, setPexels] = useState('');
   const [pixabay, setPixabay] = useState('');
+  const [cloudflareAccount, setCloudflareAccount] = useState('');
+  const [cloudflareToken, setCloudflareToken] = useState('');
   const [geminiSaved, setGeminiSaved] = useState(false);
+  const [cloudflareAccountSaved, setCloudflareAccountSaved] = useState(false);
+  const [cloudflareTokenSaved, setCloudflareTokenSaved] = useState(false);
   const [note, setNote] = useState('');
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setNote('');
-    api.getProviderConfiguration().then((status) => setGeminiSaved(Boolean(status.gemini_saved))).catch(() => setGeminiSaved(false));
+    api.getProviderConfiguration().then((status) => {
+      setGeminiSaved(Boolean(status.gemini_saved));
+      setCloudflareAccountSaved(Boolean(status.cloudflare_account_saved));
+      setCloudflareTokenSaved(Boolean(status.cloudflare_token_saved));
+    }).catch(() => {
+      setGeminiSaved(false);
+      setCloudflareAccountSaved(false);
+      setCloudflareTokenSaved(false);
+    });
   }, [open]);
 
   if (!open) return null;
 
   async function save() {
     const lines = gemini.split('\n').map((line) => line.trim()).filter(Boolean);
-    if (!lines.length && !pexels.trim() && !pixabay.trim()) {
-      setNote('Paste one Gemini key on each line, or a Pexels or Pixabay key.');
+    const account = cloudflareAccount.trim();
+    const token = cloudflareToken.trim();
+    if ((account && !token) || (!account && token)) {
+      setNote('Paste the Cloudflare account id and the API token together.');
+      return;
+    }
+    if (!lines.length && !pexels.trim() && !pixabay.trim() && !account) {
+      setNote('Paste one Gemini key on each line, a Pexels or Pixabay key, or the Cloudflare account.');
       return;
     }
     setWorking(true);
@@ -32,19 +50,25 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         gemini_api_key: lines.join('\n') || undefined,
         pexels_api_key: pexels.trim() || undefined,
         pixabay_api_key: pixabay.trim() || undefined,
+        cloudflare_account_id: account || undefined,
+        cloudflare_api_token: token || undefined,
       });
       if (!saved) throw new Error('The keys could not be saved.');
       setGemini('');
       setPexels('');
       setPixabay('');
+      setCloudflareAccount('');
+      setCloudflareToken('');
       if (lines.length) setGeminiSaved(true);
-      setNote(
-        lines.length > 1
-          ? `${lines.length} Gemini keys are saved for this studio. The next key is used when one is over its limit.`
-          : lines.length === 1
-            ? 'The Gemini key is saved for this studio. Add another line when you have a second key.'
-            : 'Saved for this studio. Every project uses these keys.',
-      );
+      if (account) {
+        setCloudflareAccountSaved(true);
+        setCloudflareTokenSaved(true);
+      }
+      const parts: string[] = [];
+      if (lines.length > 1) parts.push(`${lines.length} Gemini keys are saved for this studio. The next key is used when one is over its limit.`);
+      else if (lines.length === 1) parts.push('The Gemini key is saved for this studio. Add another line when you have a second key.');
+      if (account) parts.push('The Cloudflare account is saved for this studio. Every project uses it.');
+      setNote(parts.length ? parts.join(' ') : 'Saved for this studio. Every project uses these keys.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The keys could not be saved.');
     } finally {
@@ -57,7 +81,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       <div
         role="dialog"
         aria-labelledby="studio-keys-title"
-        className="mt-14 w-full max-w-md rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-lg"
+        className="mt-14 max-h-[calc(100vh-5rem)] w-full max-w-md overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-lg"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -82,6 +106,14 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         <input id="studio-pexels-key" type="password" value={pexels} onChange={(event) => setPexels(event.target.value)} autoComplete="off" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
         <label className="mt-3 block text-xs font-semibold" htmlFor="studio-pixabay-key">Pixabay API key</label>
         <input id="studio-pixabay-key" type="password" value={pixabay} onChange={(event) => setPixabay(event.target.value)} autoComplete="off" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
+        <label className="mt-3 block text-xs font-semibold" htmlFor="studio-cloudflare-account">Cloudflare account id</label>
+        <input id="studio-cloudflare-account" value={cloudflareAccount} onChange={(event) => setCloudflareAccount(event.target.value)} autoComplete="off" placeholder="From Workers AI, Use REST API" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
+        <label className="mt-3 block text-xs font-semibold" htmlFor="studio-cloudflare-token">Cloudflare API token</label>
+        <input id="studio-cloudflare-token" type="password" value={cloudflareToken} onChange={(event) => setCloudflareToken(event.target.value)} autoComplete="off" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
+        <p className="mt-1 text-[11px] text-neutral-500">Used for pictures from Cloudflare. A saved value is not shown again.</p>
+        {cloudflareAccountSaved && cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">A Cloudflare account is already saved for this studio. Paste both again to replace them.</p>}
+        {cloudflareAccountSaved && !cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">The Cloudflare account id is saved. Paste the API token as well.</p>}
+        {!cloudflareAccountSaved && cloudflareTokenSaved && <p className="mt-1 text-[11px] text-neutral-700">The Cloudflare API token is saved. Paste the account id as well.</p>}
         {note && <CopyableNotice text={note} className="mt-3 text-xs text-neutral-800" />}
         <button type="button" disabled={working} onClick={() => { void save(); }} className="mt-3 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           {working ? 'Saving…' : 'Save keys'}
