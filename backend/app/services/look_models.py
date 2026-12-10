@@ -244,7 +244,12 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
     cursor, cursor_note = _cursor_still(prompt, output_path)
     if cursor:
         return cursor, ""
-    lead = "The online picture service is over its limit. The next saved key was tried." if limited else "The online picture service did not return a graphic."
+    if limited and len(keys) > 1:
+        lead = "The online picture service is over its limit. The next saved key was tried."
+    elif limited:
+        lead = "The online picture service is over its limit."
+    else:
+        lead = "The online picture service did not return a graphic."
     return None, " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
 
 
