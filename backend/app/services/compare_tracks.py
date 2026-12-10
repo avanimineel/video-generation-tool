@@ -451,7 +451,7 @@ def _drop_placed(state, url: str, path: str, kind: str) -> None:
 def make_move(state, index: int) -> dict:
     """Ask for the move after the graphic is already on the line."""
     from app.core.config import settings
-    from app.services.look_models import _veo_move, paper_prompt
+    from app.services.look_models import animate, paper_prompt
 
     document = _document(state)
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
@@ -474,7 +474,7 @@ def make_move(state, index: int) -> dict:
         online.get("action") or "",
         _picture_context(document, beat),
     )
-    made = _veo_move(prompt, dest / "move.mp4")
+    made = animate(prompt, online["media_path"], dest / "move.mp4")
     if not made.get("path"):
         online["note"] = made.get("error") or "The move did not come back, so this line keeps the graphic."
     else:

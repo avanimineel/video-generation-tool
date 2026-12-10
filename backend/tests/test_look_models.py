@@ -12,9 +12,9 @@ def test_each_look_and_finish_names_its_model_and_clip():
         assert story["plan"] == "gemini-3-flash-preview"
         assert caption["plan"] == "Qwen/Qwen2.5-3B-Instruct"
         assert story["still"] == STILL_MODELS[0] == "gemini-3.1-flash-image"
-        assert story["still_fallback"] == ["gemini-2.5-flash-image", "flux"]
+        assert story["still_fallback"] == ["gemini-2.5-flash-image", "@cf/black-forest-labs/flux-2-dev", "krea/krea-3", "flux"]
         assert story["move"] == MOVE_MODELS[0] == "veo-3.1-generate-preview"
-        assert story["move_fallback"] == ["veo-2.0-generate-001"]
+        assert story["move_fallback"] == ["veo-2.0-generate-001", "kling/kling-2.5"]
         assert story["finish"].endswith(f"{finish}.png")
         kinetic = assignment("kinetic", finish, "story")
         assert kinetic["still"] == ""
@@ -61,6 +61,28 @@ def test_the_next_gemini_key_is_used_when_the_first_is_over_its_limit(monkeypatc
     assert (tmp_path / "still.png").read_bytes() == b"png-bytes"
 
 
+def test_one_limited_key_does_not_claim_another_was_tried(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["spent-key"])
+    monkeypatch.setattr(look_models, "_cursor_still", lambda *args, **kwargs: (None, "Cursor (composer-2.5) took too long and did not return a picture."))
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    made, note = look_models._gemini_still("a door", tmp_path / "still.png")
+    assert made is None
+    assert "over its limit" in note
+    assert "next saved key" not in note
+    assert "composer-2.5" in note
+
+
 def test_a_text_reply_from_cursor_is_not_a_picture(monkeypatch, tmp_path):
     from app.services import look_models
     import google.genai as genai
@@ -86,3 +108,100 @@ def test_a_missed_model_is_not_called_during_tests():
     from pathlib import Path
     from app.services.look_models import generate_paper_cut
     assert generate_paper_cut("book", "open", Path("/tmp/paper-cut-test")) is None
+
+
+class _Response:
+    def __init__(self, status, payload=None, content=b"", headers=None):
+        self.status_code = status
+        self._payload = payload
+        self.content = content
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+
+def test_cloudflare_decodes_the_picture(monkeypatch, tmp_path):
+    import base64
+    from app.services import look_models
+
+    png = base64.b64encode(b"\x89PNG" + b"x" * 40).decode()
+
+    def post(url, **kwargs):
+        assert "@cf/black-forest-labs/flux-2-dev" in url
+        assert kwargs["headers"]["Authorization"] == "Bearer cf-token-value"
+        assert kwargs["files"]["width"][1] == "1080"
+        assert kwargs["files"]["height"][1] == "1920"
+        return _Response(200, {"result": {"image": png}}, headers={"content-type": "application/json"})
+
+    monkeypatch.setattr(look_models, "_provider_key", lambda name: "a1b2c3d4e5f6789012345678abcdef01" if name.endswith("ACCOUNT_ID") else "cf-token-value")
+    monkeypatch.setattr(look_models, "_http", lambda: type("Http", (), {"post": staticmethod(post)}))
+    made, note = look_models._cloudflare_still("a door", tmp_path / "still.png")
+    assert note == ""
+    assert made["model"] == "@cf/black-forest-labs/flux-2-dev"
+    assert (tmp_path / "still.png").read_bytes().startswith(b"\x89PNG")
+
+
+def test_krea_animates_the_still_when_veo_does_not(monkeypatch, tmp_path):
+    from app.services import look_models
+
+    still = tmp_path / "still.png"
+    still.write_bytes(b"\x89PNG" + b"x" * 40)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        if url.endswith("/assets"):
+            return _Response(200, {"image_url": "https://cdn.example/still.png"})
+        if url.endswith("/kling/kling-2.5"):
+            assert kwargs["json"]["start_image"] == "https://cdn.example/still.png"
+            assert kwargs["json"]["aspect_ratio"] == "9:16"
+            return _Response(200, {"job_id": "job-1", "status": "queued"})
+        raise AssertionError(url)
+
+    def get(url, **kwargs):
+        if url.endswith("/jobs/job-1"):
+            return _Response(200, {"status": "completed", "result": {"urls": ["https://cdn.example/move.mp4"]}})
+        if url == "https://cdn.example/move.mp4":
+            return _Response(200, content=b"mp4-bytes" + b"x" * 40)
+        raise AssertionError(url)
+
+    monkeypatch.setattr(look_models, "_provider_key", lambda name: "krea-studio-token-9f3ab2" if name == "KREA_API_KEY" else "")
+    monkeypatch.setattr(look_models, "_veo_move", lambda *args, **kwargs: {"error": "The move model is not available on the saved keys, so this line keeps the graphic."})
+    monkeypatch.setattr(look_models, "_http", lambda: type("Http", (), {"post": staticmethod(post), "get": staticmethod(get)}))
+    made = look_models.animate("a door opens", still, tmp_path / "move.mp4")
+    assert made["model"] == "kling/kling-2.5"
+    assert (tmp_path / "move.mp4").read_bytes().startswith(b"mp4-bytes")
+    assert any(url.endswith("/kling/kling-2.5") for url in calls)
+
+
+def test_a_missed_gemini_still_tries_cloudflare_then_krea(monkeypatch, tmp_path):
+    from app.services import look_models
+
+    monkeypatch.setenv("LOOK_MODELS_LIVE", "1")
+    order = []
+
+    def miss(name):
+        def _miss(*args, **kwargs):
+            order.append(name)
+            return None, f"{name} missed"
+        return _miss
+
+    def krea(prompt, output_path):
+        order.append("krea")
+        output_path.write_bytes(b"jpg")
+        return {"path": str(output_path), "model": look_models.KREA_STILL_MODEL}, ""
+
+    def moved(prompt, still_path, output_path):
+        order.append("animate")
+        return {"path": "", "model": "", "error": "no animation"}
+
+    monkeypatch.setattr(look_models, "_gemini_still", miss("gemini"))
+    monkeypatch.setattr(look_models, "_cloudflare_still", miss("cloudflare"))
+    monkeypatch.setattr(look_models, "_krea_still", krea)
+    monkeypatch.setattr(look_models, "_flux_still", miss("flux"))
+    monkeypatch.setattr(look_models, "animate", moved)
+    made = look_models.generate_paper_cut("door", "opens", tmp_path / "out")
+    assert order == ["gemini", "cloudflare", "krea", "animate"]
+    assert made["model"] == "krea/krea-3"
+    assert made["move_error"] == "no animation"
