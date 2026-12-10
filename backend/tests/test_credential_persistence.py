@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import stat
@@ -54,6 +55,46 @@ def test_corrupt_store_is_not_silently_overwritten(vault):
     vault.parent.mkdir();vault.write_text('{broken')
     with pytest.raises(RuntimeError):config.save_env_key('GEMINI_API_KEY','real-fixture-secret')
     assert vault.read_text()=='{broken'
+
+
+def test_cloudflare_account_is_saved_for_the_studio(vault, monkeypatch):
+    config.save_env_key('CLOUDFLARE_ACCOUNT_ID', 'a1b2c3d4e5f6789012345678abcdef01')
+    config.save_env_key('CLOUDFLARE_API_TOKEN', 'cfut-workers-ai-token-9f3a')
+    assert config.get_provider_key('CLOUDFLARE_ACCOUNT_ID') == 'a1b2c3d4e5f6789012345678abcdef01'
+    assert config.get_provider_key('CLOUDFLARE_API_TOKEN') == 'cfut-workers-ai-token-9f3a'
+    with pytest.raises(ValueError):
+        config.save_env_key('CLOUDFLARE_API_TOKEN', 'your_cloudflare_token')
+    assert config.get_provider_key('CLOUDFLARE_API_TOKEN') == 'cfut-workers-ai-token-9f3a'
+
+    from fastapi import HTTPException
+    from app.api import media
+    monkeypatch.setattr(media.media_search_service, 'get_providers_status', lambda: {})
+    saved = asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(
+        cloudflare_account_id='a1b2c3d4e5f6789012345678abcdef01',
+        cloudflare_api_token='cfut-workers-ai-token-9f3a',
+    )))
+    assert saved['success'] is True
+    status = asyncio.run(media.get_provider_configuration())
+    assert status['cloudflare_saved'] is True
+    assert 'cfut' not in str(status)
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(cloudflare_api_token='your_cloudflare_token')))
+    assert caught.value.status_code == 400
+
+
+def test_krea_key_is_saved_for_the_studio(vault, monkeypatch):
+    from fastapi import HTTPException
+    from app.api import media
+    monkeypatch.setattr(media.media_search_service, 'get_providers_status', lambda: {})
+    saved = asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(krea_api_key='krea-studio-token-9f3ab2')))
+    assert saved['success'] is True
+    status = asyncio.run(media.get_provider_configuration())
+    assert status['krea_saved'] is True
+    assert 'krea-studio' not in str(status)
+    assert config.get_provider_key('KREA_API_KEY') == 'krea-studio-token-9f3ab2'
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(krea_api_key='your_krea_key')))
+    assert caught.value.status_code == 400
 
 
 def test_picture_keys_are_tried_in_order(vault):

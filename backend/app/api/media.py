@@ -85,12 +85,23 @@ class ProviderKeysRequest(BaseModel):
     pexels_api_key: Optional[str] = None
     pixabay_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
+    cloudflare_api_token: Optional[str] = None
+    cloudflare_account_id: Optional[str] = None
+    krea_api_key: Optional[str] = None
 
 # 1. Provider Status & Configuration
 @router.get("/providers/configuration")
 async def get_provider_configuration():
     from app.core.config import get_provider_key
-    return {'gemini_saved': bool(get_provider_key('GEMINI_API_KEY'))}
+    token = bool(get_provider_key('CLOUDFLARE_API_TOKEN'))
+    account = bool(get_provider_key('CLOUDFLARE_ACCOUNT_ID'))
+    return {
+        'gemini_saved': bool(get_provider_key('GEMINI_API_KEY')),
+        'cloudflare_saved': token and account,
+        'cloudflare_token_saved': token,
+        'cloudflare_account_saved': account,
+        'krea_saved': bool(get_provider_key('KREA_API_KEY')),
+    }
 
 @router.get("/providers/status")
 async def get_providers_status():
@@ -105,7 +116,16 @@ async def save_provider_keys(req: ProviderKeysRequest):
         save_env_key("PIXABAY_API_KEY", req.pixabay_api_key.strip())
     if req.gemini_api_key is not None:
         from app.core.config import save_gemini_keys, split_keys
-        save_gemini_keys(split_keys(req.gemini_api_key))
+        try:
+            save_gemini_keys(split_keys(req.gemini_api_key))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if req.cloudflare_api_token is not None:
+        save_env_key("CLOUDFLARE_API_TOKEN", req.cloudflare_api_token.strip())
+    if req.cloudflare_account_id is not None:
+        save_env_key("CLOUDFLARE_ACCOUNT_ID", req.cloudflare_account_id.strip())
+    if req.krea_api_key is not None:
+        save_env_key("KREA_API_KEY", req.krea_api_key.strip())
     reload_env()
     return {
         "success": True,

@@ -1216,7 +1216,7 @@ export const api = {
   },
 
   // --- Media & Stock Acquisition API ---
-  async getProviderConfiguration(): Promise<{ gemini_saved: boolean }> {
+  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; krea_saved?: boolean }> {
     const res = await fetch(`${API_BASE}/media/providers/configuration`);
     if (!res.ok) throw new Error('Could not read saved provider configuration');
     return res.json();
@@ -1237,18 +1237,27 @@ export const api = {
     };
   },
 
-  async saveProviderKeys(keys: { pexels_api_key?: string; pixabay_api_key?: string; gemini_api_key?: string }): Promise<any> {
+  async saveProviderKeys(keys: { pexels_api_key?: string; pixabay_api_key?: string; gemini_api_key?: string; cloudflare_api_token?: string; cloudflare_account_id?: string; krea_api_key?: string }): Promise<any> {
+    let res: Response;
     try {
-      const res = await fetch(`${API_BASE}/media/providers/keys`, {
+      res = await fetch(`${API_BASE}/media/providers/keys`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(keys)
       });
-      if (res.ok) return await res.json();
     } catch (e) {
       console.warn('saveProviderKeys API error:', e);
+      return null;
     }
-    return null;
+    if (res.ok) return await res.json();
+    let detail = 'The keys could not be saved.';
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    } catch {
+      /* The status line is enough when the body is not JSON. */
+    }
+    throw new Error(detail);
   },
 
   async searchMedia(
