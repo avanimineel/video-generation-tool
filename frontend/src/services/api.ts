@@ -1691,6 +1691,17 @@ export const api = {
     return `${API_BASE}/davinci/${projectId}/download-bundle`;
   },
 
+  async renderComposition(projectId: string, action: 'still' | 'video'): Promise<{ status: string; kind?: string; url?: string; detail?: string }> {
+    const res = await fetch(`${API_BASE}/projects/${projectId}/remotion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'The composition could not be rendered.');
+    return data;
+  },
+
   // 7. Editor Feedback & AI Training Endpoints
   async logDecision(data: {
     project_id: string;

@@ -1080,34 +1080,82 @@ def platform_agent(state):
     return {"caption_band": 0.76, "captions_moved": moved, "live_badge": "omitted"}
 
 
+def _spoken_text(captions) -> str:
+    parts = []
+    for caption in captions or []:
+        parts.append(str(getattr(caption, "translated_text", None) or getattr(caption, "text", "") or ""))
+    return " ".join(" ".join(parts).split())
+
+
+def _words_from_speech(text, spoken: str) -> str:
+    """A card may show a phrase only when the caption already said it."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned or cleaned.lower() not in spoken.lower():
+        return ""
+    return cleaned
+
+
+def _media_file(value) -> str:
+    path = Path(str(value or ""))
+    if path.is_file():
+        return str(path)
+    return ""
+
+
 def remotion_composition(state, graphics, story, pack: str) -> dict:
+    """The edit Remotion may draw. Words come from the captions. Sound is not included."""
+    captions = list(getattr(state, "captions", None) or [])
+    spoken = _spoken_text(captions)
     duration = float(getattr(state, "duration_seconds", 0) or 0)
     if duration < 1 and graphics:
         duration = max(float(graphic.end) for graphic in graphics)
-    if duration < 1 and state.captions:
-        duration = max(float(getattr(caption, "end", 0) or 0) for caption in state.captions)
+    if duration < 1 and captions:
+        duration = max(float(getattr(caption, "end", 0) or 0) for caption in captions)
     duration = max(duration, 1.0)
+    spine = {}
+    for key, value in (story.get("spine") or {}).items():
+        spine[key] = _words_from_speech(value, spoken)
+    rows = []
+    for caption in captions:
+        text = _words_from_speech(getattr(caption, "translated_text", None) or getattr(caption, "text", ""), spoken)
+        if not text:
+            continue
+        start = float(getattr(caption, "start", 0) or 0)
+        end = float(getattr(caption, "end", start) or start)
+        rows.append({
+            "text": text,
+            "startMs": int(round(start * 1000)),
+            "endMs": int(round(max(end, start + 0.2) * 1000)),
+            "timestampMs": int(round(start * 1000)),
+            "confidence": None,
+        })
+    tracks = []
+    for graphic in graphics:
+        params = getattr(graphic, "parameters", None) or {}
+        tracks.append({
+            "id": getattr(graphic, "id", ""),
+            "template": getattr(graphic, "template_id", ""),
+            "from": int(round(float(graphic.start) * 30)),
+            "durationInFrames": max(1, int(round((float(graphic.end) - float(graphic.start)) * 30))),
+            "effect": params.get("effect", ""),
+            "title": _words_from_speech(getattr(graphic, "title", ""), spoken),
+            "easing": params.get("easing", ""),
+            "blend": params.get("blend", ""),
+            "vfx": params.get("vfx_prefer", ""),
+            "endScale": params.get("end_scale") or 1.15,
+            "media": _media_file(params.get("media_path") or params.get("clip") or ""),
+            "move": _media_file(params.get("move_path") or ""),
+        })
     return {
         "fps": 30,
         "width": 1080,
         "height": 1920,
         "durationInFrames": int(round(duration * 30)),
         "stylePack": pack,
-        "story": story.get("spine") or {},
-        "tracks": [
-            {
-                "id": getattr(graphic, "id", ""),
-                "template": getattr(graphic, "template_id", ""),
-                "from": int(round(float(graphic.start) * 30)),
-                "durationInFrames": max(1, int(round((float(graphic.end) - float(graphic.start)) * 30))),
-                "effect": (getattr(graphic, "parameters", None) or {}).get("effect", ""),
-                "title": getattr(graphic, "title", ""),
-                "easing": (getattr(graphic, "parameters", None) or {}).get("easing", ""),
-                "blend": (getattr(graphic, "parameters", None) or {}).get("blend", ""),
-                "vfx": (getattr(graphic, "parameters", None) or {}).get("vfx_prefer", ""),
-            }
-            for graphic in graphics
-        ],
+        "source": _media_file(getattr(state, "source_media_path", "")),
+        "story": spine,
+        "captions": rows,
+        "tracks": tracks,
     }
 
 

@@ -242,6 +242,42 @@ async def compare_tracks(project_id: str, req: CompareRequest):
     return {"project": project, "compare": (project.ai_ingestion or {}).get("compare") or {}}
 
 
+class RemotionRequest(BaseModel):
+    action: str = "still"
+
+
+@router.post("/{project_id}/remotion")
+async def render_project_remotion(project_id: str, req: RemotionRequest):
+    """Draw the saved composition. This does not replace the burned-in export."""
+    import threading
+    from starlette.concurrency import run_in_threadpool
+    from app.services.remotion_render import render_remotion
+
+    state = project_manager.get_project(project_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Project not found")
+    action = str(req.action or "still").strip().lower()
+    if action not in {"still", "video"}:
+        raise HTTPException(status_code=400, detail="Choose still or video.")
+    if action == "video":
+        def run():
+            try:
+                render_remotion(state, "video")
+            except ValueError:
+                pass
+            project_manager.save_project(state)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"status": "started", "kind": "video"}
+    try:
+        ready = await run_in_threadpool(render_remotion, state, "still")
+    except ValueError as exc:
+        project_manager.save_project(state)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    project_manager.save_project(state)
+    return ready
+
+
 @router.post("/{project_id}/rename")
 async def rename_project(project_id: str, req: RenameProjectRequest):
     updated = project_manager.rename_project(project_id, req.new_name)
