@@ -954,6 +954,8 @@ def motion_agent(graphics):
             stepped += 1
         if effect == "glitch":
             graphic.end = min(graphic.end, graphic.start + 0.12)
+        from app.services.motion_card import stamp_motion
+        stamp_motion(graphic)
     return {"stepped": stepped}
 
 
@@ -1132,6 +1134,8 @@ def remotion_composition(state, graphics, story, pack: str) -> dict:
     tracks = []
     for graphic in graphics:
         params = getattr(graphic, "parameters", None) or {}
+        from app.services.motion_card import stamp_motion
+        motion = stamp_motion(graphic)
         tracks.append({
             "id": getattr(graphic, "id", ""),
             "template": getattr(graphic, "template_id", ""),
@@ -1142,9 +1146,10 @@ def remotion_composition(state, graphics, story, pack: str) -> dict:
             "easing": params.get("easing", ""),
             "blend": params.get("blend", ""),
             "vfx": params.get("vfx_prefer", ""),
-            "endScale": params.get("end_scale") or 1.15,
+            "endScale": params.get("end_scale") or motion.get("scale", [1, 1.06])[1],
             "media": _media_file(params.get("media_path") or params.get("clip") or ""),
             "move": _media_file(params.get("move_path") or ""),
+            "motion": motion,
         })
     return {
         "fps": 30,

@@ -448,6 +448,25 @@ def _drop_placed(state, url: str, path: str, kind: str) -> None:
     state.graphics = kept
 
 
+def _motion_card(document: dict, beat: dict, online: dict) -> dict:
+    """The move Remotion draws. The same card is used for every look."""
+    from app.services.motion_card import write_motion
+
+    saved = online.get("motion_card")
+    if isinstance(saved, dict) and saved.get("enter") and saved.get("during"):
+        return saved
+    frames = max(8, int(round((float(beat.get("end") or 0) - float(beat.get("start") or 0)) * 30)))
+    card = write_motion(
+        spoken=str(beat.get("text") or ""),
+        action=str(online.get("action") or ""),
+        subject=str(online.get("subject") or ""),
+        look=str(document.get("look") or online.get("look") or "look"),
+        duration_frames=frames,
+    )
+    online["motion_card"] = card
+    return card
+
+
 def make_move(state, index: int) -> dict:
     """Ask for the move after the graphic is already on the line."""
     from app.core.config import settings
@@ -458,6 +477,7 @@ def make_move(state, index: int) -> dict:
     if beat is None:
         raise ValueError("That line is not in this comparison.")
     online = dict(beat.get("online") or {})
+    _motion_card(document, beat, online)
     if online.get("move_url"):
         beat["online"] = online
         _remember(state, document)
@@ -476,7 +496,8 @@ def make_move(state, index: int) -> dict:
     )
     made = animate(prompt, online["media_path"], dest / "move.mp4")
     if not made.get("path"):
-        online["note"] = made.get("error") or "The move did not come back, so this line keeps the graphic."
+        filmed = made.get("error") or "The filmed move did not come back."
+        online["note"] = f"The motion is ready. Remotion will draw the move. {filmed}"
     else:
         _still = {"still": online["media_path"], "move": made["path"]}
         _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
@@ -562,6 +583,8 @@ def _place_ready(state, ready: list, document: dict):
                 "move_url": online.get("move_url") or "",
                 "still_model": online.get("still_model") or "",
                 "move_model": online.get("move_model") or "",
+                "motion": online.get("motion_card") or {},
+                "line": beat.get("text") or "",
                 "scene_start": round(start, 2),
                 "motion_curve": "ease_out",
                 "picture_plan": "story",
