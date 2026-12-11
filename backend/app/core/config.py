@@ -14,7 +14,7 @@ import threading
 import fcntl
 from contextlib import contextmanager
 
-CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEYS', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'KREA_API_KEY'}
+CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEYS', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'KREA_API_KEY', 'ANTHROPIC_API_KEY'}
 CREDENTIAL_FILE = Path(os.getenv('COMPANION_CREDENTIAL_FILE', str(BASE_DIR / '.private' / 'credentials.json')))
 _CONFIG_LOCK = threading.RLock()
 
@@ -111,6 +111,7 @@ def stored_studio_keys():
         'cloudflare_account_id': get_provider_key('CLOUDFLARE_ACCOUNT_ID'),
         'cloudflare_api_token': get_provider_key('CLOUDFLARE_API_TOKEN'),
         'krea_api_key': get_provider_key('KREA_API_KEY'),
+        'anthropic_api_key': get_provider_key('ANTHROPIC_API_KEY'),
     }
 
 def provider_keys(name='GEMINI_API_KEY'):

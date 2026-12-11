@@ -200,6 +200,31 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     assert online["move_url"] == ""
     moved = make_move(state, 0)
     assert moved["beats"][0]["online"]["move_url"].endswith("compare_0.mp4")
+    assert moved["beats"][0]["online"]["motion_card"]["ease"] == "ease_out"
+
+
+def test_a_missed_filmed_move_still_leaves_the_motion_card(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    def still_only(*args, **kwargs):
+        made = _paper_file(*args, **kwargs)
+        made["move"] = ""
+        made["move_model"] = ""
+        return made
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
+    monkeypatch.setattr("app.services.look_models.animate", lambda *a, **k: {"path": "", "error": "The Krea account is over its limit."})
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("card")
+    build_compare(state)
+    make_picture(state, 0)
+    moved = make_move(state, 0)
+    online = moved["beats"][0]["online"]
+    assert online["move_url"] == ""
+    assert online["motion_card"]["enter"] in {"rise", "settle", "cut"}
+    assert "Remotion will draw the move" in online["note"]
+    assert "Krea" in online["note"]
 
 
 def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):

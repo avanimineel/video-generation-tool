@@ -10,8 +10,10 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
   const [cloudflareAccount, setCloudflareAccount] = useState('');
   const [cloudflareToken, setCloudflareToken] = useState('');
   const [krea, setKrea] = useState('');
+  const [anthropic, setAnthropic] = useState('');
   const [geminiSaved, setGeminiSaved] = useState(false);
   const [kreaSaved, setKreaSaved] = useState(false);
+  const [anthropicSaved, setAnthropicSaved] = useState(false);
   const [cloudflareAccountSaved, setCloudflareAccountSaved] = useState(false);
   const [cloudflareTokenSaved, setCloudflareTokenSaved] = useState(false);
   const [note, setNote] = useState('');
@@ -27,15 +29,18 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       setCloudflareAccount(status.cloudflare_account_id || '');
       setCloudflareToken(status.cloudflare_api_token || '');
       setKrea(status.krea_api_key || '');
+      setAnthropic(status.anthropic_api_key || '');
       setGeminiSaved(Boolean(status.gemini_saved));
       setCloudflareAccountSaved(Boolean(status.cloudflare_account_saved));
       setCloudflareTokenSaved(Boolean(status.cloudflare_token_saved));
       setKreaSaved(Boolean(status.krea_saved));
+      setAnthropicSaved(Boolean(status.anthropic_saved));
     }).catch(() => {
       setGeminiSaved(false);
       setCloudflareAccountSaved(false);
       setCloudflareTokenSaved(false);
       setKreaSaved(false);
+      setAnthropicSaved(false);
     });
   }, [open]);
 
@@ -49,8 +54,8 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       setNote('Paste the Cloudflare account id and the API token together.');
       return;
     }
-    if (!lines.length && !pexels.trim() && !pixabay.trim() && !account && !krea.trim()) {
-      setNote('Paste one Gemini key on each line, a Pexels or Pixabay key, the Cloudflare account, or a Krea key.');
+    if (!lines.length && !pexels.trim() && !pixabay.trim() && !account && !krea.trim() && !anthropic.trim()) {
+      setNote('Paste one Gemini key on each line, a Pexels or Pixabay key, the Cloudflare account, a Krea key, or an Anthropic key.');
       return;
     }
     setWorking(true);
@@ -63,10 +68,12 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         cloudflare_account_id: account || undefined,
         cloudflare_api_token: token || undefined,
         krea_api_key: krea.trim() || undefined,
+        anthropic_api_key: anthropic.trim() || undefined,
       });
       if (!saved) throw new Error('The keys could not be saved.');
       if (lines.length) setGeminiSaved(true);
       if (krea.trim()) setKreaSaved(true);
+      if (anthropic.trim()) setAnthropicSaved(true);
       if (account) {
         setCloudflareAccountSaved(true);
         setCloudflareTokenSaved(true);
@@ -76,6 +83,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
       else if (lines.length === 1) parts.push('The Gemini key is saved for this studio. Add another line when you have a second key.');
       if (account) parts.push('The Cloudflare account is saved for this studio. Every project uses it.');
       if (krea.trim()) parts.push('The Krea key is saved for this studio. Every project uses it.');
+      if (anthropic.trim()) parts.push('The Anthropic key is saved for this studio. Sonnet writes the motion for every look.');
       setNote(parts.length ? parts.join(' ') : 'Saved for this studio. Every project uses these keys.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The keys could not be saved.');
@@ -126,6 +134,10 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
         <input id="studio-krea-key" value={krea} onChange={(event) => setKrea(event.target.value)} autoComplete="off" placeholder="From krea.ai/app/api/tokens" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
         <p className="mt-1 text-[11px] text-neutral-500">Used for pictures and video from Krea.</p>
         {kreaSaved && !krea.trim() && <p className="mt-1 text-[11px] text-neutral-700">A Krea key is already saved for this studio.</p>}
+        <label className="mt-3 block text-xs font-semibold" htmlFor="studio-anthropic-key">Anthropic API key</label>
+        <input id="studio-anthropic-key" value={anthropic} onChange={(event) => setAnthropic(event.target.value)} autoComplete="off" placeholder="Used by Sonnet to write the motion" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
+        <p className="mt-1 text-[11px] text-neutral-500">Sonnet writes the motion card. Remotion draws that card for every look.</p>
+        {anthropicSaved && !anthropic.trim() && <p className="mt-1 text-[11px] text-neutral-700">An Anthropic key is already saved for this studio.</p>}
         {note && <CopyableNotice text={note} className="mt-3 text-xs text-neutral-800" />}
         <button type="button" disabled={working} onClick={() => { void save(); }} className="mt-3 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
           {working ? 'Saving…' : 'Save keys'}

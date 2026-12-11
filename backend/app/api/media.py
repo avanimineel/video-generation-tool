@@ -88,6 +88,7 @@ class ProviderKeysRequest(BaseModel):
     cloudflare_api_token: Optional[str] = None
     cloudflare_account_id: Optional[str] = None
     krea_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
 
 # 1. Provider Status & Configuration
 @router.get("/providers/configuration")
@@ -102,6 +103,7 @@ async def get_provider_configuration():
         'cloudflare_token_saved': token,
         'cloudflare_account_saved': account,
         'krea_saved': bool(stored['krea_api_key']),
+        'anthropic_saved': bool(stored['anthropic_api_key']),
         **stored,
     }
 
@@ -128,6 +130,8 @@ async def save_provider_keys(req: ProviderKeysRequest):
         save_env_key("CLOUDFLARE_ACCOUNT_ID", req.cloudflare_account_id.strip())
     if req.krea_api_key is not None:
         save_env_key("KREA_API_KEY", req.krea_api_key.strip())
+    if req.anthropic_api_key is not None:
+        save_env_key("ANTHROPIC_API_KEY", req.anthropic_api_key.strip())
     reload_env()
     return {
         "success": True,
