@@ -1,4 +1,4 @@
-"""One motion card for every look. A text model writes it. Remotion draws it.
+"""One motion card for every look. The saved Cursor key writes it. Remotion draws it.
 
 The card is the move. It is not an mp4 and it is not a new sentence.
 """
@@ -9,8 +9,7 @@ import os
 import re
 from typing import Any
 
-BEST_MODEL = "claude-sonnet-5-5"
-CURSOR_MODEL = os.getenv("CURSOR_STORY_MODEL", "composer-2.5")
+MOTION_MODEL = "claude-sonnet-5-5"
 ENTERS = ("rise", "settle", "cut")
 DURINGS = ("push", "drift", "hold")
 EASE = "ease_out"
@@ -161,90 +160,25 @@ def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: 
     )
 
 
-def _claude(prompt: str, duration_frames: int) -> dict[str, Any] | None:
-    from app.core.config import get_provider_key
-
-    key = get_provider_key("ANTHROPIC_API_KEY")
-    if not key:
-        return None
-    import requests
-
-    try:
-        response = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={
-                "x-api-key": key,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json={
-                "model": BEST_MODEL,
-                "max_tokens": 1200,
-                "messages": [{"role": "user", "content": prompt}],
-                "output_config": {"effort": "low"},
-            },
-            timeout=40,
-        )
-    except Exception:
-        return None
-    if response.status_code != 200:
-        return None
-    blocks = (response.json() or {}).get("content") or []
-    text = "\n".join(
-        str(block.get("text") or "")
-        for block in blocks
-        if isinstance(block, dict) and block.get("type", "text") == "text"
-    )
-    return clean_motion(_json_object(text), duration_frames, BEST_MODEL)
+def _cursor_models() -> list[str]:
+    studio = (os.getenv("CURSOR_MODEL") or "composer-2.5").strip() or "composer-2.5"
+    models = [MOTION_MODEL]
+    if studio not in models:
+        models.append(studio)
+    return models
 
 
-def _gemini(prompt: str, duration_frames: int) -> dict[str, Any] | None:
-    from app.core.config import provider_keys
-
-    keys = [key for key in provider_keys("GEMINI_API_KEY") if key]
-    if not keys:
-        return None
-    from app.services.look_models import STORY_MODELS
-    import requests
-
-    model = STORY_MODELS[0]
-    for key in keys[:4]:
-        try:
-            response = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
-                },
-                timeout=30,
-            )
-        except Exception:
-            continue
-        if response.status_code != 200:
-            if response.status_code in (429, 500, 502, 503, 504):
-                continue
-            return None
-        candidates = (response.json() or {}).get("candidates") or []
-        content = candidates[0].get("content") if candidates and isinstance(candidates[0], dict) else {}
-        parts = (content or {}).get("parts") or []
-        text = "\n".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
-        card = clean_motion(_json_object(text), duration_frames, model)
-        if card:
-            return card
-    return None
-
-
-def _cursor(prompt: str, duration_frames: int) -> dict[str, Any] | None:
+def _cursor(prompt: str, duration_frames: int, model: str) -> dict[str, Any] | None:
+    """Ask one Cursor model with the studio Cursor key."""
     try:
         from app.services.editorial_planner import cursor_json
 
-        parsed = cursor_json(prompt, timeout=25)
+        parsed = cursor_json(prompt, timeout=60, model=model)
     except Exception:
         return None
     if isinstance(parsed, str):
         parsed = _json_object(parsed)
-    return clean_motion(parsed, duration_frames, CURSOR_MODEL)
+    return clean_motion(parsed, duration_frames, model)
 
 
 def write_motion(
@@ -254,13 +188,13 @@ def write_motion(
     look: str = "",
     duration_frames: int = 30,
 ) -> dict[str, Any]:
-    """Best text model first. An invalid reply becomes the shared ease."""
+    """The Cursor key writes the card. An invalid reply becomes the shared ease."""
     frames = max(int(duration_frames or 30), 8)
     if _under_test():
         return default_motion(frames, look=look)
     prompt = _prompt(spoken, action, subject, look, frames)
-    for writer in (_claude, _gemini, _cursor):
-        card = writer(prompt, frames)
+    for model in _cursor_models():
+        card = _cursor(prompt, frames, model)
         if card:
             return card
     return default_motion(frames, look=look)

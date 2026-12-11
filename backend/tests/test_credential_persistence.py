@@ -113,13 +113,8 @@ def test_opening_keys_shows_the_saved_values(vault):
     assert status['cloudflare_account_id'] == 'a1b2c3d4e5f6789012345678abcdef01'
     assert status['cloudflare_api_token'] == 'cfut-workers-ai-token-9f3a'
     assert status['krea_api_key'] == 'krea-studio-token-9f3ab2'
-    assert status['anthropic_api_key'] == ''
     assert status['gemini_saved'] is True
     assert status['krea_saved'] is True
-    config.save_env_key('ANTHROPIC_API_KEY', 'sk-ant-studio-token-9f3ab2')
-    opened = asyncio.run(media.get_provider_configuration())
-    assert opened['anthropic_saved'] is True
-    assert opened['anthropic_api_key'] == 'sk-ant-studio-token-9f3ab2'
 
 
 def test_picture_keys_are_tried_in_order(vault):

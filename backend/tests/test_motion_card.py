@@ -27,38 +27,54 @@ def test_a_card_stays_inside_the_shared_ease():
     assert card["model"] == "claude-sonnet-5-5"
 
 
-def test_sonnet_is_asked_before_the_other_writers(monkeypatch):
+def test_the_cursor_key_asks_sonnet_first(monkeypatch):
     asked = []
 
-    def claude(*_args, **_kwargs):
-        asked.append("claude")
-        return clean_motion({"enter": "settle", "during": "hold", "inFrames": 8, "outFrames": 4, "scale": [1, 1.08], "drift": 0}, 48, "claude-sonnet-5-5")
+    def cursor(_prompt, frames, model):
+        asked.append(model)
+        return clean_motion({"enter": "settle", "during": "hold", "inFrames": 8, "outFrames": 4, "scale": [1, 1.08], "drift": 0}, frames, model)
 
     monkeypatch.setattr(card_module, "_under_test", lambda: False)
-    monkeypatch.setattr(card_module, "_claude", claude)
-    monkeypatch.setattr(card_module, "_gemini", lambda *_a, **_k: asked.append("gemini"))
-    monkeypatch.setattr(card_module, "_cursor", lambda *_a, **_k: asked.append("cursor"))
+    monkeypatch.setattr(card_module, "_cursor", cursor)
     card = write_motion(spoken="Offer the seat", look="kinetic", duration_frames=48)
-    assert asked == ["claude"]
+    assert asked == ["claude-sonnet-5-5"]
     assert card["model"] == "claude-sonnet-5-5"
     assert card["during"] == "hold"
 
 
-def test_gemini_writes_the_card_when_sonnet_does_not(monkeypatch):
+def test_the_studio_cursor_model_writes_when_sonnet_does_not(monkeypatch):
     asked = []
 
-    def gemini(*_args, **_kwargs):
-        asked.append("gemini")
-        return clean_motion({"enter": "rise", "during": "push", "inFrames": 12, "outFrames": 8, "scale": [1, 1.06], "drift": -24}, 60, "gemini-3-flash-preview")
+    def cursor(_prompt, frames, model):
+        asked.append(model)
+        if model == "composer-2.5":
+            return clean_motion({"enter": "rise", "during": "push", "inFrames": 12, "outFrames": 8, "scale": [1, 1.06], "drift": -24}, frames, model)
+        return None
+
+    monkeypatch.setenv("CURSOR_MODEL", "composer-2.5")
+    monkeypatch.setattr(card_module, "_under_test", lambda: False)
+    monkeypatch.setattr(card_module, "_cursor", cursor)
+    card = write_motion(spoken="Walk into the room", look="paper_cut", duration_frames=60)
+    assert asked == ["claude-sonnet-5-5", "composer-2.5"]
+    assert card["model"] == "composer-2.5"
+    assert card["enter"] == "rise"
+
+
+def test_the_motion_card_is_asked_through_the_cursor_key(monkeypatch):
+    seen = {}
+
+    def fake(prompt, schema=None, timeout=120, image_parts=None, model=None):
+        seen["model"] = model
+        seen["prompt"] = prompt
+        return {"enter": "rise", "during": "push", "inFrames": 12, "outFrames": 8, "scale": [1, 1.06], "drift": -20}
 
     monkeypatch.setattr(card_module, "_under_test", lambda: False)
-    monkeypatch.setattr(card_module, "_claude", lambda *_a, **_k: asked.append("claude") or None)
-    monkeypatch.setattr(card_module, "_gemini", gemini)
-    monkeypatch.setattr(card_module, "_cursor", lambda *_a, **_k: asked.append("cursor"))
-    card = write_motion(spoken="Walk into the room", look="paper_cut", duration_frames=60)
-    assert asked == ["claude", "gemini"]
-    assert card["model"] == "gemini-3-flash-preview"
-    assert card["enter"] == "rise"
+    monkeypatch.setattr("app.services.editorial_planner.cursor_json", fake)
+    card = write_motion(spoken="Walk into the room", action="walk", look="paper_cut", duration_frames=60)
+    assert seen["model"] == "claude-sonnet-5-5"
+    assert "Walk into the room" in seen["prompt"]
+    assert card["model"] == "claude-sonnet-5-5"
+    assert card["drift"] == -20
 
 
 def test_every_look_gets_a_motion_card():
