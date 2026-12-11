@@ -76,7 +76,8 @@ def test_cloudflare_account_is_saved_for_the_studio(vault, monkeypatch):
     assert saved['success'] is True
     status = asyncio.run(media.get_provider_configuration())
     assert status['cloudflare_saved'] is True
-    assert 'cfut' not in str(status)
+    assert status['cloudflare_api_token'] == 'cfut-workers-ai-token-9f3a'
+    assert 'cfut' not in str(saved)
     with pytest.raises(HTTPException) as caught:
         asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(cloudflare_api_token='your_cloudflare_token')))
     assert caught.value.status_code == 400
@@ -90,11 +91,30 @@ def test_krea_key_is_saved_for_the_studio(vault, monkeypatch):
     assert saved['success'] is True
     status = asyncio.run(media.get_provider_configuration())
     assert status['krea_saved'] is True
-    assert 'krea-studio' not in str(status)
+    assert status['krea_api_key'] == 'krea-studio-token-9f3ab2'
+    assert 'krea-studio' not in str(saved)
     assert config.get_provider_key('KREA_API_KEY') == 'krea-studio-token-9f3ab2'
     with pytest.raises(HTTPException) as caught:
         asyncio.run(media.save_provider_keys(media.ProviderKeysRequest(krea_api_key='your_krea_key')))
     assert caught.value.status_code == 400
+
+
+def test_opening_keys_shows_the_saved_values(vault):
+    config.save_gemini_keys(['first-real-secret', 'second-real-secret'])
+    config.save_env_key('PEXELS_API_KEY', 'pexels-real-secret')
+    config.save_env_key('CLOUDFLARE_ACCOUNT_ID', 'a1b2c3d4e5f6789012345678abcdef01')
+    config.save_env_key('CLOUDFLARE_API_TOKEN', 'cfut-workers-ai-token-9f3a')
+    config.save_env_key('KREA_API_KEY', 'krea-studio-token-9f3ab2')
+    from app.api import media
+    status = asyncio.run(media.get_provider_configuration())
+    assert status['gemini_api_key'] == 'first-real-secret\nsecond-real-secret'
+    assert status['pexels_api_key'] == 'pexels-real-secret'
+    assert status['pixabay_api_key'] == ''
+    assert status['cloudflare_account_id'] == 'a1b2c3d4e5f6789012345678abcdef01'
+    assert status['cloudflare_api_token'] == 'cfut-workers-ai-token-9f3a'
+    assert status['krea_api_key'] == 'krea-studio-token-9f3ab2'
+    assert status['gemini_saved'] is True
+    assert status['krea_saved'] is True
 
 
 def test_picture_keys_are_tried_in_order(vault):
