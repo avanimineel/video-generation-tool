@@ -29,5 +29,5 @@ A studio account (a Gemini key, a Pexels key, a Pixabay key, a Cloudflare accoun
 - One control, one job. The label says the job: Keys, Delete, Save story.
 - Light studio: `bg-white`, `border-neutral-200`, `text-neutral-900`.
 - The control is visible without opening the screen the last person happened to be on.
-- Empty, failure, and a saved secret each have one sentence. A saved key is not shown again. Errors stay selectable.
+- Empty, failure, and a saved secret each have one sentence. Opening Keys shows the saved keys again. Errors stay selectable.
 - Do not add a second copy of the same control on another panel.

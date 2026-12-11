@@ -1216,7 +1216,7 @@ export const api = {
   },
 
   // --- Media & Stock Acquisition API ---
-  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; krea_saved?: boolean }> {
+  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; krea_saved?: boolean; gemini_api_key?: string; pexels_api_key?: string; pixabay_api_key?: string; cloudflare_account_id?: string; cloudflare_api_token?: string; krea_api_key?: string }> {
     const res = await fetch(`${API_BASE}/media/providers/configuration`);
     if (!res.ok) throw new Error('Could not read saved provider configuration');
     return res.json();

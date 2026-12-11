@@ -92,15 +92,17 @@ class ProviderKeysRequest(BaseModel):
 # 1. Provider Status & Configuration
 @router.get("/providers/configuration")
 async def get_provider_configuration():
-    from app.core.config import get_provider_key
-    token = bool(get_provider_key('CLOUDFLARE_API_TOKEN'))
-    account = bool(get_provider_key('CLOUDFLARE_ACCOUNT_ID'))
+    from app.core.config import stored_studio_keys
+    stored = stored_studio_keys()
+    token = bool(stored['cloudflare_api_token'])
+    account = bool(stored['cloudflare_account_id'])
     return {
-        'gemini_saved': bool(get_provider_key('GEMINI_API_KEY')),
+        'gemini_saved': bool(stored['gemini_api_key']),
         'cloudflare_saved': token and account,
         'cloudflare_token_saved': token,
         'cloudflare_account_saved': account,
-        'krea_saved': bool(get_provider_key('KREA_API_KEY')),
+        'krea_saved': bool(stored['krea_api_key']),
+        **stored,
     }
 
 @router.get("/providers/status")

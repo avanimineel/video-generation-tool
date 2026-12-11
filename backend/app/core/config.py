@@ -101,6 +101,18 @@ def split_keys(value):
             parts.append(key)
     return parts
 
+def stored_studio_keys():
+    """The keys Keys shows again the next time it is opened."""
+    reload_env()
+    return {
+        'gemini_api_key': '\n'.join(provider_keys('GEMINI_API_KEY')),
+        'pexels_api_key': get_provider_key('PEXELS_API_KEY'),
+        'pixabay_api_key': get_provider_key('PIXABAY_API_KEY'),
+        'cloudflare_account_id': get_provider_key('CLOUDFLARE_ACCOUNT_ID'),
+        'cloudflare_api_token': get_provider_key('CLOUDFLARE_API_TOKEN'),
+        'krea_api_key': get_provider_key('KREA_API_KEY'),
+    }
+
 def provider_keys(name='GEMINI_API_KEY'):
     """Picture keys in the order they are tried. A later key is used when an earlier one is over its limit."""
     reload_env()
