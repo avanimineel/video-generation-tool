@@ -227,14 +227,14 @@ def cursor_message(prompt, schema=None, image_parts=None):
     return UserMessage(text=message, images=tuple(images) or None)
 
 
-def cursor_json(prompt, schema=None, timeout=120, image_parts=None):
+def cursor_json(prompt, schema=None, timeout=120, image_parts=None, model=None):
     """Ask a Cursor model for one JSON object. No project files are offered as tools."""
     from app.core.config import reload_env
     reload_env()
     key = os.getenv('CURSOR_API_KEY', '').strip()
     if len(key) < 8:
         raise ValueError('CURSOR_API_KEY is missing.')
-    model = os.getenv('CURSOR_MODEL', 'composer-2.5').strip() or 'composer-2.5'
+    model = (model or os.getenv('CURSOR_MODEL', 'composer-2.5') or 'composer-2.5').strip() or 'composer-2.5'
     message = cursor_message(prompt, schema, image_parts)
     from cursor_sdk import Agent, AgentOptions, LocalAgentOptions
     with tempfile.TemporaryDirectory(prefix='cursor-json-') as cwd:

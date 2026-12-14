@@ -954,6 +954,8 @@ def motion_agent(graphics):
             stepped += 1
         if effect == "glitch":
             graphic.end = min(graphic.end, graphic.start + 0.12)
+        from app.services.motion_card import stamp_motion
+        stamp_motion(graphic)
     return {"stepped": stepped}
 
 
@@ -1102,6 +1104,23 @@ def _media_file(value) -> str:
     return ""
 
 
+def _compare_motion(state, start: float, end: float) -> dict:
+    """The motion card written from the cloud story for this spoken span."""
+    document = (getattr(state, "ai_ingestion", None) or {}).get("compare") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
+    if not isinstance(document, dict):
+        return {}
+    for beat in document.get("beats") or []:
+        online = beat.get("online") or {}
+        card = online.get("motion_card")
+        if not isinstance(card, dict) or card.get("enter") not in {"rise", "settle", "cut"}:
+            continue
+        opening = float(beat.get("start") or 0)
+        closing = float(beat.get("end") or opening)
+        if opening < end and closing > start:
+            return card
+    return {}
+
+
 def remotion_composition(state, graphics, story, pack: str) -> dict:
     """The edit Remotion may draw. Words come from the captions. Sound is not included."""
     captions = list(getattr(state, "captions", None) or [])
@@ -1132,6 +1151,11 @@ def remotion_composition(state, graphics, story, pack: str) -> dict:
     tracks = []
     for graphic in graphics:
         params = getattr(graphic, "parameters", None) or {}
+        from app.services.motion_card import stamp_motion
+        cloud = _compare_motion(state, float(graphic.start), float(graphic.end))
+        if cloud and isinstance(params, dict):
+            params["motion"] = cloud
+        motion = stamp_motion(graphic)
         tracks.append({
             "id": getattr(graphic, "id", ""),
             "template": getattr(graphic, "template_id", ""),
@@ -1142,9 +1166,10 @@ def remotion_composition(state, graphics, story, pack: str) -> dict:
             "easing": params.get("easing", ""),
             "blend": params.get("blend", ""),
             "vfx": params.get("vfx_prefer", ""),
-            "endScale": params.get("end_scale") or 1.15,
+            "endScale": params.get("end_scale") or motion.get("scale", [1, 1.06])[1],
             "media": _media_file(params.get("media_path") or params.get("clip") or ""),
             "move": _media_file(params.get("move_path") or ""),
+            "motion": motion,
         })
     return {
         "fps": 30,

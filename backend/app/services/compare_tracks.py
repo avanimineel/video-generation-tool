@@ -448,42 +448,88 @@ def _drop_placed(state, url: str, path: str, kind: str) -> None:
     state.graphics = kept
 
 
-def make_move(state, index: int) -> dict:
-    """Ask for the move after the graphic is already on the line."""
-    from app.core.config import settings
-    from app.services.look_models import animate, paper_prompt
+def _joined(*parts) -> str:
+    return " ".join(" ".join(str(part or "").split()) for part in parts if str(part or "").strip())
 
+
+def cloud_story_line(document: dict, beat: dict, online: dict) -> str:
+    """The cloud story for this spoken line. A missing line is read once."""
+    line = _joined(online.get("motion"), online.get("action"), online.get("subject"), online.get("story") or document.get("story_online"))
+    if line:
+        return line
+    from app.services.tactile_explainer import story_plan
+
+    try:
+        planned = story_plan([{"text": beat.get("text") or ""}])
+    except Exception:
+        planned = {}
+    if not isinstance(planned, dict):
+        planned = {}
+    story = _joined(planned.get("story"))
+    boards = planned.get("boards") or {}
+    board = boards.get(0) if isinstance(boards, dict) else None
+    if not isinstance(board, dict) and isinstance(boards, dict):
+        board = boards.get("0")
+    if isinstance(board, dict):
+        online["subject"] = online.get("subject") or _joined(board.get("characters") or board.get("subject"))
+        online["action"] = online.get("action") or _joined(board.get("action"))
+        if not _joined(online.get("motion")):
+            online["motion"] = _joined(board.get("motion"))
+    if story and not _joined(online.get("story")):
+        online["story"] = story
+        document["story_online"] = document.get("story_online") or story
+    return _joined(online.get("motion"), online.get("action"), online.get("subject"), online.get("story") or story)
+
+
+def _motion_card(document: dict, beat: dict, online: dict, story: str) -> dict:
+    """The move Remotion draws from the cloud story. The same card is used for every look."""
+    from app.services.motion_card import write_motion
+
+    frames = max(8, int(round((float(beat.get("end") or 0) - float(beat.get("start") or 0)) * 30)))
+    card = write_motion(
+        spoken=str(beat.get("text") or ""),
+        action=str(online.get("action") or ""),
+        subject=str(online.get("subject") or ""),
+        look=str(document.get("look") or online.get("look") or "look"),
+        duration_frames=frames,
+        story=story,
+    )
+    online["motion_card"] = card
+    online["move_model"] = card.get("model") or ""
+    return card
+
+
+def make_move(state, index: int) -> dict:
+    """Pass this line's cloud story to Remotion. The graphic is already on the line."""
     document = _document(state)
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
     if beat is None:
         raise ValueError("That line is not in this comparison.")
     online = dict(beat.get("online") or {})
-    if online.get("move_url"):
-        beat["online"] = online
-        _remember(state, document)
-        return document
     if not online.get("media_path"):
         online["note"] = "The graphic is not ready yet."
         beat["online"] = online
         _remember(state, document)
         return document
+    story = cloud_story_line(document, beat, online)
+    online["cloud_story"] = story
+    _motion_card(document, beat, online, story)
+    from app.core.config import settings
+    from app.services.remotion_render import render_line_move
+
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
-    prompt = online.get("prompt") or paper_prompt(
-        online.get("subject") or "",
-        online.get("action") or "",
-        _picture_context(document, beat),
-    )
-    made = animate(prompt, online["media_path"], dest / "move.mp4")
-    if not made.get("path"):
-        online["note"] = made.get("error") or "The move did not come back, so this line keeps the graphic."
-    else:
-        _still = {"still": online["media_path"], "move": made["path"]}
+    rendered = render_line_move(state, beat, online, dest / "move.mp4")
+    if rendered.get("path"):
+        _still = {"still": online["media_path"], "move": rendered["path"]}
         _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
         online["move_path"] = move
         online["move_url"] = move_url
-        online["move_model"] = made.get("model") or ""
-        online["note"] = ""
+        online["move_model"] = rendered.get("model") or "remotion"
+        online["note"] = "Remotion drew the move from the cloud story. It is in Video online."
+    else:
+        detail = rendered.get("error") or "Remotion did not write the video."
+        online["note"] = f"The cloud story is on this line. {detail}"
     beat["online"] = online
     _remember(state, document)
     return document
@@ -562,6 +608,9 @@ def _place_ready(state, ready: list, document: dict):
                 "move_url": online.get("move_url") or "",
                 "still_model": online.get("still_model") or "",
                 "move_model": online.get("move_model") or "",
+                "motion": online.get("motion_card") or {},
+                "cloud_story": online.get("cloud_story") or "",
+                "line": beat.get("text") or "",
                 "scene_start": round(start, 2),
                 "motion_curve": "ease_out",
                 "picture_plan": "story",

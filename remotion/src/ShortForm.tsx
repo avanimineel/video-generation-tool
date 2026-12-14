@@ -1,6 +1,6 @@
 import {loadFont} from '@remotion/google-fonts/Inter';
 import React from 'react';
-import {AbsoluteFill, Easing, Img, OffthreadVideo, Sequence, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Easing, Img, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 
 const {fontFamily} = loadFont('normal', {weights: ['400'], subsets: ['latin']});
 
@@ -10,6 +10,18 @@ export type CaptionLine = {
   endMs: number;
   timestampMs: number | null;
   confidence: number | null;
+};
+
+export type MotionCard = {
+  enter: string;
+  during: string;
+  exit: string;
+  inFrames: number;
+  outFrames: number;
+  scale: number[];
+  drift: number;
+  ease: string;
+  model?: string;
 };
 
 export type Track = {
@@ -25,6 +37,7 @@ export type Track = {
   endScale: number;
   media: string;
   move: string;
+  motion?: MotionCard;
 };
 
 export type ShortFormProps = {
@@ -66,13 +79,47 @@ function steppedFrame(frame: number, fps: number, effect: string) {
   return Math.floor(frame / step) * step;
 }
 
+function motionPose(track: Track, frame: number) {
+  const span = Math.max(1, track.durationInFrames);
+  const motion = track.motion;
+  if (!motion) {
+    return {
+      opacity: interpolate(frame, [0, 6], [0, 1], ease),
+      scale: 1,
+      translateY: 0,
+    };
+  }
+  const inn = Math.min(Math.max(4, motion.inFrames || 12), span);
+  const enter = motion.enter || 'rise';
+  const during = motion.during || 'push';
+  const start = motion.scale?.[0] ?? 1;
+  const end = motion.scale?.[1] ?? (during === 'hold' ? start : 1.06);
+  const drift = motion.drift ?? 0;
+  const opacity = enter === 'cut' ? 1 : interpolate(frame, [0, inn], [0, 1], ease);
+  const scaleSpan = during === 'hold' ? inn : Math.max(1, span - 1);
+  const scale = interpolate(frame, [0, scaleSpan], [start, end], ease);
+  const fromY = enter === 'rise' ? 36 : 0;
+  const toY = during === 'hold' && enter !== 'rise' ? 0 : drift;
+  const ySpan = during === 'drift' ? Math.max(1, span - 1) : inn;
+  const translateY = interpolate(frame, [0, ySpan], [fromY, toY], ease);
+  return {opacity, scale, translateY};
+}
+
 function PunchScale({tracks, children}: {tracks: Track[]; children: React.ReactNode}) {
   const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
   const hit = tracks.find((track) => track.template === 'source_reframe' && frame >= track.from && frame < track.from + track.durationInFrames);
-  const scale = hit
-    ? interpolate(frame - hit.from, [0, Math.max(1, hit.durationInFrames - 1)], [1, hit.endScale || 1.15], ease)
-    : 1;
+  let scale = 1;
+  if (hit) {
+    const local = frame - hit.from;
+    const motion = hit.motion;
+    if (motion?.scale && motion.scale.length >= 2) {
+      const inn = Math.min(motion.inFrames || 12, Math.max(1, hit.durationInFrames));
+      const span = motion.during === 'push' ? Math.max(1, hit.durationInFrames - 1) : inn;
+      scale = interpolate(local, [0, span], [motion.scale[0] || 1, motion.scale[1] || hit.endScale || 1.12], ease);
+    } else {
+      scale = interpolate(local, [0, Math.max(1, hit.durationInFrames - 1)], [1, hit.endScale || 1.15], ease);
+    }
+  }
   return (
     <AbsoluteFill style={{scale}}>
       {children}
@@ -133,15 +180,23 @@ function Weather({effect}: {effect: string}) {
   return null;
 }
 
+function pictureSrc(picture: string) {
+  if (!picture) return '';
+  if (picture.startsWith('http://') || picture.startsWith('https://') || picture.startsWith('data:') || picture.startsWith('file://') || picture.startsWith('/')) {
+    return picture;
+  }
+  return staticFile(picture);
+}
+
 function Card({track}: {track: Track}) {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const local = steppedFrame(frame, fps, track.effect);
-  const opacity = interpolate(local, [0, 0.2 * fps], [0, 1], ease);
+  const pose = motionPose(track, local);
   const picture = track.move || track.media;
   const stream = track.template.includes('stream') || track.effect === 'live_frame';
   return (
-    <AbsoluteFill style={{opacity, justifyContent: 'center', alignItems: 'center'}}>
+    <AbsoluteFill style={{...pose, justifyContent: 'center', alignItems: 'center'}}>
       <div
         style={{
           width: '72%',
@@ -158,9 +213,9 @@ function Card({track}: {track: Track}) {
       >
         {picture ? (
           picture.endsWith('.mp4') ? (
-            <OffthreadVideo src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+            <OffthreadVideo src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           ) : (
-            <Img src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+            <Img src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           )
         ) : (
           <div style={{padding: 36, fontFamily, fontSize: 42, lineHeight: 1.25, color: '#1c1917', textAlign: 'center'}}>
@@ -173,11 +228,18 @@ function Card({track}: {track: Track}) {
   );
 }
 
+function Moved({track, children}: {track: Track; children: React.ReactNode}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const pose = motionPose(track, steppedFrame(frame, fps, track.effect));
+  return <AbsoluteFill style={pose}>{children}</AbsoluteFill>;
+}
+
 function TrackView({track}: {track: Track}) {
   const effect = track.effect || track.vfx;
   if (track.template === 'source_reframe') return null;
   if (effect === 'fog' || effect === 'rain' || effect === 'confetti' || effect === 'light_leak') {
-    return <Weather effect={effect} />;
+    return <Moved track={track}><Weather effect={effect} /></Moved>;
   }
   if (track.template === 'kinetic_typography') {
     return <Card track={{...track, media: '', move: ''}} />;
@@ -216,7 +278,7 @@ export const ShortForm: React.FC<ShortFormProps> = ({stylePack, source, captions
   return (
     <AbsoluteFill style={{background: GROUND[stylePack] || GROUND.documentary}}>
       <PunchScale tracks={tracks}>
-        {source ? <OffthreadVideo src={source} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
+        {source ? <OffthreadVideo src={pictureSrc(source)} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
       </PunchScale>
       {tracks.map((track) => (
         <Sequence key={track.id || `${track.template}-${track.from}`} from={track.from} durationInFrames={Math.max(1, track.durationInFrames)}>

@@ -108,7 +108,7 @@ export const StudioKeys: React.FC<{ open: boolean; onClose: () => void }> = ({ o
           placeholder="One key per line. The next key is used when one is over its limit."
           className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono"
         />
-        <p className="mt-1 text-[11px] text-neutral-500">One key on each line. The next key is used when one is over its limit. The Cursor key already saved with the studio is tried after these keys.</p>
+        <p className="mt-1 text-[11px] text-neutral-500">One key on each line. The next key is used when one is over its limit. The Cursor key already saved with the studio writes the motion card for every look. Remotion draws that card.</p>
         {geminiSaved && !gemini.trim() && <p className="mt-1 text-[11px] text-neutral-700">A Gemini key is already saved for this studio.</p>}
         <label className="mt-3 block text-xs font-semibold" htmlFor="studio-pexels-key">Pexels API key</label>
         <input id="studio-pexels-key" value={pexels} onChange={(event) => setPexels(event.target.value)} autoComplete="off" className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
