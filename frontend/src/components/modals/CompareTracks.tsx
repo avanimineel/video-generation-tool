@@ -18,6 +18,8 @@ interface Reading {
   move_url?: string;
   still_model?: string;
   move_model?: string;
+  cloud_story?: string;
+  motion_card?: { enter?: string; during?: string; model?: string };
 }
 
 interface CompareBeat {
@@ -203,7 +205,8 @@ export function CompareTracks({
       if (body.action === 'picture' || body.action === 'move') {
         const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
         if (made?.note) setNote(made.note);
-        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this line. Mark Picture, then use them on this video.' : 'The graphic is on this line. The animation did not come back, so this line keeps the graphic.');
+        else if (body.action === 'move' && made?.motion_card) setNote(made.note || 'The story from the cloud is on this line. Remotion will draw the move.');
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this line. Mark Picture, then use them on this video.' : (made?.note || 'The graphic is on this line. Remotion will draw the move.'));
         else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
       }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
@@ -239,12 +242,13 @@ export function CompareTracks({
         return;
       }
       setWorking(`move-${index}`);
-      setNote('The graphic is on this line. Asking the saved keys for the animation.');
+      setNote('The graphic is on this line. Reading the cloud story. Remotion will draw the move.');
       const move = await api.compareTracks(project.id, { action: 'move', index });
       onSaved(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
-      if (finished?.move_url) setNote('The graphic and the animation are on this line. Mark Picture, then use them on this video.');
-      else setNote(finished?.note || 'The graphic is on this line. The animation did not come back, so this line keeps the graphic.');
+      if (finished?.motion_card) setNote(finished.note || 'The story from the cloud is on this line. Remotion will draw the move.');
+      else if (finished?.move_url) setNote('The graphic and the animation are on this line. Mark Picture, then use them on this video.');
+      else setNote(finished?.note || 'The graphic is on this line. Remotion will draw the move.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
     } finally {
@@ -454,7 +458,7 @@ export function CompareTracks({
                     onClick={() => { void makePicture(beat.index, online); }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Asking for the animation…' : 'Make the picture and the animation'}
+                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Reading the cloud story…' : 'Make the picture and the animation'}
                   </button>
                   <div className="grid grid-cols-2 gap-2">
                     {([
@@ -470,14 +474,17 @@ export function CompareTracks({
                         </div>
                         {url && kind === 'picture' && <img src={url} alt="" className="h-24 w-auto rounded border border-neutral-200 bg-white" />}
                         {url && kind === 'move' && <video src={url} className="h-24 w-auto rounded border border-neutral-200 bg-white" muted playsInline controls />}
-                        {!url && <p className="text-[10px] text-neutral-400">None yet</p>}
+                        {!url && track === 'online' && kind === 'move' && online.motion_card && (
+                          <p className="text-[10px] text-neutral-700">Remotion will draw this move.{online.cloud_story ? ` ${online.cloud_story}` : ''}</p>
+                        )}
+                        {!url && !(track === 'online' && kind === 'move' && online.motion_card) && <p className="text-[10px] text-neutral-400">None yet</p>}
                       </div>
                     ))}
                   </div>
                   {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.note) && (
                     <div className="rounded-md border border-neutral-200 bg-white p-2">
                       {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
-                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Asking the saved keys for the animation.</p>}
+                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Reading the cloud story. Remotion will draw the move.</p>}
                       {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
                     </div>
                   )}

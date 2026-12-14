@@ -138,10 +138,11 @@ def _json_object(text: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: int) -> str:
+def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: int, story: str = "") -> str:
     return (
         "Write one motion card for a short. Reply with JSON only.\n"
         f"Look: {look or 'look'}\n"
+        f"Cloud story: {story or 'The spoken line is the story.'}\n"
         f"Spoken: {spoken or subject or 'the line'}\n"
         f"Subject: {subject or 'the graphic'}\n"
         f"Action: {action or 'the line lands'}\n"
@@ -187,12 +188,13 @@ def write_motion(
     subject: str = "",
     look: str = "",
     duration_frames: int = 30,
+    story: str = "",
 ) -> dict[str, Any]:
-    """The Cursor key writes the card. An invalid reply becomes the shared ease."""
+    """The Cursor key writes the card from the cloud story. An invalid reply becomes the shared ease."""
     frames = max(int(duration_frames or 30), 8)
     if _under_test():
         return default_motion(frames, look=look)
-    prompt = _prompt(spoken, action, subject, look, frames)
+    prompt = _prompt(spoken, action, subject, look, frames, story)
     for model in _cursor_models():
         card = _cursor(prompt, frames, model)
         if card:
