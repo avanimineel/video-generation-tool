@@ -7,6 +7,82 @@ import subprocess
 from pathlib import Path
 
 
+def _run_remotion(root: Path, props: Path, output: Path, kind: str, timeout: float | None = 180) -> None:
+    cli = root / "node_modules" / ".bin" / "remotion"
+    if not cli.is_file():
+        raise ValueError("Remotion is not installed.")
+    command = [str(cli), "render" if kind == "video" else "still", "ShortForm", str(output), f"--props={props}", "--is-production=false"]
+    license_key = os.getenv("REMOTION_LICENSE_KEY", "").strip()
+    if license_key:
+        command.append(f"--license-key={license_key}")
+    completed = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout)
+    tail = "\n".join((completed.stderr or completed.stdout or "").strip().splitlines()[-8:])
+    if completed.returncode != 0 or not output.is_file():
+        raise ValueError(tail or "Remotion did not write the file.")
+
+
+def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
+    """Draw one line. The cloud story is already in the motion card. The caption stays the spoken line."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return {"error": "Remotion is not run during tests."}
+    still = Path(str(online.get("media_path") or ""))
+    if not still.is_file():
+        return {"error": "The graphic is not on disk, so Remotion cannot draw the move."}
+    root = Path(__file__).resolve().parents[3] / "remotion"
+    project_id = str(getattr(state, "id", "") or "preview")
+    index = int(beat.get("index") or 0)
+    public = root / "public" / "line-stills"
+    public.mkdir(parents=True, exist_ok=True)
+    copied = public / f"{project_id}_{index}{still.suffix or '.png'}"
+    start = float(beat.get("start") or 0)
+    end = float(beat.get("end") or start)
+    frames = max(36, min(240, int(round(max(end - start, 1.2) * 30))))
+    spoken = " ".join(str(beat.get("text") or "").split())
+    card = online.get("motion_card") if isinstance(online.get("motion_card"), dict) else {}
+    domain = getattr(getattr(state, "settings", None), "domain_profile", None)
+    from app.services.shortform_pipeline import style_pack
+
+    composition = {
+        "fps": 30,
+        "width": 1080,
+        "height": 1920,
+        "durationInFrames": frames,
+        "stylePack": style_pack(domain),
+        "source": "",
+        "story": {"hook": spoken, "claim": "", "proof": "", "story": "", "cta": ""},
+        "captions": [{"text": spoken, "startMs": 0, "endMs": int(round(frames / 30 * 1000)), "timestampMs": 0, "confidence": None}],
+        "tracks": [{
+            "id": f"line_{index}",
+            "template": "look_effect",
+            "from": 0,
+            "durationInFrames": frames,
+            "effect": str(online.get("look") or "paper_purple"),
+            "title": "",
+            "easing": "ease_out",
+            "blend": "",
+            "vfx": "",
+            "endScale": (card.get("scale") or [1, 1.06])[1],
+            "media": f"line-stills/{copied.name}",
+            "move": "",
+            "motion": card,
+        }],
+    }
+    props = output.parent / f"compare_{index}_remotion.json"
+    try:
+        copied.write_bytes(still.read_bytes())
+        output.parent.mkdir(parents=True, exist_ok=True)
+        props.write_text(json.dumps(composition), encoding="utf-8")
+        _run_remotion(root, props, output, "video", timeout=240)
+    except Exception as exc:
+        detail = " ".join(str(exc).split())
+        return {"error": detail[:400] or "Remotion did not write the video."}
+    finally:
+        copied.unlink(missing_ok=True)
+    if not output.is_file():
+        return {"error": "Remotion did not write the video."}
+    return {"path": str(output), "model": "remotion"}
+
+
 def render_remotion(state, kind: str = "still") -> dict:
     from app.core.config import settings
     from app.services.shortform_pipeline import build_story, remotion_composition, style_pack
@@ -17,28 +93,21 @@ def render_remotion(state, kind: str = "still") -> dict:
     domain = getattr(getattr(state, "settings", None), "domain_profile", None)
     composition = remotion_composition(state, list(getattr(state, "graphics", None) or []), build_story(captions), style_pack(domain))
     root = Path(__file__).resolve().parents[3] / "remotion"
-    cli = root / "node_modules" / ".bin" / "remotion"
-    if not cli.is_file():
-        raise ValueError("Remotion is not installed.")
     assets = settings.projects_dir / project_id / "assets"
     assets.mkdir(parents=True, exist_ok=True)
     props = assets / "remotion_props.json"
     props.write_text(json.dumps(composition), encoding="utf-8")
     name = "remotion_composition.mp4" if kind == "video" else "remotion_frame.png"
     output = assets / name
-    command = [str(cli), "render" if kind == "video" else "still", "ShortForm", str(output), f"--props={props}", "--is-production=false"]
-    license_key = os.getenv("REMOTION_LICENSE_KEY", "").strip()
-    if license_key:
-        command.append(f"--license-key={license_key}")
     ingestion = dict(getattr(state, "ai_ingestion", None) or {})
     ingestion["remotion_export"] = {"status": "rendering", "kind": kind}
     state.ai_ingestion = ingestion
-    completed = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=None if kind == "video" else 180)
-    tail = "\n".join((completed.stderr or completed.stdout or "").strip().splitlines()[-8:])
-    if completed.returncode != 0 or not output.is_file():
-        ingestion["remotion_export"] = {"status": "failed", "kind": kind, "detail": tail or "Remotion did not write the file."}
+    try:
+        _run_remotion(root, props, output, kind, timeout=None if kind == "video" else 180)
+    except ValueError as exc:
+        ingestion["remotion_export"] = {"status": "failed", "kind": kind, "detail": str(exc)}
         state.ai_ingestion = ingestion
-        raise ValueError(ingestion["remotion_export"]["detail"])
+        raise
     ready = {"status": "ready", "kind": kind, "url": f"/api/media/{project_id}/asset/{name}"}
     ingestion["remotion_export"] = ready
     state.ai_ingestion = ingestion

@@ -514,10 +514,22 @@ def make_move(state, index: int) -> dict:
     story = cloud_story_line(document, beat, online)
     online["cloud_story"] = story
     _motion_card(document, beat, online, story)
-    if story:
-        online["note"] = "The story from the cloud is on this line. Remotion will draw the move."
+    from app.core.config import settings
+    from app.services.remotion_render import render_line_move
+
+    project_id = str(getattr(state, "id", "") or "preview")
+    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    rendered = render_line_move(state, beat, online, dest / "move.mp4")
+    if rendered.get("path"):
+        _still = {"still": online["media_path"], "move": rendered["path"]}
+        _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+        online["move_path"] = move
+        online["move_url"] = move_url
+        online["move_model"] = rendered.get("model") or "remotion"
+        online["note"] = "Remotion drew the move from the cloud story. It is in Video online."
     else:
-        online["note"] = "The cloud story did not come back. Remotion will draw the move from this spoken line."
+        detail = rendered.get("error") or "Remotion did not write the video."
+        online["note"] = f"The cloud story is on this line. {detail}"
     beat["online"] = online
     _remember(state, document)
     return document

@@ -242,7 +242,7 @@ export function CompareTracks({
         return;
       }
       setWorking(`move-${index}`);
-      setNote('The graphic is on this line. Reading the cloud story. Remotion will draw the move.');
+      setNote('The graphic is on this line. Remotion is drawing the move from the cloud story.');
       const move = await api.compareTracks(project.id, { action: 'move', index });
       onSaved(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
@@ -458,7 +458,7 @@ export function CompareTracks({
                     onClick={() => { void makePicture(beat.index, online); }}
                     className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                   >
-                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Reading the cloud story…' : 'Make the picture and the animation'}
+                    {working === `picture-${beat.index}` ? 'Asking for the graphic…' : working === `move-${beat.index}` ? 'Drawing the move…' : 'Make the picture and the animation'}
                   </button>
                   <div className="grid grid-cols-2 gap-2">
                     {([
@@ -484,7 +484,7 @@ export function CompareTracks({
                   {(working === `picture-${beat.index}` || working === `move-${beat.index}` || online.note) && (
                     <div className="rounded-md border border-neutral-200 bg-white p-2">
                       {working === `picture-${beat.index}` && <p className="text-xs text-neutral-700">Asking for the graphic. It shows here when it is ready.</p>}
-                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Reading the cloud story. Remotion will draw the move.</p>}
+                      {working === `move-${beat.index}` && <p className="text-xs text-neutral-700">The graphic is on this line. Remotion is drawing the move from the cloud story.</p>}
                       {online.note && working === '' && <p className="text-xs text-neutral-800">{online.note}</p>}
                     </div>
                   )}

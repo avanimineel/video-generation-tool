@@ -188,8 +188,15 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
         Path(path).write_bytes(b"video")
         return {"path": str(path), "model": "veo-3.1-generate-preview"}
 
+    def drawn(_state, _beat, _online, output):
+        from pathlib import Path
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"remotion-video-bytes-padding-32b!!")
+        return {"path": str(output), "model": "remotion"}
+
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
     monkeypatch.setattr("app.services.look_models._veo_move", veo)
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", drawn)
     from app.services.compare_tracks import build_compare, make_move, make_picture
 
     state = _state("order")
@@ -200,11 +207,12 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     assert online["move_url"] == ""
     moved = make_move(state, 0)
     online = moved["beats"][0]["online"]
-    assert online["move_url"] == ""
+    assert online["move_url"].endswith("compare_0.mp4")
+    assert online["move_model"] == "remotion"
     assert "walk" in online["cloud_story"]
     assert "A guest walks into a room." in online["cloud_story"]
     assert online["motion_card"]["ease"] == "ease_out"
-    assert online["note"] == "The story from the cloud is on this line. Remotion will draw the move."
+    assert online["note"] == "Remotion drew the move from the cloud story. It is in Video online."
     assert "Krea" not in online["note"]
 
 
@@ -217,7 +225,14 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
         made["move"] = ""
         return made
 
+    def drawn(_state, _beat, _online, output):
+        from pathlib import Path
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"remotion-video-bytes-padding-32b!!")
+        return {"path": str(output), "model": "remotion"}
+
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", drawn)
     from app.services.compare_tracks import build_compare, make_move, make_picture
 
     state = _state("empty-cloud")
@@ -240,8 +255,9 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
     online = moved["beats"][0]["online"]
     assert calls
     assert "rise" in online["cloud_story"]
+    assert online["move_url"].endswith(".mp4")
     assert "Krea" not in online["note"]
-    assert "Remotion will draw the move" in online["note"]
+    assert "Video online" in online["note"]
 
 
 def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):

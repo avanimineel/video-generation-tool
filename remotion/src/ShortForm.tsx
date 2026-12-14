@@ -1,6 +1,6 @@
 import {loadFont} from '@remotion/google-fonts/Inter';
 import React from 'react';
-import {AbsoluteFill, Easing, Img, OffthreadVideo, Sequence, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Easing, Img, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 
 const {fontFamily} = loadFont('normal', {weights: ['400'], subsets: ['latin']});
 
@@ -180,6 +180,14 @@ function Weather({effect}: {effect: string}) {
   return null;
 }
 
+function pictureSrc(picture: string) {
+  if (!picture) return '';
+  if (picture.startsWith('http://') || picture.startsWith('https://') || picture.startsWith('data:') || picture.startsWith('file://') || picture.startsWith('/')) {
+    return picture;
+  }
+  return staticFile(picture);
+}
+
 function Card({track}: {track: Track}) {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
@@ -205,9 +213,9 @@ function Card({track}: {track: Track}) {
       >
         {picture ? (
           picture.endsWith('.mp4') ? (
-            <OffthreadVideo src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+            <OffthreadVideo src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           ) : (
-            <Img src={picture} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+            <Img src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           )
         ) : (
           <div style={{padding: 36, fontFamily, fontSize: 42, lineHeight: 1.25, color: '#1c1917', textAlign: 'center'}}>
@@ -270,7 +278,7 @@ export const ShortForm: React.FC<ShortFormProps> = ({stylePack, source, captions
   return (
     <AbsoluteFill style={{background: GROUND[stylePack] || GROUND.documentary}}>
       <PunchScale tracks={tracks}>
-        {source ? <OffthreadVideo src={source} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
+        {source ? <OffthreadVideo src={pictureSrc(source)} style={{width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
       </PunchScale>
       {tracks.map((track) => (
         <Sequence key={track.id || `${track.template}-${track.from}`} from={track.from} durationInFrames={Math.max(1, track.durationInFrames)}>
