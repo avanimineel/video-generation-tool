@@ -526,7 +526,7 @@ def make_move(state, index: int) -> dict:
         online["move_path"] = move
         online["move_url"] = move_url
         online["move_model"] = rendered.get("model") or "remotion"
-        online["note"] = "Remotion drew the move from the cloud story. It is in Video online."
+        online["note"] = "The move is on this line."
     else:
         detail = rendered.get("error") or "Remotion did not write the video."
         online["note"] = f"The cloud story is on this line. {detail}"

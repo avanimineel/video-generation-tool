@@ -414,7 +414,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           {/* Track A2 */}
           <div className="h-7 px-2 flex items-center gap-1.5 text-indigo-700">
             <Music className="h-3 w-3 text-indigo-600" />
-            <span>A2: Music / SFX</span>
+            <span>A2: Audio</span>
           </div>
         </div>
 

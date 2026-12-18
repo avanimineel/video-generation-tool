@@ -212,7 +212,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     assert "walk" in online["cloud_story"]
     assert "A guest walks into a room." in online["cloud_story"]
     assert online["motion_card"]["ease"] == "ease_out"
-    assert online["note"] == "Remotion drew the move from the cloud story. It is in Video online."
+    assert online["note"] == "The move is on this line."
     assert "Krea" not in online["note"]
 
 
@@ -257,7 +257,7 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
     assert "rise" in online["cloud_story"]
     assert online["move_url"].endswith(".mp4")
     assert "Krea" not in online["note"]
-    assert "Video online" in online["note"]
+    assert online["note"] == "The move is on this line."
 
 
 def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):

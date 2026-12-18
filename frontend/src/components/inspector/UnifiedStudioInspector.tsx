@@ -111,7 +111,7 @@ export const UnifiedStudioInspector: React.FC<UnifiedStudioInspectorProps> = ({
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          <span>Graphics</span>
+          <span>Looks</span>
         </button>
 
         <button
@@ -124,7 +124,7 @@ export const UnifiedStudioInspector: React.FC<UnifiedStudioInspectorProps> = ({
           }`}
         >
           <Music className="h-3.5 w-3.5" />
-          <span>Music / SFX</span>
+          <span>Audio</span>
         </button>
       </div>
 

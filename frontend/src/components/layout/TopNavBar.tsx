@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from "react";
 import { 
   Film, FolderOpen, Plus, RefreshCw, Undo2, Redo2, Key,
-  Tv, Sparkles, Send, CheckCircle2, Download, Upload,
+  Sparkles, Send, CheckCircle2, Download, Upload,
   PanelRightClose, PanelRightOpen,
-  ChevronDown, Layers, FileVideo, Zap, Brain, Clapperboard
+  ChevronDown, Layers, FileVideo, Brain, Clapperboard
 } from "lucide-react";
 import { ProjectState, DaVinciStatus, TwelveLabsCredits, FeedbackStats } from "../../types";
 
@@ -79,13 +79,13 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(project?.name || "Untitled_Project");
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [savedExport, setSavedExport] = useState<{ file_name: string; file_size: number; download_url: string } | null>(null);
-  const [showTwelveLabsModal, setShowTwelveLabsModal] = useState(false);
   const [twelveLabsCredits, setTwelveLabsCredits] = useState<TwelveLabsCredits | null>(null);
   const [isAnalyzingVideo, setIsAnalyzingVideo] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const twelveLabsRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api.getTwelveLabsCredits().then((c) => setTwelveLabsCredits(c));
@@ -108,17 +108,17 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
         setShowExportMenu(false);
       }
-      if (twelveLabsRef.current && !twelveLabsRef.current.contains(event.target as Node)) {
-        setShowTwelveLabsModal(false);
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) {
+        setShowMore(false);
       }
     };
-    if (showExportMenu || showTwelveLabsModal) {
+    if (showExportMenu || showMore) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [showExportMenu, showTwelveLabsModal]);
+  }, [showExportMenu, showMore]);
 
   const handleNameSubmit = () => {
     setIsEditingName(false);
@@ -293,197 +293,75 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               <span className="hidden sm:inline">Studio</span>
             </button>
           )}
-          {onOpenBrandVideo && (
+          <div className="relative" ref={moreRef}>
             <button
-              onClick={onOpenBrandVideo}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200"
-              title="Make a brand film from a website"
+              type="button"
+              onClick={() => setShowMore((prev) => !prev)}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-neutral-800 hover:bg-neutral-50 border border-neutral-200 shadow-2xs transition"
+              title="Brand film, looks, feedback, and Resolve"
             >
-              <Clapperboard className="h-3.5 w-3.5 text-neutral-600" />
-              <span className="hidden lg:inline">Brand film</span>
+              <span>More</span>
+              <ChevronDown className="h-3.5 w-3.5" />
             </button>
-          )}
-          {onOpenLookTrainer && (
-            <button
-              onClick={onOpenLookTrainer}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200"
-              title="Train a look from a video you upload"
-            >
-              <Upload className="h-3.5 w-3.5 text-neutral-600" />
-              <span className="hidden lg:inline">Train a look</span>
-            </button>
-          )}
-        </div>
-
-        <div className="hidden md:block h-5 w-px bg-neutral-200 mx-0.5" aria-hidden />
-
-        <div className="flex items-center gap-1">
-          {onOpenFeedbackDashboard && (
-            <button
-              onClick={onOpenFeedbackDashboard}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200"
-              title="Open Human-In-The-Loop AI Feedback & Training Hub"
-            >
-              <Brain className="h-3.5 w-3.5 text-neutral-600" />
-              <span className="hidden xl:inline">Feedback</span>
-              <span className="bg-neutral-100 text-neutral-700 px-1.5 py-0.2 rounded text-[10px] font-mono font-medium border border-neutral-200">
-                {feedbackStats ? feedbackStats.total_decisions : "Hub"}
-              </span>
-            </button>
-          )}
-
-          <div className="relative" ref={twelveLabsRef}>
-            <button
-              onClick={() => setShowTwelveLabsModal((prev) => !prev)}
-              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition bg-white hover:bg-neutral-50 text-neutral-600 border-neutral-200"
-              title="Twelve Labs Video Understanding Credits"
-            >
-              <Zap className="h-3.5 w-3.5 text-neutral-500" />
-              <span className="hidden xl:inline font-mono text-neutral-700">12Labs</span>
-              <span className="bg-neutral-100 text-neutral-600 px-1 py-0.2 rounded text-[10px] font-mono">
-                {twelveLabsCredits ? `${twelveLabsCredits.one_minute_videos_left}` : "600"}
-              </span>
-            </button>
-
-            {showTwelveLabsModal && twelveLabsCredits && (
-              <div className="absolute right-0 top-full mt-2 w-80 bg-white rounded-xl shadow-xl border border-neutral-200 p-4 z-50 text-neutral-900 animate-in fade-in zoom-in-95 duration-150">
-                <div className="flex items-center justify-between border-b border-neutral-100 pb-3 mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 rounded-md bg-neutral-100 text-neutral-700">
-                      <Zap className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <div className="font-bold text-xs text-neutral-950">Twelve Labs Video Intelligence</div>
-                      <div className="text-[10px] font-mono text-neutral-500">Marengo 3.0 Multimodal Index</div>
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded text-[9px] font-mono font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Active
-                  </span>
-                </div>
-
-                <div className="space-y-1.5 mb-3">
-                  <div className="flex items-center justify-between text-[11px] font-mono">
-                    <span className="text-neutral-500">Indexed Consumption</span>
-                    <span className="font-semibold text-neutral-800">
-                      {twelveLabsCredits.consumed_minutes} / {twelveLabsCredits.total_credit_minutes} min ({twelveLabsCredits.percent_used}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-neutral-100 overflow-hidden border border-neutral-200">
-                    <div
-                      className="h-full bg-neutral-800 rounded-full transition-all duration-500"
-                      style={{ width: `${Math.max(3, twelveLabsCredits.percent_used)}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 mb-3">
-                  <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-2.5">
-                    <div className="text-[10px] font-mono text-neutral-500 uppercase font-medium">1-Min Videos Left</div>
-                    <div className="text-lg font-bold text-neutral-900 font-mono mt-0.5">
-                      {twelveLabsCredits.one_minute_videos_left}
-                    </div>
-                    <div className="text-[9px] text-neutral-500 font-mono mt-0.5">
-                      {twelveLabsCredits.remaining_minutes} min remaining
-                    </div>
-                  </div>
-
-                  <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-2.5">
-                    <div className="text-[10px] font-mono text-neutral-500 uppercase font-medium">Validity</div>
-                    <div className="text-xs font-bold text-neutral-900 font-mono mt-1">
-                      {twelveLabsCredits.expiry_date}
-                    </div>
-                    <div className="text-[9px] text-neutral-500 font-mono font-medium mt-1">
-                      {twelveLabsCredits.days_remaining} days left
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-1 border-t border-neutral-100">
-                  <button
-                    disabled={isAnalyzingVideo || !project?.id}
-                    onClick={async () => {
-                      if (!project?.id) return;
-                      setIsAnalyzingVideo(true);
-                      try {
-                        const res = await api.analyzeWithTwelveLabs(project.id);
-                        if (res && res.success) {
-                          alert(`Video indexed with Twelve Labs!\nAsset ID: ${res.asset_id || res.task_id || 'Ready'}\nStatus: ${res.status || 'Ready'}`);
-                          const updated = await api.getTwelveLabsCredits();
-                          setTwelveLabsCredits(updated);
-                        } else {
-                          reportError(res?.error || "Twelve Labs indexing could not be completed.");
-                        }
-                      } catch (e) {
-                        reportError("Twelve Labs error: " + String(e));
-                      } finally {
-                        setIsAnalyzingVideo(false);
-                      }
-                    }}
-                    className="w-full py-2 px-3 rounded-lg bg-neutral-900 hover:bg-black text-white font-medium text-xs flex items-center justify-center gap-1.5 transition shadow-2xs disabled:opacity-50"
-                  >
-                    {isAnalyzingVideo ? (
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    <span>{isAnalyzingVideo ? "Indexing in Twelve Labs..." : "Analyze Video with 12Labs"}</span>
+            {showMore && (
+              <div className="absolute right-0 top-full mt-1.5 w-56 bg-white rounded-lg shadow-xl border border-neutral-200 p-1.5 z-50 text-neutral-900">
+                <p className="px-2 py-1 text-[10px] font-semibold text-neutral-500">
+                  {davinciStatus.is_connected ? "Resolve is connected" : "Resolve is not connected"}
+                </p>
+                <button type="button" onClick={() => { setShowMore(false); onSyncToDaVinci(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50">
+                  <Send className="h-3.5 w-3.5 text-neutral-600" /> Sync to Resolve
+                </button>
+                <button type="button" disabled={isSavingDaVinciProject} onClick={() => { setShowMore(false); onSaveDaVinciProject(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50 disabled:opacity-50">
+                  <FolderOpen className="h-3.5 w-3.5 text-neutral-600" /> {isSavingDaVinciProject ? "Saving…" : "Save DaVinci project"}
+                </button>
+                <div className="my-1 h-px bg-neutral-200" />
+                {onOpenBrandVideo && (
+                  <button type="button" onClick={() => { setShowMore(false); onOpenBrandVideo(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50">
+                    <Clapperboard className="h-3.5 w-3.5 text-neutral-600" /> Brand film
                   </button>
-                </div>
+                )}
+                {onOpenLookTrainer && (
+                  <button type="button" onClick={() => { setShowMore(false); onOpenLookTrainer(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50">
+                    <Upload className="h-3.5 w-3.5 text-neutral-600" /> Train a look
+                  </button>
+                )}
+                {onOpenFeedbackDashboard && (
+                  <button type="button" onClick={() => { setShowMore(false); onOpenFeedbackDashboard(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50">
+                    <Brain className="h-3.5 w-3.5 text-neutral-600" /> Feedback{feedbackStats ? ` (${feedbackStats.total_decisions})` : ""}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isAnalyzingVideo || !project?.id}
+                  onClick={async () => {
+                    if (!project?.id) return;
+                    setIsAnalyzingVideo(true);
+                    try {
+                      const res = await api.analyzeWithTwelveLabs(project.id);
+                      if (res && res.success) {
+                        alert(`Video indexed with Twelve Labs.\nAsset ID: ${res.asset_id || res.task_id || "Ready"}\nStatus: ${res.status || "Ready"}`);
+                        const updated = await api.getTwelveLabsCredits();
+                        setTwelveLabsCredits(updated);
+                      } else {
+                        reportError(res?.error || "Twelve Labs indexing could not be completed.");
+                      }
+                    } catch (e) {
+                      reportError("Twelve Labs error: " + String(e));
+                    } finally {
+                      setIsAnalyzingVideo(false);
+                    }
+                  }}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs font-semibold hover:bg-neutral-50 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-neutral-600" />
+                  {isAnalyzingVideo ? "Indexing the video…" : "Analyze this video"}
+                </button>
+                {twelveLabsCredits && (
+                  <p className="px-2 py-1 text-[10px] text-neutral-500">{twelveLabsCredits.one_minute_videos_left} one-minute indexes left</p>
+                )}
               </div>
             )}
           </div>
-        </div>
-
-        <div className="hidden md:block h-5 w-px bg-neutral-200 mx-0.5" aria-hidden />
-
-        {/* Resolve group */}
-        <div className="flex items-center gap-1">
-          <div
-            className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium border ${
-              davinciStatus.is_connected
-                ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-                : "bg-neutral-50 text-neutral-500 border-neutral-200"
-            }`}
-            title={
-              davinciStatus.is_connected
-                ? `Connected to DaVinci timeline: ${davinciStatus.timeline_name || "Active"}`
-                : "DaVinci Resolve not detected. Compositions and SRT will export locally."
-            }
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                davinciStatus.is_connected ? "bg-emerald-500 animate-pulse" : "bg-neutral-400"
-              }`}
-            />
-            <Tv className="h-3 w-3" />
-            <span className="hidden xl:inline">
-              {davinciStatus.is_connected ? "Resolve Live" : "Standalone"}
-            </span>
-          </div>
-
-          <button
-            onClick={onSyncToDaVinci}
-            className="flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-white hover:bg-neutral-50 text-neutral-700 border border-neutral-200 transition"
-            title="Send tracks, subtitles, and Fusion comps directly into DaVinci Resolve timeline"
-          >
-            <Send className="h-3.5 w-3.5 text-neutral-600" />
-            <span className="hidden xl:inline">Sync</span>
-          </button>
-
-          <button
-            onClick={onSaveDaVinciProject}
-            disabled={isSavingDaVinciProject}
-            className="flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-white hover:bg-neutral-50 text-neutral-700 border border-neutral-200 transition disabled:opacity-50"
-            title="Save complete project as DaVinci Resolve bundle"
-          >
-            {isSavingDaVinciProject ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-neutral-600" />
-            ) : (
-              <FolderOpen className="h-3.5 w-3.5 text-neutral-600" />
-            )}
-            <span className="hidden xl:inline">Save DaVinci</span>
-          </button>
         </div>
 
         <div className="hidden sm:block h-5 w-px bg-neutral-200 mx-0.5" aria-hidden />
