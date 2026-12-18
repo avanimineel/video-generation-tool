@@ -164,9 +164,49 @@ def _save_online_version(state, document: dict) -> None:
 
 
 def build_compare(state) -> dict:
-    """Run both readings. Pictures are not placed and are not saved as training."""
+    """Run both readings, then make each scene. Pictures are not placed on the video."""
     _story, _why, cards = _online_cards(_lines(state))
-    return store_readings(state, _story, _why, cards, save_version=True)
+    store_readings(state, _story, _why, cards, save_version=True)
+    produce_scenes(state)
+    return _document(state)
+
+
+def produce_scenes(state) -> int:
+    """Make the still and the animation for every line that has a scene. The speaker stays."""
+    document = _document(state)
+    indexes = []
+    for beat in document.get("beats") or []:
+        online = beat.get("online") or {}
+        if not online.get("show"):
+            continue
+        if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
+            continue
+        try:
+            indexes.append(int(beat.get("index", -1)))
+        except (TypeError, ValueError):
+            continue
+    made = 0
+    for index in indexes:
+        try:
+            make_picture(state, index)
+            latest = _document(state)
+            beat = next((row for row in latest.get("beats") or [] if int(row.get("index", -1)) == index), None)
+            online = (beat or {}).get("online") or {}
+            if online.get("media_path") or online.get("look") == "kinetic":
+                make_move(state, index)
+                made += 1
+        except Exception as exc:
+            latest = _document(state)
+            for beat in latest.get("beats") or []:
+                if int(beat.get("index", -1)) != index:
+                    continue
+                online = dict(beat.get("online") or {})
+                if not online.get("note"):
+                    online["note"] = " ".join(str(exc).split())[:240] or "This scene could not be made."
+                    beat["online"] = online
+                    _remember(state, latest)
+                break
+    return made
 
 
 def _remember(state, document: dict) -> None:

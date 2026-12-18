@@ -838,7 +838,7 @@ def _caption_lines(state) -> list:
 
 
 def refresh_storyline(state):
-    """Ask the selected model for another story. The previous plan stays. Pictures stay until applied."""
+    """Ask the selected model for another story, then make each scene. The previous plan stays. Pictures land on the video when a story is used."""
     from app.services.tactile_explainer import boards_from_model, story_plan
 
     plan = picture_plan(state)
@@ -856,8 +856,9 @@ def refresh_storyline(state):
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import store_readings
+    from app.services.compare_tracks import produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
+    produce_scenes(state)
     return full
 
 
@@ -879,7 +880,7 @@ def _drop_painted(graphics):
 
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
-    """Save both readings for Compare. A picture is made later, one line at a time."""
+    """Save both readings, then make a still and an animation for each scene."""
     if not _allowed(chosen, choice_made, "paper_purple"):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
     from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_plan
@@ -927,9 +928,10 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import store_readings
+    from app.services.compare_tracks import produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
-    return _drop_painted(graphics), {"status": plan, "scenes": 0, "badges": 0, "cast_scenes": 0}
+    scenes = produce_scenes(state)
+    return _drop_painted(graphics), {"status": plan, "scenes": scenes, "badges": 0, "cast_scenes": 0}
 
 
 def motion_agent(graphics):
