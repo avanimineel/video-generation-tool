@@ -480,41 +480,32 @@ export function CompareTracks({
                           {(['local', 'online'] as const).map((track) => {
                             const picked = beat.choice?.[section.id] === track;
                             const reading = track === 'local' ? (beat.local || {}) : online;
+                            const fileUrl = section.id === 'picture' ? reading.media_url : section.id === 'move' ? reading.move_url : '';
                             return (
-                              <button
-                                key={track}
-                                type="button"
-                                disabled={working !== ''}
-                                onClick={() => { void run({ action: 'choose', index: beat.index, section: section.id, track: picked ? '' : track }, 'choose'); }}
-                                className={`text-left rounded-md border px-2 py-1.5 text-[11px] ${picked ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}
-                              >
-                                <span className="block font-semibold text-neutral-800">{track === 'local' ? 'On this computer' : 'Online'}</span>
-                                <span className="block text-neutral-600 mt-0.5">{readingText(section.id, reading)}</span>
-                                {section.id === 'picture' && reading.media_url && <img src={reading.media_url} alt="" className="mt-1 h-16 w-auto rounded border border-neutral-200 bg-white" />}
-                                {section.id === 'move' && reading.move_url && <video src={reading.move_url} className="mt-1 h-16 w-auto rounded border border-neutral-200 bg-white" muted playsInline />}
-                              </button>
+                              <div key={track} className={`rounded-md border px-2 py-1.5 text-[11px] ${picked ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white'}`}>
+                                <div className="flex items-center justify-between gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={working !== ''}
+                                    onClick={() => { void run({ action: 'choose', index: beat.index, section: section.id, track: picked ? '' : track }, 'choose'); }}
+                                    className="text-left font-semibold text-neutral-800 hover:text-neutral-950 disabled:opacity-50"
+                                  >
+                                    {track === 'local' ? 'On this computer' : 'Online'}
+                                  </button>
+                                  {fileUrl && (
+                                    <button type="button" disabled={working !== ''} onClick={() => { void run({ action: 'delete', index: beat.index, track, section: section.id }, `delete-${track}-${section.id}-${beat.index}`); }} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-40">
+                                      {working === `delete-${track}-${section.id}-${beat.index}` ? 'Deleting…' : 'Delete'}
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="text-neutral-600 mt-0.5">{readingText(section.id, reading)}</p>
+                                {section.id === 'picture' && reading.media_url && <img src={reading.media_url} alt="" className="mt-1 h-24 w-auto rounded border border-neutral-200 bg-white" />}
+                                {section.id === 'move' && reading.move_url && <video src={reading.move_url} className="mt-1 h-24 w-auto rounded border border-neutral-200 bg-white" muted playsInline controls />}
+                              </div>
                             );
                           })}
                         </div>
                       ))}
-                      <div className="grid grid-cols-2 gap-2">
-                        {([
-                          ['local', 'picture', 'Picture on this computer', beat.local?.media_url || ''],
-                          ['online', 'picture', 'Picture online', online.media_url || ''],
-                          ['local', 'move', 'Animation on this computer', beat.local?.move_url || ''],
-                          ['online', 'move', 'Animation online', online.move_url || ''],
-                        ] as const).map(([track, kind, label, url]) => (
-                          <div key={`${track}-${kind}`} className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[10px] font-semibold text-neutral-600">{label}</span>
-                              <button type="button" disabled={working !== '' || !url} onClick={() => { void run({ action: 'delete', index: beat.index, track, section: kind }, `delete-${track}-${kind}-${beat.index}`); }} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-40">{working === `delete-${track}-${kind}-${beat.index}` ? 'Deleting…' : 'Delete'}</button>
-                            </div>
-                            {url && kind === 'picture' && <img src={url} alt="" className="h-24 w-auto rounded border border-neutral-200 bg-white" />}
-                            {url && kind === 'move' && <video src={url} className="h-24 w-auto rounded border border-neutral-200 bg-white" muted playsInline controls />}
-                            {!url && <p className="text-[10px] text-neutral-400">None yet</p>}
-                          </div>
-                        ))}
-                      </div>
                     </div>
                   </details>
                   {openRow && versionBeat && (
