@@ -20,7 +20,7 @@ def _state(story_id="talk"):
             SimpleNamespace(id="title", template_id="kinetic_typography", start=0.2, end=2.0, title="Title", parameters={}),
         ],
         ai_ingestion={},
-        settings=SimpleNamespace(picture_plan="story"),
+        settings=SimpleNamespace(picture_plan="story", overlay_choice_made=True, overlay_styles=["paper_purple", "sfx"]),
     )
 
 
@@ -212,7 +212,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     assert "walk" in online["cloud_story"]
     assert "A guest walks into a room." in online["cloud_story"]
     assert online["motion_card"]["ease"] == "ease_out"
-    assert online["note"] == "Remotion drew the move from the cloud story. It is in Video online."
+    assert online["note"] == "The move is on this line."
     assert "Krea" not in online["note"]
 
 
@@ -257,7 +257,7 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
     assert "rise" in online["cloud_story"]
     assert online["move_url"].endswith(".mp4")
     assert "Krea" not in online["note"]
-    assert "Video online" in online["note"]
+    assert online["note"] == "The move is on this line."
 
 
 def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
@@ -307,6 +307,46 @@ def test_a_picture_or_a_move_can_be_deleted_on_its_own(monkeypatch, tmp_path):
     assert cleared["beats"][0]["online"]["move_url"] == ""
     assert not move.is_file()
     assert all(getattr(graphic, "id", "") != "card" for graphic in state.graphics)
+
+
+def test_a_scene_keeps_its_own_words(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import build_compare, save_scene
+
+    state = _state("scene")
+    build_compare(state)
+    save_scene(state, 0, {"characters": "guest", "action": "greet", "motion": "rise", "words": "hello"})
+    online = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert online["subject"] == "guest"
+    assert online["action"] == "greet"
+    assert online["motion"] == "rise"
+    assert online["words"] == "hello"
+    story = state.ai_ingestion["storyline"]
+    version = next(row for row in story["versions"] if row["id"] == story["active"])
+    scene = next(row for row in version["beats"] if row["index"] == 0)
+    assert scene["characters"] == "guest"
+    assert scene["label"] == "hello"
+    assert story["story"]
+
+
+def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    calls = []
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *args, **kwargs: calls.append(args))
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("type")
+    state.settings.overlay_styles = ["kinetic_captions"]
+    build_compare(state)
+    made = make_picture(state, 0, {"subject": "room", "action": "walk", "words": "greet", "motion": "rise"})
+    online = made["beats"][0]["online"]
+    assert calls == []
+    assert online["look"] == "kinetic"
+    assert online["media_path"] == ""
+    assert online["prompt"].startswith("Kinetic captions.")
+    assert "greet" in online["prompt"]
 
 
 def test_a_browser_save_keeps_the_comparison():

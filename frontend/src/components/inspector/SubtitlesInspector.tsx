@@ -195,7 +195,7 @@ export const SubtitlesInspector: React.FC<SubtitlesInspectorProps> = ({
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              Style & Presets
+              Style
             </button>
           </div>
 

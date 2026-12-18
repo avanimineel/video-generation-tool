@@ -234,6 +234,83 @@ def _supplied(reading: dict | None) -> dict | None:
     return {"subject": subject or words, "action": action, "words": words, "motion": motion}
 
 
+def selected_look(state) -> str:
+    """The look chosen for this video. An unchosen video has none."""
+    settings = getattr(state, "settings", None)
+    if not settings or not getattr(settings, "overlay_choice_made", False):
+        return ""
+    from app.services.overlay_styles import look_from_styles
+
+    return look_from_styles(getattr(settings, "overlay_styles", None) or [])
+
+
+def _kinetic_prompt(document: dict, beat: dict, online: dict) -> str:
+    """Kinetic captions draw the spoken words. They do not ask for a paper still."""
+    return " ".join(
+        part
+        for part in (
+            "Kinetic captions.",
+            f"Spoken: {beat.get('text') or ''}.",
+            f"Words: {online.get('words') or ''}.",
+            f"Motion: {online.get('motion') or ''}.",
+            f"Story: {document.get('story_online') or ''}.",
+        )
+        if part.strip(" .")
+    )
+
+
+def save_scene(state, index: int, fields: dict | None) -> dict:
+    """Write this scene's characters, action, motion, and words. The story paragraph stays as it is."""
+    fields = fields or {}
+    characters = " ".join(str(fields.get("characters") or fields.get("subject") or "").split())
+    action = " ".join(str(fields.get("action") or "").split())
+    motion = " ".join(str(fields.get("motion") or "").split())
+    label = " ".join(str(fields.get("words") or fields.get("label") or "").split())
+    storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if isinstance(storyline, dict):
+        active = str(storyline.get("active") or "")
+        lists = []
+        for version in storyline.get("versions") or []:
+            if isinstance(version, dict) and (not active or version.get("id") == active):
+                lists.append(version.get("beats"))
+                if active:
+                    break
+        lists.append(storyline.get("beats"))
+        for beats in lists:
+            if not isinstance(beats, list):
+                continue
+            for beat in beats:
+                try:
+                    same = int(beat.get("index", -1)) == int(index)
+                except (TypeError, ValueError):
+                    same = False
+                if not same:
+                    continue
+                beat["show"] = True
+                beat["kind"] = "picture"
+                beat["characters"] = characters
+                beat["action"] = action
+                beat["motion"] = motion
+                beat["label"] = label
+    document = _document(state)
+    for beat in document.get("beats") or []:
+        try:
+            same = int(beat.get("index", -1)) == int(index)
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            continue
+        online = dict(beat.get("online") or {})
+        online["subject"] = characters
+        online["action"] = action
+        online["motion"] = motion
+        online["words"] = label
+        online["show"] = bool(characters or action or motion or label)
+        beat["online"] = online
+    _remember(state, document)
+    return document
+
+
 def _keep_edited_line(state, index: int, online: dict) -> None:
     """Keep the typed characters on the open story so the next open still offers a picture."""
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
@@ -293,6 +370,22 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         online["subject"] = online.get("words") or ""
     online["show"] = True
     _keep_edited_line(state, index, online)
+    look = selected_look(state)
+    online["look"] = look
+    if not look:
+        online["note"] = "Choose a look for this video, then make the picture."
+        beat["online"] = online
+        _remember(state, document)
+        return document
+    if look == "kinetic":
+        online["prompt"] = _kinetic_prompt(document, beat, online)
+        online["still_model"] = ""
+        online["media_path"] = ""
+        online["media_url"] = ""
+        online["note"] = "This look draws the spoken words. The animation is next."
+        beat["online"] = online
+        _remember(state, document)
+        return document
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     made = generate_paper_cut(
@@ -506,7 +599,8 @@ def make_move(state, index: int) -> dict:
     if beat is None:
         raise ValueError("That line is not in this comparison.")
     online = dict(beat.get("online") or {})
-    if not online.get("media_path"):
+    look = str(online.get("look") or selected_look(state))
+    if look != "kinetic" and not online.get("media_path"):
         online["note"] = "The graphic is not ready yet."
         beat["online"] = online
         _remember(state, document)
@@ -521,12 +615,20 @@ def make_move(state, index: int) -> dict:
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     rendered = render_line_move(state, beat, online, dest / "move.mp4")
     if rendered.get("path"):
-        _still = {"still": online["media_path"], "move": rendered["path"]}
-        _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+        if online.get("media_path"):
+            _still = {"still": online["media_path"], "move": rendered["path"]}
+            _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+        else:
+            from pathlib import Path
+
+            flat_move = dest.parent / f"compare_{index}.mp4"
+            flat_move.write_bytes(Path(rendered["path"]).read_bytes())
+            move = str(flat_move)
+            move_url = f"/api/media/{project_id}/asset/{flat_move.name}"
         online["move_path"] = move
         online["move_url"] = move_url
         online["move_model"] = rendered.get("model") or "remotion"
-        online["note"] = "Remotion drew the move from the cloud story. It is in Video online."
+        online["note"] = "The move is on this line."
     else:
         detail = rendered.get("error") or "Remotion did not write the video."
         online["note"] = f"The cloud story is on this line. {detail}"

@@ -200,7 +200,7 @@ async def compare_tracks(project_id: str, req: CompareRequest):
     """Build both readings, mark a row, place the chosen pictures, or teach the next video."""
     from starlette.concurrency import run_in_threadpool
     from app.services.auto_jobs import active
-    from app.services.compare_tracks import apply_choices, build_compare, choose, drop_media, make_move, make_picture, teach
+    from app.services.compare_tracks import apply_choices, build_compare, choose, drop_media, make_move, make_picture, save_scene, teach
 
     if active(project_id):
         raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then compare again.")
@@ -213,6 +213,18 @@ async def compare_tracks(project_id: str, req: CompareRequest):
             await run_in_threadpool(build_compare, state)
         elif action == "choose":
             await run_in_threadpool(choose, state, req.index, req.section, req.track)
+        elif action == "scene":
+            await run_in_threadpool(
+                save_scene,
+                state,
+                req.index,
+                {
+                    "subject": req.subject,
+                    "action": req.picture_action,
+                    "motion": req.motion,
+                    "words": req.words,
+                },
+            )
         elif action == "picture":
             await run_in_threadpool(
                 make_picture,
@@ -234,7 +246,7 @@ async def compare_tracks(project_id: str, req: CompareRequest):
         elif action == "teach":
             await run_in_threadpool(teach, state)
         else:
-            raise HTTPException(status_code=400, detail="Choose build, choose, picture, move, delete, apply, or teach.")
+            raise HTTPException(status_code=400, detail="Choose build, choose, scene, picture, move, delete, apply, or teach.")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     project_manager.save_project(state)
