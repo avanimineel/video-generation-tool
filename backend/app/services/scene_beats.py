@@ -133,6 +133,56 @@ def _apply_motion(rows: list, motion: str) -> None:
         row["move"] = _clip(move, 80)
 
 
+_STORY_SKIP = _MATCH_SKIP | _BEATS | {
+    "give", "gives", "giving", "take", "takes", "taking", "make", "makes", "making",
+    "stay", "stays", "staying", "keep", "keeps", "point", "talk", "line", "story",
+    "picture", "pictures", "whole", "first", "next", "over", "under", "about",
+    "their", "there", "where", "which", "while", "would", "could", "should",
+    "everyone", "someone", "anyone", "people", "thing", "things", "same",
+    "already", "still", "just", "only", "back", "down", "through", "across",
+    "follow", "follows", "following", "spoken", "lines", "helps", "help",
+}
+
+
+def story_people(story: str) -> list:
+    """The people named in the story, in the order the story names them."""
+    people = []
+    for token in _tokens(story):
+        if len(token) < 4 or token in _STORY_SKIP or token in people:
+            continue
+        people.append(token)
+        if len(people) == 4:
+            break
+    return people
+
+
+def follow_story(story: str, scenes: list, name: str = "characters") -> list:
+    """Every pictured line uses the people in this story. The speaker stays empty."""
+    people = story_people(story)
+    if not people:
+        for scene in scenes or []:
+            if scene.get("show") and str(scene.get("kind") or "picture") in {"", "picture"}:
+                people = _parts(scene.get(name) or "")[:4]
+                break
+    ink_of = {who: INKS[index % len(INKS)] for index, who in enumerate(people)}
+    for scene in scenes or []:
+        pictured = bool(scene.get("show")) and str(scene.get("kind") or "picture") in {"", "picture"}
+        if not pictured:
+            if not scene.get("show"):
+                scene["rows"] = []
+            continue
+        if people:
+            scene[name] = " and ".join(people)
+        rows = scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", scene.get("text") or "")
+        for row in rows:
+            who = next((person for person in people if person.lower() == str(row.get("who") or "").lower()), "")
+            if who:
+                row["who"] = who
+                row["ink"] = ink_of[who]
+        scene["rows"] = rows
+    return people
+
+
 def scene_rows(characters: str, action: str, motion: str, spoken: str) -> list:
     """Infer one row per person from the summary and the spoken line."""
     whos = _parts(characters)[:4]

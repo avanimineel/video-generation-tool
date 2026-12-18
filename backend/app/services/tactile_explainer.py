@@ -93,15 +93,16 @@ def board_prompt(lines: list) -> str:
     )
 
 
-def _copied(phrase: str, sentence: str) -> str:
-    """A label the model copied from this line. The whole line and any outside word are dropped."""
+def _copied(phrase: str, sentence: str, also: str = "") -> str:
+    """A label copied from this line, or a person copied from the story. The whole line is dropped."""
     text = " ".join(str(phrase or "").split())
     spoken = " ".join(str(sentence or "").split())
-    if not text or text.lower() == spoken.lower():
+    story = " ".join(str(also or "").split())
+    if not text or text.lower() == spoken.lower() or (story and text.lower() == story.lower()):
         return ""
-    if text.lower() not in spoken.lower():
-        return ""
-    return text
+    if text.lower() in spoken.lower() or (story and text.lower() in story.lower()):
+        return text
+    return ""
 
 
 def _shown(raw, copied: bool, kind: str) -> bool:
@@ -117,13 +118,13 @@ def _shown(raw, copied: bool, kind: str) -> bool:
     return copied or kind in BOARD_KINDS - {"speaker"}
 
 
-def board_from_reply(raw, sentence: str, index: int = 0) -> dict | None:
-    """Keep a picture when its words are in the sentence. Any other name is still a picture."""
+def board_from_reply(raw, sentence: str, index: int = 0, story: str = "") -> dict | None:
+    """Keep a picture when its words are in the sentence. A person may come from the story."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").strip().lower()
     sentence = " ".join(str(sentence or "").split())
-    characters = _copied(raw.get("characters"), sentence)
+    characters = _copied(raw.get("characters"), sentence, story)
     action = _copied(raw.get("action"), sentence)
     left = _copied(raw.get("left"), sentence)
     right = _copied(raw.get("right"), sentence)
@@ -162,8 +163,9 @@ def parse_boards(text: str, lines: list) -> dict:
         data = json.loads(match.group(0))
     except ValueError:
         return {}
+    story = data.get("story") if isinstance(data, dict) else ""
     if isinstance(data, dict) and len(lines) == 1 and any(key in data for key in ("kind", "show", "words", "characters")):
-        board = board_from_reply(data, lines[0]["text"], 0)
+        board = board_from_reply(data, lines[0]["text"], 0, str(story or ""))
         return {0: board} if board else {}
     raw_rows = data.get("boards") if isinstance(data, dict) else None
     if not isinstance(raw_rows, list):
@@ -178,7 +180,7 @@ def parse_boards(text: str, lines: list) -> dict:
             continue
         if index < 0 or index >= len(lines) or index in found:
             continue
-        board = board_from_reply(raw, lines[index]["text"], index)
+        board = board_from_reply(raw, lines[index]["text"], index, str(story or ""))
         if board is not None:
             found[index] = board
     return found
@@ -188,13 +190,16 @@ def story_prompt(lines: list) -> str:
     """Ask Gemini for one plan of the whole talk. A greeting stays on the speaker."""
     rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
     return (
-        "Plan the pictures for this whole talk before you answer. "
+        "Write the complete story of this talk in story before the pictures. "
+        "Name each person in that story, using words from the lines. "
+        "Every picture uses those same people. A later line keeps a person's characters name when that person continues, even when this line does not repeat the name. "
         "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
         "A greeting, a filler, and a repeated idea stay on the speaker with show false. "
-        "For a picture, show is true. characters, action, and words are short copies from that same line, or empty. "
+        "For a picture, show is true. action and words are short copies from that same line, or empty. "
+        "characters are the people from the story who act on this line. "
         "motion is how that picture moves. "
-        "story is one sentence for the whole talk. why is one sentence for this order. "
-        "reason is one sentence for that line. Do not invent words that are not in the line. "
+        "why is one sentence for this order. "
+        "reason is one sentence for that line. Do not invent a new person for a line that continues someone already in the story. "
         'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}\n\n'
         "Lines:\n" + "\n".join(rows)
     )
