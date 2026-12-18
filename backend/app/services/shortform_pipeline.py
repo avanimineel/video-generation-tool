@@ -844,7 +844,7 @@ def _caption_lines(state) -> list:
     return rows
 
 
-def refresh_storyline(state):
+def refresh_storyline(state, scenes: bool = True):
     """Ask the selected model for another story, then make each scene. The previous plan stays. Pictures land on the video when a story is used."""
     from app.services.tactile_explainer import boards_from_model, story_plan
 
@@ -865,7 +865,8 @@ def refresh_storyline(state):
     remember_storyline(state, full)
     from app.services.compare_tracks import produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
-    produce_scenes(state)
+    if scenes:
+        produce_scenes(state)
     return full
 
 

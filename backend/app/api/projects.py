@@ -161,7 +161,21 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     action = str(req.action or "update").strip().lower()
     try:
         if action == "retry":
-            await run_in_threadpool(refresh_storyline, state)
+            compare = (state.ai_ingestion or {}).get("compare") or {}
+            if compare.get("making"):
+                raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
+            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
+            document = (state.ai_ingestion or {}).get("compare") or {}
+            waiting = 0
+            for beat in document.get("beats") or []:
+                online = beat.get("online") or {}
+                if online.get("show") and (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
+                    waiting += 1
+            if waiting:
+                document["making"] = waiting
+                ingestion = dict(state.ai_ingestion or {})
+                ingestion["compare"] = document
+                state.ai_ingestion = ingestion
         elif action == "delete":
             await run_in_threadpool(drop_story, state, str(req.version_id or "").strip())
         elif action == "open":
@@ -181,7 +195,38 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     project_manager.save_project(state)
-    return project_manager.get_project(project_id)
+    project = project_manager.get_project(project_id)
+    making = ((getattr(project, "ai_ingestion", None) or {}).get("compare") or {}).get("making") if project else 0
+    if action == "retry" and making:
+        _make_scenes_later(project_id)
+    return project
+
+
+def _make_scenes_later(project_id: str) -> None:
+    """Make each still and animation after the story is already saved."""
+    import threading
+
+    def _run():
+        from app.services.compare_tracks import produce_scenes
+
+        current = project_manager.get_project(project_id)
+        if current is None:
+            return
+
+        def _keep():
+            project_manager.save_project(current)
+
+        try:
+            produce_scenes(current, after=_keep)
+        finally:
+            latest = dict(getattr(current, "ai_ingestion", None) or {})
+            compare = dict(latest.get("compare") or {})
+            compare["making"] = 0
+            latest["compare"] = compare
+            current.ai_ingestion = latest
+            project_manager.save_project(current)
+
+    threading.Thread(target=_run, name=f"scenes-{project_id}", daemon=True).start()
 
 
 class CompareRequest(BaseModel):

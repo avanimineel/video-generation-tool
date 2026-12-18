@@ -192,7 +192,7 @@ def scenes_ready(state) -> bool:
     return False
 
 
-def produce_scenes(state) -> int:
+def produce_scenes(state, after=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
     document = _document(state)
     indexes = []
@@ -227,6 +227,11 @@ def produce_scenes(state) -> int:
                     beat["online"] = online
                     _remember(state, latest)
                 break
+        if after:
+            try:
+                after()
+            except Exception:
+                pass
     return made
 
 

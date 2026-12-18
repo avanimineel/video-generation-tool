@@ -195,6 +195,7 @@ export function CompareTracks({
   const beatsRef = useRef<StoryBeat[]>([]);
   const sceneTimer = useRef<number | null>(null);
   const started = useRef(false);
+  const watching = useRef(false);
   const saved = project.ai_ingestion?.storyline;
   const versions = versionsOf(saved);
   const activeId = String(saved?.active || versions[0]?.id || '');
@@ -229,6 +230,7 @@ export function CompareTracks({
   useEffect(() => {
     if (!open) {
       started.current = false;
+      watching.current = false;
       return;
     }
     if (busy || beats.length || started.current) return;
@@ -428,14 +430,45 @@ export function CompareTracks({
     }
   }
 
+  async function watchScenes(id: string) {
+    watching.current = true;
+    try {
+      for (let turn = 0; turn < 600 && watching.current; turn += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 4000));
+        if (!watching.current) return;
+        const next = await api.getProject(id);
+        onSaved({ ...next, video_url: project.video_url });
+        const compare = (next.ai_ingestion?.compare || {}) as { making?: number; beats?: { online?: { show?: boolean; media_url?: string; move_url?: string; note?: string } }[] };
+        const shown = (compare.beats || []).filter((beat) => beat.online?.show);
+        const done = shown.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
+        if (!compare.making) {
+          setNote('A new story is saved. Each scene has a picture and an animation. Use one on this video when you want it there.');
+          return;
+        }
+        setNote(shown.length ? `Making the pictures… ${done.length} of ${shown.length}` : 'Making the pictures…');
+      }
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The pictures are still being made.');
+    } finally {
+      watching.current = false;
+    }
+  }
+
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
-    setNote('Reading the talk again and making each scene…');
+    setNote('Reading the talk again…');
     try {
       const updated = await api.saveStoryline(project.id, { action: 'retry' });
       onSaved({ ...updated, video_url: project.video_url });
-      setNote('A new story is saved. Each scene has a picture and an animation. Use one on this video when you want it there.');
+      const making = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
+      if (making) {
+        setNote('The story is saved. Making each picture…');
+        setWorking('');
+        void watchScenes(updated.id);
+      } else {
+        setNote('A new story is saved. Each line stays with the speaker.');
+      }
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The story could not be read again.');
     } finally {
