@@ -34,7 +34,7 @@ Read this skill before a step below. Implement one step when asked. Leave the la
 | Persist on the project | The choice reloads with the project, the way `ai_ingestion.storyline` does. A later save keeps a value the browser did not send. |
 | Preview, then commit | Denoise, filler cuts, and a new background render a review. Export uses the accepted take. |
 | Same edit, many shapes | 9:16, 1:1, and 16:9 read one timeline. The face stays in frame. SRT is another shape of the same words. |
-| Versions, not overwrites | Save story and Try again each keep a named plan. Pictures change only when that version is applied. |
+| Versions, not overwrites | Save story and Try again each keep a named plan. The first reading and Try again also make a still and an animation for each scene. Those files sit on the line. Pictures land on the video only when that version is applied. |
 | Stock order | Pexels, then Pixabay, then Wikimedia. Wikimedia stays the fallback. |
 | Picture from a model | Paper cut asks `gemini-3.1-flash-image`, then Flux, then `veo-3.1-generate-preview`. The caption keeps the spoken words. A missed still leaves the speaker. A finish is one clip. Kinetic captions keep the spoken line. |
 

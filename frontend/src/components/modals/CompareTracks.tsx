@@ -431,11 +431,11 @@ export function CompareTracks({
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
-    setNote('Reading the talk again…');
+    setNote('Reading the talk again and making each scene…');
     try {
       const updated = await api.saveStoryline(project.id, { action: 'retry' });
       onSaved({ ...updated, video_url: project.video_url });
-      setNote('A new story is saved. Pictures stay until you use one on this video.');
+      setNote('A new story is saved. Each scene has a picture and an animation. Use one on this video when you want it there.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The story could not be read again.');
     } finally {
@@ -486,15 +486,15 @@ export function CompareTracks({
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
             {confirmRetry && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-2">
-                <p className="text-xs text-amber-950">Try again keeps this story and writes another. Pictures stay until you use one on this video.</p>
+                <p className="text-xs text-amber-950">Try again keeps this story and writes another. Each line that has a scene gets a new picture and animation.</p>
                 <div className="flex gap-2">
-                  <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Write another story</button>
+                  <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Write the story and the scenes</button>
                   <button type="button" onClick={() => setConfirmRetry(false)} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold">Cancel</button>
                 </div>
               </div>
             )}
             {busy && <p className="text-xs text-neutral-600">Choose look is still reading this video.</p>}
-            {working === 'build' && <p className="text-xs text-neutral-600">Reading both…</p>}
+            {working === 'build' && <p className="text-xs text-neutral-600">Reading the talk and making each scene…</p>}
             {!busy && !beats.length && working !== 'build' && (
               <div className="space-y-2">
                 <p className="text-xs text-neutral-600">Both readings start with Choose look. This video does not have them yet.</p>

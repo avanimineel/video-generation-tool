@@ -56,7 +56,10 @@ def _paper_file(subject, action, dest, context=None, include_move=True):
     dest.mkdir(parents=True, exist_ok=True)
     still = dest / "still.png"
     move = dest / "move.mp4"
-    Image.new("RGBA", (8, 8), (59, 110, 156, 255)).save(still)
+    image = Image.new("RGBA", (16, 16), (59, 110, 156, 255))
+    mark = sum(str(getattr(dest, "name", subject)).encode()) % 256
+    image.putpixel((mark % 16, (mark // 16) % 16), (12, 12, 12, 255))
+    image.save(still)
     move.write_bytes(b"video")
     return {
         "still": str(still),
@@ -260,10 +263,29 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
     assert online["note"] == "The move is on this line."
 
 
+def _flat_paper(subject, action, dest, context=None, include_move=True):
+    """Every line gets the same pixels, so a repeat can be rejected."""
+    from pathlib import Path
+
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    still = dest / "still.png"
+    move = dest / "move.mp4"
+    Image.new("RGBA", (16, 16), (59, 110, 156, 255)).save(still)
+    move.write_bytes(b"video")
+    return {
+        "still": str(still),
+        "move": str(move),
+        "model": "test",
+        "move_model": "test",
+        "prompt": f"{subject} {action}",
+    }
+
+
 def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
-    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _flat_paper)
     from app.services.compare_tracks import build_compare, make_picture
 
     state = _state("repeat")
@@ -350,6 +372,47 @@ def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
     assert online["media_path"] == ""
     assert online["prompt"].startswith("Kinetic captions.")
     assert "greet" in online["prompt"]
+
+
+def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    plans = _plans()
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", plans)
+    calls = []
+
+    def _paper(subject, action, dest, context=None, include_move=True):
+        calls.append((subject, (context or {}).get("on_line") or ""))
+        return _paper_file(subject, action, dest, context, include_move)
+
+    def _move(_state, _beat, _online, output):
+        from pathlib import Path
+
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"video")
+        return {"path": str(output), "model": "remotion"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper)
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", _move)
+    from app.services.compare_tracks import build_compare
+    from app.services.shortform_pipeline import refresh_storyline
+
+    state = _state("fresh")
+    made = build_compare(state)
+    shown = [beat for beat in made["beats"] if beat["online"].get("show")]
+    assert len(shown) == 1
+    assert shown[0]["online"]["rows"]
+    assert shown[0]["online"]["move_url"]
+    assert calls and "Move:" in calls[0][1]
+    speaker = next(beat for beat in made["beats"] if not beat["online"].get("show"))
+    assert not speaker["online"].get("move_url")
+    first_calls = len(calls)
+    refresh_storyline(state)
+    assert len(calls) > first_calls
+    again = state.ai_ingestion["compare"]["beats"]
+    shown_again = [beat for beat in again if beat["online"].get("show")]
+    assert len(shown_again) == 2
+    assert all(beat["online"].get("rows") and beat["online"].get("move_url") for beat in shown_again)
 
 
 def test_a_browser_save_keeps_the_comparison():
