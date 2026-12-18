@@ -22,6 +22,8 @@ Speech sets the words and the time. The story and the overlay read the same deci
 
 Paper cut sends the subject and the action to the image model, then the video model. A finish is one clip for the video. Kinetic captions keep the spoken line. The ease is the shared move: a punch settles in 12 frames, a word in 8.
 
+The scene editor keeps Characters, Action, Motion, and Words as the summary. Under them, one row per person: who, does, move, when, and a paper ink from the look. The still prompt and the animation brief use those rows together. Remotion still plays one card on the whole frame. Empty rows leave the line on the speaker.
+
 ## Where it is used
 
 - `build_story` writes the decision onto every line before any overlay runs.

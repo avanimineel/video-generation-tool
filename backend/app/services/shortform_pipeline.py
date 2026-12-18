@@ -502,6 +502,10 @@ def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
         reason = _clip(beat.get("reason"), 280)
         if not reason:
             reason = "Left on the speaker." if kind == "speaker" else "Named from this line."
+        from app.services.scene_beats import clean_rows, scene_rows
+
+        incoming = beat.get("rows")
+        people = clean_rows(incoming) if isinstance(incoming, list) else scene_rows(characters, action, motion, beat.get("text") or "")
         rows.append({
             "index": index,
             "start": round(float(beat.get("start") or 0), 2),
@@ -516,6 +520,7 @@ def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
             "right": right,
             "label": label,
             "reason": reason,
+            "rows": people,
         })
     return {
         "plan": plan if plan in ("story", "caption") else "story",

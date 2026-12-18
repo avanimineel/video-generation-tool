@@ -193,6 +193,7 @@ class CompareRequest(BaseModel):
     picture_action: str = ""
     motion: str = ""
     words: str = ""
+    rows: Optional[list] = None
 
 
 @router.post("/{project_id}/compare")
@@ -223,6 +224,7 @@ async def compare_tracks(project_id: str, req: CompareRequest):
                     "action": req.picture_action,
                     "motion": req.motion,
                     "words": req.words,
+                    **({"rows": req.rows} if req.rows is not None else {}),
                 },
             )
         elif action == "picture":
@@ -235,6 +237,7 @@ async def compare_tracks(project_id: str, req: CompareRequest):
                     "action": req.picture_action,
                     "motion": req.motion,
                     "words": req.words,
+                    **({"rows": req.rows} if req.rows is not None else {}),
                 },
             )
         elif action == "move":

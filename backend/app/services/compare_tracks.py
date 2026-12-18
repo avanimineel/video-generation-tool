@@ -42,6 +42,9 @@ def _reading(text: str, card: dict | None, story: str, why: str) -> dict:
         show = False
     if show and not subject:
         subject = words
+    from app.services.scene_beats import scene_rows
+
+    people = scene_rows(subject if show else "", action if show else "", motion, text)
     return {
         "show": show,
         "subject": subject if show else "",
@@ -56,6 +59,8 @@ def _reading(text: str, card: dict | None, story: str, why: str) -> dict:
         "still_model": "",
         "move_model": "",
         "note": "",
+        "rows": people,
+        "animation": "",
     }
 
 
@@ -153,6 +158,7 @@ def _save_online_version(state, document: dict) -> None:
             "motion": online.get("motion") or "",
             "label": online.get("words") or "",
             "reason": online.get("reason") or "",
+            **({"rows": online.get("rows")} if isinstance(online.get("rows"), list) else {}),
         })
     store_story(state, document.get("story_online") or "", document.get("why_online") or "", beats, False)
 
@@ -229,9 +235,13 @@ def _supplied(reading: dict | None) -> dict | None:
     action = " ".join(str(reading.get("action") or "").split())
     words = " ".join(str(reading.get("words") or "").split())
     motion = " ".join(str(reading.get("motion") or "").split())
-    if not (subject or action or words or motion):
+    rows = reading.get("rows") if isinstance(reading.get("rows"), list) else None
+    if not (subject or action or words or motion or rows):
         return None
-    return {"subject": subject or words, "action": action, "words": words, "motion": motion}
+    supplied = {"subject": subject or words, "action": action, "words": words, "motion": motion}
+    if rows is not None:
+        supplied["rows"] = rows
+    return supplied
 
 
 def selected_look(state) -> str:
@@ -253,6 +263,7 @@ def _kinetic_prompt(document: dict, beat: dict, online: dict) -> str:
             f"Spoken: {beat.get('text') or ''}.",
             f"Words: {online.get('words') or ''}.",
             f"Motion: {online.get('motion') or ''}.",
+            f"On this line. {online.get('animation')}" if online.get("animation") else "",
             f"Story: {document.get('story_online') or ''}.",
         )
         if part.strip(" .")
@@ -266,6 +277,22 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
     action = " ".join(str(fields.get("action") or "").split())
     motion = " ".join(str(fields.get("motion") or "").split())
     label = " ".join(str(fields.get("words") or fields.get("label") or "").split())
+    document = _document(state)
+    spoken = ""
+    for beat in document.get("beats") or []:
+        try:
+            same = int(beat.get("index", -1)) == int(index)
+        except (TypeError, ValueError):
+            same = False
+        if same:
+            spoken = beat.get("text") or ""
+            break
+    from app.services.scene_beats import animation_brief, clean_rows, scene_rows
+
+    if isinstance(fields.get("rows"), list):
+        people = clean_rows(fields.get("rows"))
+    else:
+        people = scene_rows(characters, action, motion, spoken)
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
     if isinstance(storyline, dict):
         active = str(storyline.get("active") or "")
@@ -292,7 +319,7 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
                 beat["action"] = action
                 beat["motion"] = motion
                 beat["label"] = label
-    document = _document(state)
+                beat["rows"] = people
     for beat in document.get("beats") or []:
         try:
             same = int(beat.get("index", -1)) == int(index)
@@ -305,7 +332,9 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         online["action"] = action
         online["motion"] = motion
         online["words"] = label
-        online["show"] = bool(characters or action or motion or label)
+        online["rows"] = people
+        online["animation"] = animation_brief(people, online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
+        online["show"] = bool(characters or action or motion or label or people)
         beat["online"] = online
     _remember(state, document)
     return document
@@ -344,6 +373,8 @@ def _keep_edited_line(state, index: int, online: dict) -> None:
             beat["action"] = online.get("action") or ""
             beat["motion"] = online.get("motion") or ""
             beat["label"] = online.get("words") or ""
+            if isinstance(online.get("rows"), list):
+                beat["rows"] = online.get("rows")
 
 
 def make_picture(state, index: int, reading: dict | None = None) -> dict:
@@ -369,6 +400,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if not online.get("subject"):
         online["subject"] = online.get("words") or ""
     online["show"] = True
+    picture_context = _picture_context(document, beat, online)
     _keep_edited_line(state, index, online)
     look = selected_look(state)
     online["look"] = look
@@ -392,7 +424,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         online.get("subject") or online.get("words") or "",
         online.get("action") or "",
         dest,
-        _picture_context(document, beat),
+        picture_context,
         include_move=False,
     )
     if not made or not made.get("still"):
@@ -453,12 +485,24 @@ def _same_graphic(path) -> bool:
     return False
 
 
-def _picture_context(document: dict, beat: dict) -> dict:
+def _picture_context(document: dict, beat: dict, online: dict) -> dict:
+    """The still sees the story around the line, then one row per person."""
+    from app.services.scene_beats import animation_brief, clean_rows, scene_rows
+
+    spoken = beat.get("text") or ""
+    if isinstance(online.get("rows"), list):
+        people = clean_rows(online.get("rows"))
+    else:
+        people = scene_rows(online.get("subject"), online.get("action"), online.get("motion"), spoken)
+    online["rows"] = people
+    brief = animation_brief(people)
+    online["animation"] = brief
     return {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
-        "spoken": beat.get("text") or "",
+        "spoken": spoken,
         "after": beat.get("after") or "",
+        "on_line": brief,
     }
 
 
@@ -607,7 +651,13 @@ def make_move(state, index: int) -> dict:
         return document
     story = cloud_story_line(document, beat, online)
     online["cloud_story"] = story
-    _motion_card(document, beat, online, story)
+    if not isinstance(online.get("rows"), list):
+        _picture_context(document, beat, online)
+    from app.services.scene_beats import animation_brief
+
+    brief = animation_brief(online.get("rows") or [])
+    _motion_card(document, beat, online, _joined(story, brief) if brief else story)
+    online["animation"] = animation_brief(online.get("rows") or [], online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
     from app.core.config import settings
     from app.services.remotion_render import render_line_move
 
