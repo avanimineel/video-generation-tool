@@ -54,6 +54,35 @@ def test_the_still_prompt_names_each_person():
     assert "No letters, no numbers, no captions." in prompt
 
 
+def test_every_scene_keeps_the_story_people():
+    from app.services.scene_beats import follow_story
+    from app.services.look_models import paper_prompt
+    from app.services.tactile_explainer import board_from_reply
+
+    scenes = [
+        {"show": True, "kind": "picture", "text": SPOKEN, "characters": "room", "action": "walk", "motion": ""},
+        {"show": False, "kind": "speaker", "text": "Hello there", "characters": "", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": "get up and offer your seat", "characters": "seat", "action": "offer", "motion": ""},
+    ]
+    people = follow_story("A guest walks into a room.", scenes)
+    assert people == ["guest", "room"]
+    assert scenes[0]["characters"] == "guest and room"
+    assert scenes[1]["rows"] == []
+    assert scenes[2]["characters"] == "guest and room"
+    seen = {}
+    for scene in (scenes[0], scenes[2]):
+        assert scene["rows"]
+        for row in scene["rows"]:
+            assert row["who"] in {"guest", "room"}
+            seen.setdefault(row["who"], row["ink"])
+            assert seen[row["who"]] == row["ink"]
+    prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room"})
+    assert "These people follow the story and stay the same in every scene: guest, room." in prompt
+    kept = board_from_reply({"show": True, "characters": "guest", "action": "offer"}, "get up and offer your seat", story="A guest walks into a room.")
+    assert kept["characters"] == "guest"
+    assert kept["action"] == "offer"
+
+
 def test_an_edited_row_stays():
     kept = clean_rows([
         {"who": "guest", "does": "wave", "move": "Hold", "when": "Hello", "ink": "mustard"},

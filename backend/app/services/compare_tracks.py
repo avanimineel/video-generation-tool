@@ -61,6 +61,7 @@ def _reading(text: str, card: dict | None, story: str, why: str) -> dict:
         "note": "",
         "rows": people,
         "animation": "",
+        "kind": kind if kind else ("picture" if show else "speaker"),
     }
 
 
@@ -128,12 +129,23 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         })
         if note and not online_cards:
             beats[-1]["online"]["note"] = note
+    from app.services.scene_beats import follow_story
+
+    online_rows = []
+    for beat in beats:
+        online = beat["online"]
+        online["text"] = beat.get("text") or ""
+        online_rows.append(online)
+    cast = follow_story(story, online_rows, name="subject")
+    for online in online_rows:
+        online.pop("text", None)
     document = {
         "story_local": local_story,
         "why_local": local_why,
         "story_online": " ".join(str(story or "").split()),
         "why_online": " ".join(str(why or "").split()),
         "beats": beats,
+        "cast": cast,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
     _remember(state, document)
@@ -543,6 +555,7 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "spoken": spoken,
         "after": beat.get("after") or "",
         "on_line": brief,
+        "cast": ", ".join(document.get("cast") or []),
     }
 
 
@@ -852,7 +865,8 @@ def teach(state) -> dict:
             reading = beat.get(track) or {}
             subject = reading.get("subject") or ""
             action = reading.get("action") or ""
-            if section != "story" and not grounded({"subject": subject, "action": action}, spoken):
+            reference = " ".join(part for part in (spoken, story_for.get(track) or "") if part)
+            if section != "story" and not grounded({"subject": subject, "action": action}, reference):
                 continue
             fresh.append({
                 "story": story_for.get(track) or reading.get("story") or "",

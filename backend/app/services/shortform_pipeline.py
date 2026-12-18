@@ -474,7 +474,7 @@ def _clip(value, limit: int = 80) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
+def storyline_document(plan: str, story: str, why: str, beats: list, align: bool = False) -> dict:
     """The plan the editor can read: one story, why that order, and one reason per line."""
     from app.services.tactile_explainer import BOARD_KINDS
 
@@ -522,11 +522,18 @@ def storyline_document(plan: str, story: str, why: str, beats: list) -> dict:
             "reason": reason,
             "rows": people,
         })
+    story_text = " ".join(str(story or "").split())[:400]
+    cast = []
+    if align:
+        from app.services.scene_beats import follow_story
+
+        cast = follow_story(story_text, rows)
     return {
         "plan": plan if plan in ("story", "caption") else "story",
-        "story": " ".join(str(story or "").split())[:400],
+        "story": story_text,
         "why": " ".join(str(why or "").split())[:400],
         "beats": rows,
+        "cast": cast,
     }
 
 
@@ -852,7 +859,7 @@ def refresh_storyline(state):
             "boards": boards_from_model([{"text": line["text"]} for line in lines]),
         }
     boards = planned.get("boards") or {}
-    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
@@ -924,7 +931,7 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             "boards": boards_from_model([{"text": item["text"]} for item in pending]),
         }
     boards = planned.get("boards") or {}
-    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards))
+    document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
