@@ -135,7 +135,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   };
 
   return (
-    <header className="h-13 bg-white border-b border-neutral-200 flex items-center gap-2 px-3 sm:px-4 z-20 select-none text-neutral-900 shrink-0 min-w-0 overflow-hidden">
+    <header className="relative z-30 h-13 bg-white border-b border-neutral-200 flex items-center gap-2 px-3 sm:px-4 select-none text-neutral-900 shrink-0 min-w-0">
       {/* Hidden File Input */}
       <input
         ref={fileInputRef}
