@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ProjectState } from '../../types';
 import { api } from '../../services/api';
 import { CopyableNotice } from '../common/CopyableNotice';
+import { SceneRow, animationBrief, assignInk, inkColor, joinDoes, joinMove, joinWho, sceneRows } from './sceneRows';
 
 interface Reading {
   show?: boolean;
@@ -19,9 +20,11 @@ interface Reading {
   still_model?: string;
   move_model?: string;
   cloud_story?: string;
-  motion_card?: { enter?: string; during?: string; model?: string };
+  motion_card?: { enter?: string; during?: string; scale?: number[]; model?: string };
   look?: string;
   prompt?: string;
+  rows?: SceneRow[];
+  animation?: string;
 }
 
 interface CompareBeat {
@@ -48,6 +51,7 @@ interface StoryBeat {
   motion?: string;
   label?: string;
   reason?: string;
+  rows?: SceneRow[];
 }
 
 interface StoryVersion {
@@ -129,16 +133,42 @@ function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Read
   const action = beat.action || fallback.action || '';
   const motion = beat.motion || fallback.motion || '';
   const named = Boolean(subject || action || words || motion);
+  const rows = Array.isArray(beat.rows)
+    ? beat.rows
+    : sceneRows(named ? subject : '', named ? action : '', motion, beat.text || '');
   return {
     ...fallback,
-    show: named,
+    show: named || rows.length > 0,
     subject: named ? subject : '',
     action: named ? action : '',
     words,
     motion,
+    rows,
     reason: beat.reason || fallback.reason,
     story: fallback.story,
   };
+}
+
+function samePeople(left: SceneRow[] = [], right: SceneRow[] = []) {
+  const mark = (rows: SceneRow[]) => JSON.stringify(rows.map((row) => [row.who, row.does, row.move, row.when]));
+  return mark(left) === mark(right);
+}
+
+function animationLine(online: Reading, saved?: SceneRow[]) {
+  const people = online.rows || [];
+  if (!people.length) return null;
+  const unchanged = samePeople(people, saved);
+  const sent = Boolean(online.prompt || online.move_url);
+  const card = unchanged && online.motion_card?.enter ? online.motion_card : undefined;
+  const text = animationBrief(people, card);
+  if (!text) return null;
+  const label = unchanged && sent ? 'Sent for the animation. ' : 'Will send for the animation. ';
+  return (
+    <p className="text-[11px] text-neutral-600 select-text">
+      <span className="font-semibold">{label}</span>
+      {text}
+    </p>
+  );
 }
 
 export function CompareTracks({
@@ -251,6 +281,7 @@ export function CompareTracks({
         picture_action: online.action || '',
         motion: online.motion || '',
         words: online.words || '',
+        rows: online.rows || [],
       });
       onSaved(picture.project);
       const made = pictureNote(picture.compare as { beats?: CompareBeat[] }, index);
@@ -282,6 +313,46 @@ export function CompareTracks({
     setEditing(null);
   }
 
+  function shownRows(beat: StoryBeat) {
+    return Array.isArray(beat.rows) ? beat.rows : sceneRows(beat.characters || '', beat.action || '', beat.motion || '', beat.text || '');
+  }
+
+  function patchSummary(beat: StoryBeat, next: Partial<StoryBeat>) {
+    const merged = { ...beat, ...next };
+    patch(beat.index, {
+      ...next,
+      rows: sceneRows(merged.characters || '', merged.action || '', merged.motion || '', merged.text || ''),
+      show: true,
+      kind: 'picture',
+    });
+  }
+
+  function writePeople(beat: StoryBeat, rows: SceneRow[]) {
+    const people = assignInk(rows);
+    patch(beat.index, {
+      rows: people,
+      characters: joinWho(people),
+      action: joinDoes(people),
+      motion: joinMove(people),
+      show: true,
+      kind: 'picture',
+    });
+  }
+
+  function editPerson(beat: StoryBeat, rowIndex: number, next: Partial<SceneRow>) {
+    writePeople(beat, shownRows(beat).map((row, index) => (index === rowIndex ? { ...row, ...next } : row)));
+  }
+
+  function addPerson(beat: StoryBeat) {
+    const current = shownRows(beat);
+    if (current.length >= 4) return;
+    writePeople(beat, [...current, { who: 'Person', does: 'Hold', move: 'Hold', when: '', ink: '' }]);
+  }
+
+  function removePerson(beat: StoryBeat, rowIndex: number) {
+    writePeople(beat, shownRows(beat).filter((_, index) => index !== rowIndex));
+  }
+
   function patch(index: number, next: Partial<StoryBeat>) {
     setStoryBeats((current) => current.map((beat) => (beat.index === index ? { ...beat, ...next } : beat)));
     if (sceneTimer.current) window.clearTimeout(sceneTimer.current);
@@ -293,6 +364,9 @@ export function CompareTracks({
 
   async function saveScene(beat: StoryBeat) {
     try {
+      const rows = Array.isArray(beat.rows)
+        ? beat.rows
+        : sceneRows(beat.characters || '', beat.action || '', beat.motion || '', beat.text || '');
       const result = await api.compareTracks(project.id, {
         action: 'scene',
         index: beat.index,
@@ -300,6 +374,7 @@ export function CompareTracks({
         picture_action: beat.action || '',
         motion: beat.motion || '',
         words: beat.label || '',
+        rows,
       });
       onSaved(result.project);
       setSceneSaved(beat.index);
@@ -500,6 +575,7 @@ export function CompareTracks({
                   </div>
                   {online.note && !drawingPicture && !drawingMove && <p className="text-xs text-neutral-700">{online.note}</p>}
                   {online.prompt && <p className="text-[11px] text-neutral-600 select-text"><span className="font-semibold">Sent for this look. </span>{online.prompt}</p>}
+                  {animationLine(online, beat.online?.rows)}
                   <details className="rounded-md border border-neutral-200 bg-white px-2 py-1.5">
                     <summary className="cursor-pointer text-[11px] font-semibold text-neutral-600">Sources</summary>
                     <div className="mt-2 space-y-2">
@@ -540,17 +616,49 @@ export function CompareTracks({
                   {openRow && versionBeat && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <label className="text-[11px] text-neutral-600">Characters
-                        <input value={versionBeat.characters || ''} onChange={(event) => patch(versionBeat.index, { characters: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                        <input value={versionBeat.characters || ''} onChange={(event) => patchSummary(versionBeat, { characters: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
                       </label>
                       <label className="text-[11px] text-neutral-600">Action
-                        <input value={versionBeat.action || ''} onChange={(event) => patch(versionBeat.index, { action: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                        <input value={versionBeat.action || ''} onChange={(event) => patchSummary(versionBeat, { action: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
                       </label>
                       <label className="text-[11px] text-neutral-600">Motion
-                        <input value={versionBeat.motion || ''} onChange={(event) => patch(versionBeat.index, { motion: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                        <input value={versionBeat.motion || ''} onChange={(event) => patchSummary(versionBeat, { motion: event.target.value })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
                       </label>
                       <label className="text-[11px] text-neutral-600">Words
-                        <input value={versionBeat.label || ''} onChange={(event) => patch(versionBeat.index, { label: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
+                        <input value={versionBeat.label || ''} onChange={(event) => patch(versionBeat.index, { label: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
                       </label>
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-neutral-700">On this line</span>
+                          <button type="button" disabled={(online.rows || []).length >= 4} onClick={() => addPerson(versionBeat)} className="text-[11px] font-semibold text-neutral-700 hover:text-neutral-950 disabled:opacity-40">Add a person</button>
+                        </div>
+                        {(online.rows || []).length > 0 && (
+                          <div className="mt-1 hidden sm:grid sm:grid-cols-[16px_1fr_1fr_1fr_1fr_auto] gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
+                            <span />
+                            <span>Who</span>
+                            <span>Does</span>
+                            <span>Move</span>
+                            <span>When</span>
+                            <span />
+                          </div>
+                        )}
+                        <div className="mt-1 space-y-1.5">
+                          {(online.rows || []).map((row, rowIndex) => (
+                            <div key={`${beat.index}-${rowIndex}`} className="grid grid-cols-1 sm:grid-cols-[16px_1fr_1fr_1fr_1fr_auto] gap-1 items-center">
+                              <span className="flex items-center gap-1 text-[10px] font-semibold text-neutral-500">
+                                <span className="h-2.5 w-2.5 rounded-full" style={{ background: inkColor(row.ink) }} />
+                                <span className="sm:sr-only">{row.ink}</span>
+                              </span>
+                              <input aria-label="Who" placeholder="Who" value={row.who} onChange={(event) => editPerson(versionBeat, rowIndex, { who: event.target.value })} className="block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
+                              <input aria-label="Does" placeholder="Does" value={row.does} onChange={(event) => editPerson(versionBeat, rowIndex, { does: event.target.value })} className="block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
+                              <input aria-label="Move" placeholder="Move" value={row.move} onChange={(event) => editPerson(versionBeat, rowIndex, { move: event.target.value })} className="block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
+                              <input aria-label="When" placeholder="When" value={row.when} onChange={(event) => editPerson(versionBeat, rowIndex, { when: event.target.value })} className="block w-full rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-900" />
+                              <button type="button" onClick={() => removePerson(versionBeat, rowIndex)} className="justify-self-start rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Remove</button>
+                            </div>
+                          ))}
+                        </div>
+                        {(online.rows || []).length === 0 && <p className="mt-1 text-[11px] text-neutral-500">This line stays on the speaker.</p>}
+                      </div>
                       {sceneSaved === beat.index && <p className="sm:col-span-2 text-[11px] text-neutral-500">Saved on this scene.</p>}
                     </div>
                   )}

@@ -327,6 +327,9 @@ def test_a_scene_keeps_its_own_words(monkeypatch, tmp_path):
     scene = next(row for row in version["beats"] if row["index"] == 0)
     assert scene["characters"] == "guest"
     assert scene["label"] == "hello"
+    assert scene["rows"][0]["who"] == "guest"
+    assert scene["rows"][0]["move"] == "rise"
+    assert "guest, slate:" in online["animation"]
     assert story["story"]
 
 

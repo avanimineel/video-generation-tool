@@ -127,6 +127,9 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
         parts.append(f"Subject: {thing}.")
     if move:
         parts.append(f"Action: {move}.")
+    on_line = " ".join(str(context.get("on_line") or "").split())
+    if on_line:
+        parts.append(f"On this line. {on_line} Move only these people through these actions.")
     parts.append("No letters, no numbers, no captions.")
     return " ".join(parts)
 
