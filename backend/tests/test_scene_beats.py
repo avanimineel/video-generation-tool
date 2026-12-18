@@ -83,6 +83,25 @@ def test_every_scene_keeps_the_story_people():
     assert kept["action"] == "offer"
 
 
+def test_a_missing_cloud_plan_still_names_the_people(monkeypatch):
+    def _down(*_args, **_kwargs):
+        raise RuntimeError("API key not valid")
+
+    monkeypatch.setattr("app.services.editorial_planner.gemini_json", _down)
+    from app.services.tactile_explainer import story_plan
+
+    planned = story_plan([
+        {"text": "when you walk into a room, greet everyone in it", "start": 0.2, "end": 2.4},
+        {"text": "Hello there", "start": 3.0, "end": 4.0},
+        {"text": "get up and offer your seat", "start": 8.0, "end": 10.0},
+    ])
+    shown = [board for board in planned["boards"].values() if board.get("show")]
+    assert planned["story"]
+    assert "people" in planned["story"].lower() or shown
+    assert shown
+    assert any(board.get("characters") or board.get("label") or board.get("action") for board in shown)
+
+
 def test_an_edited_row_stays():
     kept = clean_rows([
         {"who": "guest", "does": "wave", "move": "Hold", "when": "Hello", "ink": "mustard"},

@@ -183,6 +183,15 @@ def build_compare(state) -> dict:
     return _document(state)
 
 
+def scenes_ready(state) -> bool:
+    """A story has details when a pictured line names a person, an action, or words."""
+    for beat in _document(state).get("beats") or []:
+        online = beat.get("online") or {}
+        if online.get("show") and (online.get("subject") or online.get("action") or online.get("words") or online.get("rows")):
+            return True
+    return False
+
+
 def produce_scenes(state) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
     document = _document(state)
@@ -479,6 +488,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         picture_context,
         include_move=False,
     )
+    if made and made.get("prompt"):
+        online["prompt"] = made.get("prompt")
     if not made or not made.get("still"):
         online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:

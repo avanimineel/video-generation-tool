@@ -209,8 +209,29 @@ def _brief(value, limit: int = 400) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+def local_story_plan(lines: list) -> dict:
+    """One story from the spoken lines. The people are the things those lines already name."""
+    boards = boards_for_lines(lines)
+    names = []
+    for index in sorted(boards, key=lambda item: int(item)):
+        board = boards[index] or {}
+        if not board.get("show"):
+            continue
+        who = board.get("characters") or board.get("label") or board.get("left") or ""
+        for part in [bit.strip() for bit in str(who).replace(" and ", ",").split(",")]:
+            token = " ".join(part.split())
+            if token and token.lower() not in {name.lower() for name in names}:
+                names.append(token)
+    story = f"The people in this story are {' and '.join(names)}." if names else "The pictures follow the spoken lines."
+    return {
+        "story": _brief(story),
+        "why": "The people follow the spoken lines, in the order they are said.",
+        "boards": boards,
+    }
+
+
 def story_plan(lines: list) -> dict:
-    """Gemini names the boards for the whole talk and says why. A missing reply leaves the speaker."""
+    """Gemini names the boards for the whole talk. A missing reply uses the spoken lines."""
     from app.services.editorial_planner import gemini_json
 
     lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
@@ -222,10 +243,16 @@ def story_plan(lines: list) -> dict:
             data = {}
     if not isinstance(data, dict):
         data = {}
+    story = _brief(data.get("story"))
+    why = _brief(data.get("why"))
+    boards = parse_boards(json.dumps(data), lines) if data else {}
+    if story and boards:
+        return {"story": story, "why": why, "boards": boards}
+    local = local_story_plan(lines)
     return {
-        "story": _brief(data.get("story")),
-        "why": _brief(data.get("why")),
-        "boards": parse_boards(json.dumps(data), lines) if data else {},
+        "story": story or local["story"],
+        "why": why or local["why"],
+        "boards": boards or local["boards"],
     }
 
 
