@@ -68,7 +68,7 @@ interface CompareDocument {
 const SECTIONS: { id: 'story' | 'picture' | 'move'; label: string }[] = [
   { id: 'story', label: 'Story' },
   { id: 'picture', label: 'Picture' },
-  { id: 'move', label: 'Move' },
+  { id: 'move', label: 'Animation' },
 ];
 
 function versionsOf(saved: { versions?: StoryVersion[]; beats?: StoryBeat[]; active?: string; name?: string; story?: string; why?: string; saved_at?: string } | undefined): StoryVersion[] {
@@ -110,11 +110,14 @@ function shownMedia(local: Reading, online: Reading) {
 
 function readingText(section: string, reading: Reading) {
   if (section === 'story') return reading.story || reading.reason || 'No story yet.';
-  if (!reading.show && !reading.subject && !reading.motion) return 'On the speaker';
-  const parts = [reading.subject, reading.action, reading.words && reading.words !== reading.subject ? reading.words : '', reading.motion].filter(Boolean);
-  if (section === 'move' && reading.move_model) parts.push(reading.move_model);
-  if (section === 'picture' && reading.still_model) parts.push(reading.still_model);
-  return parts.join(' · ') || (section === 'move' ? 'No move yet.' : 'No picture yet.');
+  if (section === 'picture') return reading.media_url ? 'One still frame' : 'No still yet';
+  if (section === 'move') {
+    if (reading.move_url) return 'Animation';
+    const card = reading.motion_card;
+    const motion = [reading.motion, card?.enter, card?.during].filter(Boolean);
+    return motion.length ? motion.join(' · ') : 'No animation yet';
+  }
+  return 'On the speaker';
 }
 
 function onlineFromVersion(beat: StoryBeat | undefined, fallback: Reading): Reading {
@@ -448,7 +451,7 @@ export function CompareTracks({
                     {!media && <p className="text-[11px] text-neutral-500">{drawingPicture || drawingMove ? 'Drawing…' : 'None yet'}</p>}
                     {(drawingPicture || drawingMove) && (
                       <p className="absolute bottom-1 left-1 right-1 rounded bg-white/90 px-2 py-0.5 text-[10px] text-neutral-700">
-                        {drawingPicture ? 'Asking for the graphic…' : 'Drawing the move…'}
+                        {drawingPicture ? 'Asking for the graphic…' : 'Drawing the animation…'}
                       </p>
                     )}
                   </div>
@@ -459,7 +462,7 @@ export function CompareTracks({
                       onClick={() => { void makePicture(beat.index, online); }}
                       className="text-[11px] font-semibold rounded-md border border-neutral-300 bg-white px-2 py-1 hover:bg-neutral-50 disabled:opacity-50"
                     >
-                      {drawingPicture ? 'Asking for the graphic…' : drawingMove ? 'Drawing the move…' : 'Make the picture and the animation'}
+                      {drawingPicture ? 'Asking for the graphic…' : drawingMove ? 'Drawing the animation…' : 'Make the picture and the animation'}
                     </button>
                     {media && (
                       <button type="button" disabled={working !== ''} onClick={() => { void run({ action: 'delete', index: beat.index, track: media.track, section: media.kind }, `delete-${media.track}-${media.kind}-${beat.index}`); }} className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold disabled:opacity-40">
@@ -472,7 +475,7 @@ export function CompareTracks({
                     <summary className="cursor-pointer text-[11px] font-semibold text-neutral-600">Sources</summary>
                     <div className="mt-2 space-y-2">
                       {SECTIONS.map((section) => (
-                        <div key={section.id} className="grid grid-cols-[4.5rem_1fr_1fr] gap-2 items-stretch">
+                        <div key={section.id} className="grid grid-cols-[5.5rem_1fr_1fr] gap-2 items-stretch">
                           <span className="text-[11px] font-semibold text-neutral-500 self-center">{section.label}</span>
                           {(['local', 'online'] as const).map((track) => {
                             const picked = beat.choice?.[section.id] === track;
@@ -487,6 +490,8 @@ export function CompareTracks({
                               >
                                 <span className="block font-semibold text-neutral-800">{track === 'local' ? 'On this computer' : 'Online'}</span>
                                 <span className="block text-neutral-600 mt-0.5">{readingText(section.id, reading)}</span>
+                                {section.id === 'picture' && reading.media_url && <img src={reading.media_url} alt="" className="mt-1 h-16 w-auto rounded border border-neutral-200 bg-white" />}
+                                {section.id === 'move' && reading.move_url && <video src={reading.move_url} className="mt-1 h-16 w-auto rounded border border-neutral-200 bg-white" muted playsInline />}
                               </button>
                             );
                           })}
@@ -496,8 +501,8 @@ export function CompareTracks({
                         {([
                           ['local', 'picture', 'Picture on this computer', beat.local?.media_url || ''],
                           ['online', 'picture', 'Picture online', online.media_url || ''],
-                          ['local', 'move', 'Video on this computer', beat.local?.move_url || ''],
-                          ['online', 'move', 'Video online', online.move_url || ''],
+                          ['local', 'move', 'Animation on this computer', beat.local?.move_url || ''],
+                          ['online', 'move', 'Animation online', online.move_url || ''],
                         ] as const).map(([track, kind, label, url]) => (
                           <div key={`${track}-${kind}`} className="rounded-md border border-neutral-200 bg-neutral-50 p-2 space-y-1">
                             <div className="flex items-center justify-between gap-1">
