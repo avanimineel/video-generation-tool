@@ -25,8 +25,9 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
     """Draw one line. The cloud story is already in the motion card. The caption stays the spoken line."""
     if os.getenv("PYTEST_CURRENT_TEST"):
         return {"error": "Remotion is not run during tests."}
+    look = str(online.get("look") or "")
     still = Path(str(online.get("media_path") or ""))
-    if not still.is_file():
+    if look != "kinetic" and not still.is_file():
         return {"error": "The graphic is not on disk, so Remotion cannot draw the move."}
     root = Path(__file__).resolve().parents[3] / "remotion"
     project_id = str(getattr(state, "id", "") or "preview")
@@ -53,23 +54,24 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
         "captions": [{"text": spoken, "startMs": 0, "endMs": int(round(frames / 30 * 1000)), "timestampMs": 0, "confidence": None}],
         "tracks": [{
             "id": f"line_{index}",
-            "template": "look_effect",
+            "template": "kinetic_typography" if look == "kinetic" else "look_effect",
             "from": 0,
             "durationInFrames": frames,
-            "effect": str(online.get("look") or "paper_purple"),
-            "title": "",
+            "effect": "paper_purple" if look == "paper_cut" else look,
+            "title": str(online.get("words") or spoken) if look == "kinetic" else "",
             "easing": "ease_out",
             "blend": "",
             "vfx": "",
             "endScale": (card.get("scale") or [1, 1.06])[1],
-            "media": f"line-stills/{copied.name}",
+            "media": "" if look == "kinetic" else f"line-stills/{copied.name}",
             "move": "",
             "motion": card,
         }],
     }
     props = output.parent / f"compare_{index}_remotion.json"
     try:
-        copied.write_bytes(still.read_bytes())
+        if look != "kinetic":
+            copied.write_bytes(still.read_bytes())
         output.parent.mkdir(parents=True, exist_ok=True)
         props.write_text(json.dumps(composition), encoding="utf-8")
         _run_remotion(root, props, output, "video", timeout=240)

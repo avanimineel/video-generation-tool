@@ -20,6 +20,8 @@ interface Reading {
   move_model?: string;
   cloud_story?: string;
   motion_card?: { enter?: string; during?: string; model?: string };
+  look?: string;
+  prompt?: string;
 }
 
 interface CompareBeat {
@@ -159,6 +161,9 @@ export function CompareTracks({
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [confirmStory, setConfirmStory] = useState('');
   const [editing, setEditing] = useState<number | null>(null);
+  const [sceneSaved, setSceneSaved] = useState<number | null>(null);
+  const beatsRef = useRef<StoryBeat[]>([]);
+  const sceneTimer = useRef<number | null>(null);
   const started = useRef(false);
   const saved = project.ai_ingestion?.storyline;
   const versions = versionsOf(saved);
@@ -174,6 +179,7 @@ export function CompareTracks({
   const [why, setWhy] = useState(selected?.why || stored?.why_online || '');
   const [name, setName] = useState(selected?.name || '');
   const [storyBeats, setStoryBeats] = useState<StoryBeat[]>(selected?.beats || []);
+  beatsRef.current = storyBeats;
 
   if (seenId !== project.id || seenActive !== activeId) {
     const next = versions.find((version) => version.id === activeId) || versions[0];
@@ -248,7 +254,7 @@ export function CompareTracks({
       });
       onSaved(picture.project);
       const made = pictureNote(picture.compare as { beats?: CompareBeat[] }, index);
-      if (!made?.media_url) {
+      if (!made?.media_url && made?.look !== 'kinetic') {
         setNote(made?.note || 'The graphic did not come back. This line stays on the speaker.');
         return;
       }
@@ -278,6 +284,28 @@ export function CompareTracks({
 
   function patch(index: number, next: Partial<StoryBeat>) {
     setStoryBeats((current) => current.map((beat) => (beat.index === index ? { ...beat, ...next } : beat)));
+    if (sceneTimer.current) window.clearTimeout(sceneTimer.current);
+    sceneTimer.current = window.setTimeout(() => {
+      const beat = beatsRef.current.find((row) => row.index === index);
+      if (beat) void saveScene(beat);
+    }, 400);
+  }
+
+  async function saveScene(beat: StoryBeat) {
+    try {
+      const result = await api.compareTracks(project.id, {
+        action: 'scene',
+        index: beat.index,
+        subject: beat.characters || '',
+        picture_action: beat.action || '',
+        motion: beat.motion || '',
+        words: beat.label || '',
+      });
+      onSaved(result.project);
+      setSceneSaved(beat.index);
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'This scene could not be saved.');
+    }
   }
 
   async function saveStory(apply: boolean) {
@@ -471,6 +499,7 @@ export function CompareTracks({
                     )}
                   </div>
                   {online.note && !drawingPicture && !drawingMove && <p className="text-xs text-neutral-700">{online.note}</p>}
+                  {online.prompt && <p className="text-[11px] text-neutral-600 select-text"><span className="font-semibold">Sent for this look. </span>{online.prompt}</p>}
                   <details className="rounded-md border border-neutral-200 bg-white px-2 py-1.5">
                     <summary className="cursor-pointer text-[11px] font-semibold text-neutral-600">Sources</summary>
                     <div className="mt-2 space-y-2">
@@ -522,6 +551,7 @@ export function CompareTracks({
                       <label className="text-[11px] text-neutral-600">Words
                         <input value={versionBeat.label || ''} onChange={(event) => patch(versionBeat.index, { label: event.target.value, show: true, kind: 'picture' })} className="mt-0.5 block w-full rounded border border-neutral-300 px-2 py-1 text-xs" />
                       </label>
+                      {sceneSaved === beat.index && <p className="sm:col-span-2 text-[11px] text-neutral-500">Saved on this scene.</p>}
                     </div>
                   )}
                 </article>

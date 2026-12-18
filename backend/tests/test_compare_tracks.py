@@ -20,7 +20,7 @@ def _state(story_id="talk"):
             SimpleNamespace(id="title", template_id="kinetic_typography", start=0.2, end=2.0, title="Title", parameters={}),
         ],
         ai_ingestion={},
-        settings=SimpleNamespace(picture_plan="story"),
+        settings=SimpleNamespace(picture_plan="story", overlay_choice_made=True, overlay_styles=["paper_purple", "sfx"]),
     )
 
 
@@ -307,6 +307,46 @@ def test_a_picture_or_a_move_can_be_deleted_on_its_own(monkeypatch, tmp_path):
     assert cleared["beats"][0]["online"]["move_url"] == ""
     assert not move.is_file()
     assert all(getattr(graphic, "id", "") != "card" for graphic in state.graphics)
+
+
+def test_a_scene_keeps_its_own_words(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import build_compare, save_scene
+
+    state = _state("scene")
+    build_compare(state)
+    save_scene(state, 0, {"characters": "guest", "action": "greet", "motion": "rise", "words": "hello"})
+    online = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert online["subject"] == "guest"
+    assert online["action"] == "greet"
+    assert online["motion"] == "rise"
+    assert online["words"] == "hello"
+    story = state.ai_ingestion["storyline"]
+    version = next(row for row in story["versions"] if row["id"] == story["active"])
+    scene = next(row for row in version["beats"] if row["index"] == 0)
+    assert scene["characters"] == "guest"
+    assert scene["label"] == "hello"
+    assert story["story"]
+
+
+def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    calls = []
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *args, **kwargs: calls.append(args))
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("type")
+    state.settings.overlay_styles = ["kinetic_captions"]
+    build_compare(state)
+    made = make_picture(state, 0, {"subject": "room", "action": "walk", "words": "greet", "motion": "rise"})
+    online = made["beats"][0]["online"]
+    assert calls == []
+    assert online["look"] == "kinetic"
+    assert online["media_path"] == ""
+    assert online["prompt"].startswith("Kinetic captions.")
+    assert "greet" in online["prompt"]
 
 
 def test_a_browser_save_keeps_the_comparison():
