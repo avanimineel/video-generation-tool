@@ -8,7 +8,24 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from pathlib import Path
+
+_CURSOR_MISSED = False
+_PICTURE_RUN = False
+
+
+def begin_picture_run() -> None:
+    """A new picture run may try Cursor again."""
+    global _CURSOR_MISSED, _PICTURE_RUN
+    _CURSOR_MISSED = False
+    _PICTURE_RUN = True
+
+
+def end_picture_run() -> None:
+    """After the run, a later picture may try Cursor again."""
+    global _PICTURE_RUN
+    _PICTURE_RUN = False
 
 STORY_MODELS = (
     "gemini-3-flash-preview",
@@ -156,7 +173,7 @@ def _under_test() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
 
 
-def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None, include_move: bool = True) -> dict | None:
+def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | None = None, include_move: bool = True, seed: int = 0) -> dict | None:
     """Write a still, then a move. No still means the speaker stays."""
     if _under_test():
         return None
@@ -164,7 +181,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     dest.mkdir(parents=True, exist_ok=True)
     prompt = paper_prompt(subject, action, context)
     references = style_reference_paths()
-    still, still_note = _still(prompt, dest, references)
+    still, still_note = _still(prompt, dest, references, seed=seed)
     if not still:
         return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
     move = animate(prompt, still["path"], dest / "move.mp4") if include_move else {"path": "", "model": "", "error": ""}
@@ -247,7 +264,13 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                 made = _write_still(output_path, inline.data)
                 made["model"] = model
                 return made, ""
-    cursor, cursor_note = _cursor_still(prompt, output_path)
+    global _CURSOR_MISSED
+    if _PICTURE_RUN and _CURSOR_MISSED:
+        cursor, cursor_note = None, "Cursor did not return a picture earlier in this run."
+    else:
+        cursor, cursor_note = _cursor_still(prompt, output_path)
+        if _PICTURE_RUN and not cursor:
+            _CURSOR_MISSED = True
     if cursor:
         return cursor, ""
     if limited and len(keys) > 1:
@@ -271,7 +294,7 @@ def _http():
     return requests
 
 
-def _still(prompt: str, dest: Path, references) -> tuple:
+def _still(prompt: str, dest: Path, references, seed: int = 0) -> tuple:
     """Gemini, then Cloudflare, then Krea, then the free backup."""
     notes = []
     still, note = _gemini_still(prompt, dest / "still.png", references)
@@ -286,7 +309,7 @@ def _still(prompt: str, dest: Path, references) -> tuple:
     if still:
         return still, ""
     notes.append(note)
-    still, note = _flux_still(prompt, dest / "still.jpg")
+    still, note = _flux_still(prompt, dest / "still.jpg", seed=seed)
     if still:
         return still, " ".join(part for part in notes + [note] if part)
     notes.append(note)
@@ -511,17 +534,44 @@ def animate(prompt: str, still_path, output_path: Path) -> dict:
     return {"error": " ".join(part for part in (made.get("error"), krea.get("error")) if part)}
 
 
-def _flux_still(prompt: str, output_path: Path) -> tuple:
+def _flux_wait(response) -> float:
+    """The free backup allows one picture, then asks for a short wait."""
+    header = str((getattr(response, "headers", None) or {}).get("Retry-After") or "").strip()
+    if header.isdigit():
+        return min(60, max(1, int(header)))
+    text = ""
+    try:
+        payload = response.json()
+        text = str(((payload or {}).get("error") or {}).get("message") or "")
+    except Exception:
+        text = str(getattr(response, "text", "") or "")
+    digits = "".join(ch if ch.isdigit() else " " for ch in text).split()
+    if "Retry after" in text and digits:
+        return min(60, max(1, int(digits[0])))
+    return 45
+
+
+def _flux_still(prompt: str, output_path: Path, seed: int = 0) -> tuple:
     try:
         import requests
     except Exception:
         return None, "The backup picture service is not available."
     encoded = requests.utils.quote(prompt)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true"
-    try:
-        response = requests.get(url, timeout=45)
-    except Exception:
-        return None, "The backup picture service took too long."
+    if not seed:
+        seed = sum(output_path.as_posix().encode()) % 100000 or 1
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true&seed={int(seed)}"
+    response = None
+    for attempt in range(3):
+        try:
+            response = requests.get(url, timeout=45)
+        except Exception:
+            return None, "The backup picture service took too long."
+        if response.status_code in {402, 403} and attempt < 2:
+            time.sleep(_flux_wait(response))
+            continue
+        break
+    if response is None:
+        return None, "The backup picture did not come back."
     if response.status_code in {402, 403}:
         return None, "The backup picture service is not accepting pictures."
     if response.status_code == 503:

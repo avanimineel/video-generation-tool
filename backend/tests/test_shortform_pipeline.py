@@ -15,7 +15,7 @@ def _look(effect, start, title="Look"):
     return SimpleNamespace(id=f"{effect}-{start}", start=start, end=start + 1.5, template_id="look_effect", title=title, parameters={"effect": effect})
 
 
-def _paper_file(subject, action, dest):
+def _paper_file(subject, action, dest, context=None, include_move=True, seed=0):
     from pathlib import Path
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)

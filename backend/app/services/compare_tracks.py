@@ -210,12 +210,30 @@ def produce_scenes(state, after=None) -> int:
         except (TypeError, ValueError):
             continue
     made = 0
+    from app.services.look_models import begin_picture_run
+
+    begin_picture_run()
+    try:
+        return _produce_indexes(state, indexes, after)
+    finally:
+        from app.services.look_models import end_picture_run
+
+        end_picture_run()
+
+
+def _produce_indexes(state, indexes, after=None) -> int:
+    made = 0
     for index in indexes:
         try:
             make_picture(state, index)
             latest = _document(state)
             beat = next((row for row in latest.get("beats") or [] if int(row.get("index", -1)) == index), None)
             online = (beat or {}).get("online") or {}
+            if after:
+                try:
+                    after()
+                except Exception:
+                    pass
             if online.get("media_path") or online.get("look") == "kinetic":
                 make_move(state, index)
                 made += 1
@@ -500,6 +518,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         dest,
         picture_context,
         include_move=False,
+        seed=index + 1,
     )
     if made and made.get("prompt"):
         online["prompt"] = made.get("prompt")
@@ -514,6 +533,19 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         ]
         if _same_graphic(still, kept):
             still.unlink(missing_ok=True)
+            made = generate_paper_cut(
+                online.get("subject") or online.get("words") or "",
+                online.get("action") or "",
+                dest,
+                picture_context,
+                include_move=False,
+                seed=index + 101,
+            )
+            if made and made.get("still"):
+                still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
+        if not still.is_file() or _same_graphic(still, kept):
+            if still.is_file():
+                still.unlink(missing_ok=True)
             online["media_path"] = ""
             online["media_url"] = ""
             online["move_path"] = ""

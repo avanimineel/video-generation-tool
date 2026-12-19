@@ -50,7 +50,7 @@ def _plans():
     return plan
 
 
-def _paper_file(subject, action, dest, context=None, include_move=True):
+def _paper_file(subject, action, dest, context=None, include_move=True, seed=0):
     from pathlib import Path
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -179,7 +179,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
 
-    def still_only(subject, action, dest, context=None, include_move=True):
+    def still_only(subject, action, dest, context=None, include_move=True, seed=0):
         made = _paper_file(subject, action, dest, context)
         made["move"] = ""
         made["move_model"] = ""
@@ -263,7 +263,7 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
     assert online["note"] == "The move is on this line."
 
 
-def _flat_paper(subject, action, dest, context=None, include_move=True):
+def _flat_paper(subject, action, dest, context=None, include_move=True, seed=0):
     """Every line gets the same pixels, so a repeat can be rejected."""
     from pathlib import Path
 
@@ -380,7 +380,7 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", plans)
     calls = []
 
-    def _paper(subject, action, dest, context=None, include_move=True):
+    def _paper(subject, action, dest, context=None, include_move=True, seed=0):
         calls.append((subject, (context or {}).get("on_line") or ""))
         return _paper_file(subject, action, dest, context, include_move)
 
