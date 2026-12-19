@@ -204,6 +204,8 @@ def produce_scenes(state, after=None) -> int:
         online = beat.get("online") or {}
         if not online.get("show"):
             continue
+        if online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"):
+            continue
         if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
             continue
         try:
@@ -238,6 +240,7 @@ def _produce_indexes(state, indexes, after=None) -> int:
             if online.get("media_path") or online.get("look") == "kinetic":
                 make_move(state, index)
                 made += 1
+            place_made_scenes(state)
         except Exception as exc:
             latest = _document(state)
             for beat in latest.get("beats") or []:

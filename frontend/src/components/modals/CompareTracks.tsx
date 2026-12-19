@@ -272,7 +272,7 @@ export function CompareTracks({
         const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
         if (made?.note) setNote(made.note);
         else if (body.action === 'move' && made?.motion_card) setNote(made.note || 'The story from the cloud is on this line. Remotion will draw the move.');
-        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this line. Mark Picture, then use them on this video.' : (made?.note || 'The graphic is on this line. Remotion will draw the move.'));
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this video.' : (made?.note || 'The graphic is on this line. Remotion will draw the move.'));
         else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
       }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
@@ -314,7 +314,7 @@ export function CompareTracks({
       onSaved(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
       if (finished?.motion_card) setNote(finished.note || 'The story from the cloud is on this line. Remotion will draw the move.');
-      else if (finished?.move_url) setNote('The graphic and the animation are on this line. Mark Picture, then use them on this video.');
+      else if (finished?.move_url) setNote('The graphic and the animation are on this video.');
       else setNote(finished?.note || 'The graphic is on this line. Remotion will draw the move.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The graphic could not be made.');

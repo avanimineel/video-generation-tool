@@ -561,13 +561,16 @@ def _flux_still(prompt: str, output_path: Path, seed: int = 0) -> tuple:
         seed = sum(output_path.as_posix().encode()) % 100000 or 1
     url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true&seed={int(seed)}"
     response = None
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             response = requests.get(url, timeout=45)
         except Exception:
+            if attempt < 3:
+                time.sleep(8)
+                continue
             return None, "The backup picture service took too long."
-        if response.status_code in {402, 403} and attempt < 2:
-            time.sleep(_flux_wait(response))
+        if response.status_code in {402, 403, 429, 503} and attempt < 3:
+            time.sleep(_flux_wait(response) if response.status_code in {402, 403, 429} else 8)
             continue
         break
     if response is None:

@@ -255,7 +255,9 @@ def _make_scenes_later(project_id: str) -> None:
 
         def _keep():
             nonlocal current
-            current = _save_scene_progress(current)
+            from app.services.compare_tracks import place_made_scenes
+            place_made_scenes(current)
+            current = _save_scene_progress(current, place=True)
 
         try:
             produce_scenes(current, after=_keep)
@@ -332,8 +334,12 @@ async def compare_tracks(project_id: str, req: CompareRequest):
                     **({"rows": req.rows} if req.rows is not None else {}),
                 },
             )
+            from app.services.compare_tracks import place_made_scenes
+            await run_in_threadpool(place_made_scenes, state)
         elif action == "move":
             await run_in_threadpool(make_move, state, req.index)
+            from app.services.compare_tracks import place_made_scenes
+            await run_in_threadpool(place_made_scenes, state)
         elif action == "delete":
             await run_in_threadpool(drop_media, state, req.index, req.track, req.section)
         elif action == "apply":
