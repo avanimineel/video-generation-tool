@@ -68,7 +68,14 @@ interface CompareDocument {
   story_online?: string;
   why_local?: string;
   why_online?: string;
+  built_at?: string;
+  making?: number;
   beats?: CompareBeat[];
+}
+
+function stamp(value?: string) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) ? time : 0;
 }
 
 const SECTIONS: { id: 'story' | 'picture' | 'move'; label: string }[] = [
@@ -206,19 +213,23 @@ export function CompareTracks({
   const stored = (project.ai_ingestion?.compare || null) as CompareDocument | null;
   const beats = stored?.beats || [];
   const selected = versions.find((version) => version.id === selectedId) || versions.find((version) => version.id === activeId) || versions[0];
-  const [story, setStory] = useState(selected?.story || stored?.story_online || '');
-  const [why, setWhy] = useState(selected?.why || stored?.why_online || '');
+  const compareIsNewer = stamp(stored?.built_at) > stamp(selected?.saved_at);
+  const [story, setStory] = useState((compareIsNewer && stored?.story_online) || selected?.story || stored?.story_online || '');
+  const [why, setWhy] = useState((compareIsNewer && stored?.why_online) || selected?.why || stored?.why_online || '');
   const [name, setName] = useState(selected?.name || '');
   const [storyBeats, setStoryBeats] = useState<StoryBeat[]>(selected?.beats || []);
+  const [seenBuilt, setSeenBuilt] = useState(stored?.built_at || '');
   beatsRef.current = storyBeats;
 
-  if (seenId !== project.id || seenActive !== activeId) {
+  if (seenId !== project.id || seenActive !== activeId || seenBuilt !== (stored?.built_at || '')) {
     const next = versions.find((version) => version.id === activeId) || versions[0];
+    const newer = stamp(stored?.built_at) > stamp(next?.saved_at);
     setSeenId(project.id);
     setSeenActive(activeId);
+    setSeenBuilt(stored?.built_at || '');
     setSelectedId(next?.id || '');
-    setStory(next?.story || stored?.story_online || '');
-    setWhy(next?.why || stored?.why_online || '');
+    setStory((newer && stored?.story_online) || next?.story || stored?.story_online || '');
+    setWhy((newer && stored?.why_online) || next?.why || stored?.why_online || '');
     setName(next?.name || '');
     setStoryBeats(next?.beats || []);
     setEditing(null);
@@ -233,10 +244,16 @@ export function CompareTracks({
       watching.current = false;
       return;
     }
+    const making = Number(stored?.making || 0);
+    if (making && !watching.current) {
+      setNote('Making the pictures…');
+      void watchScenes(project.id);
+      return;
+    }
     if (busy || beats.length || started.current) return;
     started.current = true;
     void run({ action: 'build' }, 'build');
-  }, [open, busy, beats.length, project.id]);
+  }, [open, busy, beats.length, project.id, stored?.making]);
 
   if (!open) return null;
 
@@ -564,7 +581,7 @@ export function CompareTracks({
               choice: {} as CompareBeat['choice'],
             }))).map((beat) => {
               const versionBeat = storyBeats.find((row) => row.index === beat.index) || storyBeats.find((row) => row.text === beat.text);
-              const online = onlineFromVersion(versionBeat, beat.online || {});
+              const online = compareIsNewer && selected?.id === activeId ? (beat.online || {}) : onlineFromVersion(versionBeat, beat.online || {});
               const openRow = editing === beat.index;
               const media = shownMedia(beat.local || {}, online);
               const drawingPicture = working === `picture-${beat.index}`;

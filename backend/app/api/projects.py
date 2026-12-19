@@ -162,7 +162,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     try:
         if action == "retry":
             compare = (state.ai_ingestion or {}).get("compare") or {}
-            if compare.get("making"):
+            if compare.get("making") and _scene_job_running(project_id):
                 raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
             await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
             document = (state.ai_ingestion or {}).get("compare") or {}
@@ -202,6 +202,42 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     return project
 
 
+_scene_jobs: set[str] = set()
+
+
+def _scene_job_running(project_id: str) -> bool:
+    return project_id in _scene_jobs
+
+
+def _save_scene_progress(current):
+    """Save finished scenes. A newer browser save must not drop them."""
+    from app.services.project_manager import ProjectConflict
+
+    try:
+        project_manager.save_project(current)
+        return current
+    except ProjectConflict:
+        latest = project_manager.get_project(current.id)
+        if latest is None:
+            raise
+        worker = dict(getattr(current, "ai_ingestion", None) or {})
+        kept = dict(latest.ai_ingestion or {})
+        if worker.get("compare"):
+            kept["compare"] = worker["compare"]
+        worker_story = worker.get("storyline") if isinstance(worker.get("storyline"), dict) else {}
+        latest_story = kept.get("storyline") if isinstance(kept.get("storyline"), dict) else {}
+        if len(worker_story.get("versions") or []) >= len(latest_story.get("versions") or []):
+            kept["storyline"] = worker_story
+        current.captions = latest.captions
+        current.graphics = latest.graphics
+        current.settings = latest.settings
+        current.name = latest.name
+        current.ai_ingestion = kept
+        current.updated_at = latest.updated_at
+        project_manager.save_project(current)
+        return current
+
+
 def _make_scenes_later(project_id: str) -> None:
     """Make each still and animation after the story is already saved."""
     import threading
@@ -211,21 +247,28 @@ def _make_scenes_later(project_id: str) -> None:
 
         current = project_manager.get_project(project_id)
         if current is None:
+            _scene_jobs.discard(project_id)
             return
 
         def _keep():
-            project_manager.save_project(current)
+            nonlocal current
+            current = _save_scene_progress(current)
 
         try:
             produce_scenes(current, after=_keep)
         finally:
-            latest = dict(getattr(current, "ai_ingestion", None) or {})
-            compare = dict(latest.get("compare") or {})
-            compare["making"] = 0
-            latest["compare"] = compare
-            current.ai_ingestion = latest
-            project_manager.save_project(current)
+            try:
+                latest = dict(getattr(current, "ai_ingestion", None) or {})
+                compare = dict(latest.get("compare") or {})
+                compare["making"] = 0
+                latest["compare"] = compare
+                current.ai_ingestion = latest
+                current = _save_scene_progress(current)
+            except Exception as exc:
+                print(f"Scene pictures for {project_id} could not be saved: {exc}")
+            _scene_jobs.discard(project_id)
 
+    _scene_jobs.add(project_id)
     threading.Thread(target=_run, name=f"scenes-{project_id}", daemon=True).start()
 
 
