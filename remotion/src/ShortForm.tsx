@@ -239,53 +239,68 @@ function characterPose(move: string, frame: number, span: number, index: number)
   return {opacity, translateY, translateX, scale};
 }
 
+function personCount(who: string) {
+  const words = who.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some((word) => ['family', 'parents', 'girls', 'children', 'daughters', 'people', 'toddlers', 'kids', 'elders', 'mentors', 'friends', 'students', 'teachers'].includes(word))) {
+    return 3;
+  }
+  return 1;
+}
+
+function PersonShape({ink, size}: {ink: string; size: number}) {
+  return (
+    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
+      <div style={{width: size * 0.42, height: size * 0.42, borderRadius: size, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
+      <div style={{width: size * 0.62, height: size * 0.78, marginTop: 6, borderRadius: '22px 22px 10px 10px', background: ink}} />
+    </div>
+  );
+}
+
 function CharacterFigure({row, index, span}: {row: CharacterRow; index: number; span: number}) {
   const frame = useCurrentFrame();
   const pose = characterPose(row.move, frame, span, index);
   const ink = INK[row.ink] || INK.slate;
   const kind = characterKind(row.who);
+  const group = kind === 'person' ? personCount(row.who) : 1;
   return (
     <div
       style={{
         opacity: pose.opacity,
         translate: `${pose.translateX}px ${pose.translateY}px`,
         scale: pose.scale,
-        width: 92,
-        height: 128,
+        minWidth: group > 1 ? 168 : 110,
+        height: 210,
         display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'flex-end',
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        gap: 8,
       }}
     >
-      {kind === 'person' ? (
-        <>
-          <div style={{width: 36, height: 36, borderRadius: 18, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
-          <div style={{width: 54, height: 70, marginTop: 6, borderRadius: '18px 18px 8px 8px', background: ink}} />
-        </>
-      ) : null}
+      {kind === 'person' ? Array.from({length: group}, (_, person) => (
+        <PersonShape key={person} ink={ink} size={group > 1 ? 78 : 108} />
+      )) : null}
       {kind === 'animal' ? (
-        <>
-          <div style={{width: 58, height: 34, borderRadius: 18, background: ink}} />
-          <div style={{width: 22, height: 22, marginTop: -28, marginLeft: 36, borderRadius: 11, background: ink}} />
-          <div style={{width: 64, height: 28, marginTop: 18, borderRadius: 10, background: ink}} />
-        </>
+        <div style={{position: 'relative', width: 120, height: 90}}>
+          <div style={{position: 'absolute', left: 8, bottom: 18, width: 86, height: 48, borderRadius: 24, background: ink}} />
+          <div style={{position: 'absolute', right: 4, bottom: 42, width: 36, height: 36, borderRadius: 18, background: ink}} />
+        </div>
       ) : null}
       {kind === 'plant' ? (
-        <>
-          <div style={{width: 34, height: 34, borderRadius: 17, background: '#E5B83B'}} />
-          <div style={{width: 10, height: 54, marginTop: 4, background: ink}} />
-          <div style={{width: 36, height: 16, marginTop: -28, marginLeft: 22, borderRadius: 10, background: ink}} />
-        </>
+        <div style={{position: 'relative', width: 90, height: 150}}>
+          <div style={{position: 'absolute', left: 22, top: 8, width: 46, height: 46, borderRadius: 23, background: '#E5B83B'}} />
+          <div style={{position: 'absolute', left: 40, top: 50, width: 12, height: 90, background: ink}} />
+          <div style={{position: 'absolute', left: 50, top: 78, width: 34, height: 18, borderRadius: 10, background: ink}} />
+        </div>
       ) : null}
       {kind === 'book' ? (
-        <div style={{display: 'flex', width: 72, height: 52, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}}>
-          <div style={{flex: 1, background: ink, borderRadius: '4px 0 0 4px'}} />
-          <div style={{flex: 1, background: '#F5F0E6', border: `4px solid ${ink}`, borderRadius: '0 4px 4px 0'}} />
+        <div style={{display: 'flex', width: 120, height: 84, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}}>
+          <div style={{flex: 1, background: ink, borderRadius: '6px 0 0 6px'}} />
+          <div style={{flex: 1, background: '#F5F0E6', border: `5px solid ${ink}`, borderRadius: '0 6px 6px 0'}} />
         </div>
       ) : null}
       {kind === 'object' ? (
-        <div style={{width: 64, height: 48, borderRadius: 8, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
+        <div style={{width: 108, height: 78, borderRadius: 10, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
       ) : null}
     </div>
   );
@@ -298,7 +313,12 @@ function Card({track}: {track: Track}) {
   const pose = motionPose(track, local);
   const picture = track.move || track.media;
   const stream = track.template.includes('stream') || track.effect === 'live_frame';
-  const rows = (track.rows || []).filter((row) => row.who);
+  const seen = new Set<string>();
+  const rows = (track.rows || []).filter((row) => {
+    if (!row.who || seen.has(row.who)) return false;
+    seen.add(row.who);
+    return true;
+  });
   return (
     <AbsoluteFill style={{...pose, justifyContent: 'center', alignItems: 'center'}}>
       <div
@@ -316,27 +336,30 @@ function Card({track}: {track: Track}) {
           position: 'relative',
         }}
       >
-        {picture ? (
+        {picture && !rows.length ? (
           picture.endsWith('.mp4') ? (
             <OffthreadVideo src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           ) : (
             <Img src={pictureSrc(picture)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
           )
-        ) : (
+        ) : !rows.length ? (
           <div style={{padding: 36, fontFamily, fontSize: 42, lineHeight: 1.25, color: '#1c1917', textAlign: 'center'}}>
             {track.title}
           </div>
-        )}
+        ) : null}
         {rows.length ? (
           <div
             style={{
               position: 'absolute',
               left: 0,
               right: 0,
-              bottom: 18,
+              top: 0,
+              bottom: 0,
               display: 'flex',
+              alignItems: 'center',
               justifyContent: 'center',
-              gap: 18,
+              gap: 22,
+              background: '#F5F0E6',
             }}
           >
             {rows.slice(0, 4).map((row, index) => (

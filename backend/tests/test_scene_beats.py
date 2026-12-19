@@ -51,7 +51,8 @@ def test_the_still_prompt_names_each_person():
     prompt = paper_prompt("guest", "wave", {"on_line": "guest, slate: wave. Move: Hold. When “Hello”."})
     assert "On this line. guest, slate:" in prompt
     assert "Move only these characters through these actions." in prompt
-    assert "Draw guest as recognizable paper-cut characters." in prompt
+    assert "A paper-cut scene of guest." in prompt
+    assert "a person has a head and a body" in prompt
     assert "No letters, no numbers, no captions." in prompt
 
 

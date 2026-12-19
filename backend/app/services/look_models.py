@@ -99,14 +99,23 @@ def context_examples(limit: int = 3) -> list:
 
 
 def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The paper-cut look, examples from other talks, then this line in this story."""
-    parts = [paper_style()]
+    """The named characters first, then the paper-cut look and this line in this story."""
+    context = context or {}
+    thing = " ".join(str(subject or "").split())
+    parts = []
+    if thing:
+        parts.append(
+            f"A paper-cut scene of {thing}. "
+            "Draw recognizable characters: a person has a head and a body, an animal looks like that animal, "
+            "a flower looks like a flower, a book looks like a book. "
+            "Do not draw loose abstract paper scraps or empty geometric blocks."
+        )
+    parts.append(paper_style())
     if style_reference_paths():
         parts.append(
             "Use the cream paper, cut edges, and slate, mustard, and burnt orange of the reference images. "
             "Do not copy their abstract shapes."
         )
-    context = context or {}
     others = context_examples(3)
     if others:
         parts.append("These examples are other talks. Do not reuse their subject when this story is different.")
@@ -141,19 +150,12 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
             f"Spoken: {context.get('spoken') or ''}. "
             f"After: {context.get('after') or ''}."
         )
-    thing = " ".join(str(subject or "").split())
     move = " ".join(str(action or "").split())
     cast = " ".join(str(context.get("cast") or "").split())
     if cast:
         parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
     if thing:
         parts.append(f"Subject: {thing}.")
-        parts.append(
-            f"Draw {thing} as recognizable paper-cut characters. "
-            "A person looks like a person, an animal looks like that animal, "
-            "a flower looks like a flower, a book looks like a book. "
-            "Do not draw loose abstract paper scraps."
-        )
     if move:
         parts.append(f"Action: {move}.")
     on_line = " ".join(str(context.get("on_line") or "").split())
