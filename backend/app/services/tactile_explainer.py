@@ -211,11 +211,21 @@ def _brief(value, limit: int = 400) -> str:
 
 def local_story_plan(lines: list) -> dict:
     """One story from the spoken lines. Each scene stays on its own line."""
+    from app.services.scene_beats import story_cast
+
     boards = boards_for_lines(lines)
-    story = "Each scene follows its own spoken line, in the order of the talk. The same people continue when the next line continues them."
+    names = story_cast("", [{"text": (line or {}).get("text") or ""} for line in lines or []])
+    if names:
+        story = (
+            f"This story follows {' and '.join(names)}. "
+            "Each scene uses the people from its own spoken line. "
+            "The same people continue when the next line continues them."
+        )
+    else:
+        story = "Each scene follows its own spoken line, in the order of the talk. The same people continue when the next line continues them."
     return {
         "story": _brief(story),
-        "why": "Each scene uses its own spoken line. The same people continue when the next line continues them.",
+        "why": "Each scene uses the people from its own spoken line. The same people continue when the next line continues them.",
         "boards": boards,
     }
 

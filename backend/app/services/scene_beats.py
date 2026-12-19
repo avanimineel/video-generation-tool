@@ -146,9 +146,11 @@ _STORY_SKIP = _MATCH_SKIP | _BEATS | {
 
 _NAMED_PEOPLE = (
     "parent", "parents", "daughter", "daughters", "girl", "girls", "child", "children",
-    "guest", "student", "elder", "elders", "mentor", "mentors", "classmate", "teacher",
-    "family", "cousin", "sister", "mother", "father", "toddler", "toddlers", "person",
-    "boy", "woman", "man", "friend",
+    "guest", "guests", "student", "students", "elder", "elders", "mentor", "mentors",
+    "classmate", "teacher", "teachers", "family", "cousin", "sister", "mother", "father",
+    "toddler", "toddlers", "person", "people", "boy", "woman", "man", "friend", "friends",
+    "doctor", "patient", "nurse", "player", "coach", "worker", "customer", "neighbor",
+    "baby", "babies", "husband", "wife", "son", "brother", "kid", "kids", "adult", "adults",
 )
 _ROLE_NAMES = {"person walking in", "everyone", "everyone in the room", "person seated", "you"}
 
@@ -184,54 +186,96 @@ def people_in_line(spoken: str) -> list:
 
 def story_people(story: str) -> list:
     """The people named in the story, in the order the story names them."""
-    return people_in_line(story)
+    people = []
+    for part in _parts(story) or [story]:
+        for person in people_in_line(part):
+            if person not in people:
+                people.append(person)
+    if not people:
+        people = people_in_line(story)
+    return people
+
+
+def story_cast(story: str, scenes: list) -> list:
+    """The people of this story: named in the story, then named on the lines."""
+    names = []
+    for person in story_people(story):
+        if person != "you" and person not in names:
+            names.append(person)
+    for scene in scenes or []:
+        for person in people_in_line((scene or {}).get("text") or ""):
+            if person != "you" and person not in names:
+                names.append(person)
+    return names
+
+
+def _continues_line(previous_text: str, text: str) -> bool:
+    """The next line continues the people already named."""
+    if previous_text.rstrip().endswith(","):
+        return True
+    low = (text or "").strip().lower()
+    return low.startswith("and ") or low.startswith("make sure")
 
 
 def _story_name(role: str, story: str, named: list) -> str:
     """A story name replaces the person walking in only when the story says that person walks."""
     if role != "person walking in":
         return role
-    tokens = set(_tokens(story))
-    if not tokens & {"walk", "walks", "walking", "enter", "enters", "entering"}:
-        return role
-    for person in named:
-        if person not in _ROLE_NAMES:
-            return person
+    walk_words = {"walk", "walks", "walking", "enter", "enters", "entering"}
+    for sentence in re.split(r"[.]", story or ""):
+        plain = sentence.replace("person walking in", " ")
+        if not set(_tokens(plain)) & walk_words:
+            continue
+        for person in people_in_line(sentence):
+            if person not in _ROLE_NAMES:
+                return person
+        for person in named:
+            if person not in _ROLE_NAMES:
+                return person
     return role
 
 
 def follow_story(story: str, scenes: list, name: str = "characters") -> list:
-    """Each pictured line keeps its own people and action. The same people continue on the next line."""
-    named = story_people(story)
+    """Each shown line uses the story people who act on that line. The same people continue on the next line."""
+    named = story_cast(story, scenes)
     previous = []
     previous_text = ""
+    carry_text = ""
     cast = []
     inks = {}
     for scene in scenes or []:
-        pictured = bool(scene.get("show")) and str(scene.get("kind") or "picture") in {"", "picture"}
-        if not pictured:
+        text = scene.get("text") or ""
+        shown = bool(scene.get("show")) and str(scene.get("kind") or "") != "speaker"
+        own = people_in_line(text)
+        continues = bool(previous) and (
+            (carry_text.rstrip().endswith(",") and previous_text == carry_text)
+            or (text or "").strip().lower().startswith(("and ", "make sure"))
+        )
+        if not shown:
             if not scene.get("show"):
                 scene["rows"] = []
+            if own:
+                previous = [_story_name(person, story, named) for person in own]
+                previous_text = text
+                carry_text = text
             continue
-        text = scene.get("text") or ""
-        own = people_in_line(text)
         specific = [person for person in own if person not in _ROLE_NAMES]
-        story_continues = bool(previous) and any(person not in _ROLE_NAMES for person in previous)
-        if specific:
+        if specific and not continues:
             roles = list(own)
-        elif own and previous and previous_text.rstrip().endswith(","):
+        elif continues and previous:
+            roles = list(previous)
+            for person in own:
+                if person not in roles and person != "you":
+                    roles.append(person)
+        elif own and previous and "person walking in" not in own and all(person in _ROLE_NAMES and person != "you" for person in own):
             roles = list(previous)
             for person in own:
                 if person.startswith("everyone") and not any(item.startswith("everyone") for item in roles):
                     roles.append(person)
-        elif own == ["person seated"] and story_continues:
-            roles = list(previous)
         elif own == ["you"] and not _is_beat(text):
             roles = []
         elif own:
             roles = list(own)
-        elif previous and previous_text.rstrip().endswith(","):
-            roles = list(previous)
         else:
             roles = []
         chosen = []
@@ -240,11 +284,15 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
             if person and person not in chosen:
                 chosen.append(person)
         if chosen:
-            scene[name] = " and ".join(chosen)
-            previous = chosen
+            scene[name] = " and ".join(chosen[:4])
+            previous = chosen[:4]
             previous_text = text
-        elif not previous_text.rstrip().endswith(","):
+            carry_text = text
+        elif not continues:
             previous = []
+            previous_text = text
+            carry_text = ""
+        else:
             previous_text = text
         rows = scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", text)
         for row in rows:

@@ -105,7 +105,8 @@ def test_a_missing_cloud_plan_still_names_the_people(monkeypatch):
     assert shown
     assert any(board.get("characters") or board.get("label") or board.get("action") for board in shown)
     assert "five and these" not in planned["story"]
-    assert "spoken line" in planned["story"]
+    assert "spoken line" in planned["story"] or "own line" in planned["story"]
+    assert "parent" in planned["story"] or "person walking in" in planned["story"]
 
 
 def test_a_room_scene_keeps_the_people_in_that_line():
@@ -130,6 +131,23 @@ def test_a_room_scene_keeps_the_people_in_that_line():
     assert any("leave" in (row.get("does") or "") or "leave" in (row.get("when") or "") for row in room["rows"])
     assert scenes[0]["characters"] == "five"
     assert scenes[2]["characters"] == "lost"
+
+
+def test_a_story_uses_its_own_people_on_any_talk():
+    from app.services.scene_beats import follow_story
+
+    scenes = [
+        {"show": True, "kind": "picture", "text": "The doctor walks into the clinic.", "characters": "clinic", "action": "walk", "motion": ""},
+        {"show": True, "kind": "choice", "text": "and the patient waits by the door.", "characters": "", "action": "", "motion": ""},
+        {"show": False, "kind": "speaker", "text": "If an elder comes into a room and you're seated,", "characters": "", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": "and there are no more seats, get up and offer your seat.", "characters": "seats", "action": "offer", "motion": ""},
+    ]
+    follow_story("A doctor walks into the clinic. The patient waits.", scenes)
+    assert scenes[0]["characters"].startswith("doctor")
+    assert "patient" in scenes[1]["characters"]
+    assert "elder" in scenes[3]["characters"]
+    assert "person walking in" not in scenes[3]["characters"]
+    assert scenes[3]["action"] == "offer"
 
 
 def test_an_edited_row_stays():
