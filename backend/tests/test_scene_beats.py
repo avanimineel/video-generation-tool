@@ -50,7 +50,9 @@ def test_the_still_prompt_names_each_person():
 
     prompt = paper_prompt("guest", "wave", {"on_line": "guest, slate: wave. Move: Hold. When “Hello”."})
     assert "On this line. guest, slate:" in prompt
-    assert "Move only these people through these actions." in prompt
+    assert "Move only these characters through these actions." in prompt
+    assert "A paper-cut scene of guest." in prompt
+    assert "a person has a head and a body" in prompt
     assert "No letters, no numbers, no captions." in prompt
 
 
@@ -65,22 +67,91 @@ def test_every_scene_keeps_the_story_people():
         {"show": True, "kind": "picture", "text": "get up and offer your seat", "characters": "seat", "action": "offer", "motion": ""},
     ]
     people = follow_story("A guest walks into a room.", scenes)
-    assert people == ["guest", "room"]
-    assert scenes[0]["characters"] == "guest and room"
+    assert "guest" in people
+    assert scenes[0]["characters"].startswith("guest")
+    assert scenes[0]["action"] == "walk"
     assert scenes[1]["rows"] == []
-    assert scenes[2]["characters"] == "guest and room"
+    assert "guest" in scenes[2]["characters"]
+    assert scenes[2]["action"] == "offer"
+    assert "five" not in scenes[0]["characters"]
     seen = {}
     for scene in (scenes[0], scenes[2]):
         assert scene["rows"]
         for row in scene["rows"]:
-            assert row["who"] in {"guest", "room"}
+            assert row["who"] in scene["characters"]
             seen.setdefault(row["who"], row["ink"])
             assert seen[row["who"]] == row["ink"]
     prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room"})
-    assert "These people follow the story and stay the same in every scene: guest, room." in prompt
+    assert "These characters are in this story: guest, room." in prompt
+    assert "This line uses the characters named on the line." in prompt
     kept = board_from_reply({"show": True, "characters": "guest", "action": "offer"}, "get up and offer your seat", story="A guest walks into a room.")
     assert kept["characters"] == "guest"
     assert kept["action"] == "offer"
+
+
+def test_a_missing_cloud_plan_still_names_the_people(monkeypatch):
+    def _down(*_args, **_kwargs):
+        raise RuntimeError("API key not valid")
+
+    monkeypatch.setattr("app.services.editorial_planner.gemini_json", _down)
+    from app.services.tactile_explainer import story_plan
+
+    planned = story_plan([
+        {"text": "when you walk into a room, greet everyone in it", "start": 0.2, "end": 2.4},
+        {"text": "Hello there", "start": 3.0, "end": 4.0},
+        {"text": "get up and offer your seat", "start": 8.0, "end": 10.0},
+    ])
+    shown = [board for board in planned["boards"].values() if board.get("show")]
+    assert planned["story"]
+    assert "people" in planned["story"].lower() or shown
+    assert shown
+    assert any(board.get("characters") or board.get("label") or board.get("action") for board in shown)
+    assert "five and these" not in planned["story"]
+    assert "spoken line" in planned["story"] or "own line" in planned["story"]
+    assert "room" in planned["story"] or "seat" in planned["story"] or "you" in planned["story"]
+
+
+def test_a_room_scene_keeps_the_people_in_that_line():
+    from app.services.scene_beats import follow_story
+
+    scenes = [
+        {"show": True, "kind": "picture", "text": "Here are five values I use in parenting.", "characters": "five", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": SPOKEN, "characters": "room", "action": "walk", "motion": "The figure eases across, then holds."},
+        {"show": True, "kind": "picture", "text": "but I promise you it's a lost art.", "characters": "lost", "action": "", "motion": ""},
+    ]
+    follow_story(
+        "Each scene follows its own spoken line, in the order of the talk.",
+        scenes,
+    )
+    room = scenes[1]
+    assert room["action"] == "walk"
+    assert "five" not in room["characters"]
+    assert "lost" not in room["characters"]
+    assert "person walking in" not in room["characters"]
+    assert "everyone in the room" not in room["characters"]
+    assert "parent" in room["characters"]
+    assert any("greet" in (row.get("does") or "") or "greet" in (row.get("when") or "") for row in room["rows"])
+    assert any("leave" in (row.get("does") or "") or "leave" in (row.get("when") or "") for row in room["rows"])
+    assert scenes[0]["characters"] == "parent"
+    assert "lost" not in scenes[2]["characters"]
+    assert "parent" in scenes[2]["characters"]
+
+
+def test_a_story_uses_its_own_people_on_any_talk():
+    from app.services.scene_beats import follow_story
+
+    scenes = [
+        {"show": True, "kind": "picture", "text": "The doctor walks into the clinic.", "characters": "clinic", "action": "walk", "motion": ""},
+        {"show": True, "kind": "choice", "text": "and the patient waits by the door.", "characters": "", "action": "", "motion": ""},
+        {"show": False, "kind": "speaker", "text": "If an elder comes into a room and you're seated,", "characters": "", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": "and there are no more seats, get up and offer your seat.", "characters": "seats", "action": "offer", "motion": ""},
+    ]
+    follow_story("A doctor walks into the clinic. The patient waits.", scenes)
+    assert scenes[0]["characters"].startswith("doctor")
+    assert "patient" in scenes[1]["characters"]
+    assert "elder" in scenes[3]["characters"]
+    assert "person walking in" not in scenes[3]["characters"]
+    assert scenes[3]["action"] == "offer"
 
 
 def test_an_edited_row_stays():
@@ -95,3 +166,19 @@ def test_an_edited_row_stays():
         "when": "Hello",
         "ink": "mustard",
     }]
+
+
+def test_a_line_names_animals_flowers_and_books():
+    from app.services.scene_beats import follow_story, people_in_line
+
+    assert people_in_line("The dog sits by the flower and the book.")[:3] == ["dog", "flower", "book"]
+    scenes = [
+        {"show": True, "kind": "picture", "text": "The dog sits by the flower.", "characters": "sits", "action": "sit", "motion": ""},
+        {"show": True, "kind": "picture", "text": "and the book stays open.", "characters": "open", "action": "", "motion": ""},
+    ]
+    follow_story("A dog waits by a flower. The book stays open.", scenes)
+    assert "dog" in scenes[0]["characters"]
+    assert "flower" in scenes[0]["characters"]
+    assert "book" in scenes[1]["characters"]
+    assert "sits" not in scenes[0]["characters"]
+    assert scenes[0]["rows"][0]["who"] in scenes[0]["characters"]

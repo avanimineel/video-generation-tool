@@ -36,6 +36,9 @@ def test_failed_save_keeps_complete_previous_revision(monkeypatch):
     p.captions=[CaptionItem(id='c',start=0,end=1,text='Uncommitted')]
     with pytest.raises(OSError):pm.save_project(p)
     assert pm.get_project(p.id).model_dump()==before
+    monkeypatch.setattr(module,'atomic_text',original)
+    pm.save_project(p)
+    assert pm.get_project(p.id).captions[0].text=='Uncommitted'
 
 def test_stale_normal_save_and_future_revision_rejected():
     from fastapi.testclient import TestClient
@@ -62,6 +65,22 @@ def test_repeated_identical_saves_keep_revision_and_skip_mask_work(monkeypatch):
         assert result.json()['autosaved_at']==revision
     pm.save_project(p)
     assert p.updated_at==revision
+
+
+def test_scene_save_keeps_pictures_when_the_project_moved():
+    from app.api.projects import _save_scene_progress
+    p=project()
+    worker=pm.get_project(p.id)
+    worker.ai_ingestion={'compare':{'making':1,'beats':[{'index':0,'online':{'media_url':'/picture.jpg'}}]},'storyline':{'versions':[{'id':'new','beats':[]}],'story':'A new story.'}}
+    newer=pm.get_project(p.id)
+    newer.name='Browser edit'
+    pm.save_project(newer)
+    saved=_save_scene_progress(worker)
+    loaded=pm.get_project(p.id)
+    assert loaded.name=='Browser edit'
+    assert loaded.ai_ingestion['compare']['beats'][0]['online']['media_url']=='/picture.jpg'
+    assert loaded.ai_ingestion['storyline']['story']=='A new story.'
+    assert saved.updated_at==loaded.updated_at
 
 
 def test_identical_stale_retry_is_safe_but_different_stale_edit_is_not():

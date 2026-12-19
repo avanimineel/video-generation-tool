@@ -85,7 +85,8 @@ def board_prompt(lines: list) -> str:
     return (
         "Decide the picture for this spoken line. "
         "show is false when the line has nothing to show and the speaker stays. "
-        "characters, action, and words are short copies from this line, or empty. "
+        "characters are the people, animals, flowers, books, and other named things in this line, or empty. "
+        "action and words are short copies from this line, or empty. "
         "motion is how the picture moves. reason is why. "
         "Do not add words that are not in the line. "
         'Reply with JSON only: {"show":false,"characters":"","action":"","motion":"","words":"","reason":""}\n\n'
@@ -191,12 +192,12 @@ def story_prompt(lines: list) -> str:
     rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
     return (
         "Write the complete story of this talk in story before the pictures. "
-        "Name each person in that story, using words from the lines. "
-        "Every picture uses those same people. A later line keeps a person's characters name when that person continues, even when this line does not repeat the name. "
+        "Name each character in that story, using words from the lines: people, animals, flowers, books, and the other things the lines name. "
+        "Every picture uses those same characters. A later line keeps a character's name when that character continues, even when this line does not repeat the name. "
         "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
         "A greeting, a filler, and a repeated idea stay on the speaker with show false. "
         "For a picture, show is true. action and words are short copies from that same line, or empty. "
-        "characters are the people from the story who act on this line. "
+        "characters are the people, animals, flowers, books, and other named things from the story who act on this line. Do not use a generic role or an abstract word as a character. "
         "motion is how that picture moves. "
         "why is one sentence for this order. "
         "reason is one sentence for that line. Do not invent a new person for a line that continues someone already in the story. "
@@ -209,8 +210,29 @@ def _brief(value, limit: int = 400) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+def local_story_plan(lines: list) -> dict:
+    """One story from the spoken lines. Each scene stays on its own line."""
+    from app.services.scene_beats import story_cast
+
+    boards = boards_for_lines(lines)
+    names = story_cast("", [{"text": (line or {}).get("text") or ""} for line in lines or []])
+    if names:
+        story = (
+            f"This story follows {' and '.join(names)}. "
+            "Each scene uses the people from its own spoken line. "
+            "The same people continue when the next line continues them."
+        )
+    else:
+        story = "Each scene follows its own spoken line, in the order of the talk. The same people continue when the next line continues them."
+    return {
+        "story": _brief(story),
+        "why": "Each scene uses the people from its own spoken line. The same people continue when the next line continues them.",
+        "boards": boards,
+    }
+
+
 def story_plan(lines: list) -> dict:
-    """Gemini names the boards for the whole talk and says why. A missing reply leaves the speaker."""
+    """Gemini names the boards for the whole talk. A missing reply uses the spoken lines."""
     from app.services.editorial_planner import gemini_json
 
     lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
@@ -222,10 +244,16 @@ def story_plan(lines: list) -> dict:
             data = {}
     if not isinstance(data, dict):
         data = {}
+    story = _brief(data.get("story"))
+    why = _brief(data.get("why"))
+    boards = parse_boards(json.dumps(data), lines) if data else {}
+    if story and boards:
+        return {"story": story, "why": why, "boards": boards}
+    local = local_story_plan(lines)
     return {
-        "story": _brief(data.get("story")),
-        "why": _brief(data.get("why")),
-        "boards": parse_boards(json.dumps(data), lines) if data else {},
+        "story": story or local["story"],
+        "why": why or local["why"],
+        "boards": boards or local["boards"],
     }
 
 

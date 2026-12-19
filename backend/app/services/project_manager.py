@@ -127,7 +127,17 @@ class ProjectManager:
                 old['snapshot']=snapshot
                 atomic_text(existing,json.dumps(old,ensure_ascii=False))
             atomic_text(existing.parent/'recovery'/'last-good-state.json',json.dumps(old['snapshot'],ensure_ascii=False))
+        previous_updated = state.updated_at
         state.updated_at = datetime.now().isoformat()
+        try:
+            self._write_project(state)
+        except Exception:
+            # A failed write must not leave this copy newer than the file.
+            # The next save would otherwise be rejected as a conflict.
+            state.updated_at = previous_updated
+            raise
+
+    def _write_project(self, state: ProjectState) -> None:
         pdir = self._get_project_dir(state.id)
 
         # 1. project.json (Core metadata)
