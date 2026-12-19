@@ -24,6 +24,14 @@ export type MotionCard = {
   model?: string;
 };
 
+export type CharacterRow = {
+  who: string;
+  does: string;
+  move: string;
+  when: string;
+  ink: string;
+};
+
 export type Track = {
   id: string;
   template: string;
@@ -38,6 +46,7 @@ export type Track = {
   media: string;
   move: string;
   motion?: MotionCard;
+  rows?: CharacterRow[];
 };
 
 export type ShortFormProps = {
@@ -188,6 +197,100 @@ function pictureSrc(picture: string) {
   return staticFile(picture);
 }
 
+const INK: Record<string, string> = {
+  slate: '#3B6E9C',
+  mustard: '#E5B83B',
+  'burnt orange': '#D97A36',
+};
+
+const ANIMALS = new Set(['dog', 'dogs', 'cat', 'cats', 'bird', 'birds', 'horse', 'horses', 'cow', 'cows', 'goat', 'goats', 'sheep', 'rabbit', 'rabbits', 'fish', 'lion', 'tiger', 'elephant', 'monkey', 'mouse', 'chicken', 'duck', 'pig', 'fox', 'wolf', 'deer', 'bear', 'snake', 'frog', 'bee', 'butterfly', 'animal', 'animals', 'pet', 'pets']);
+const PLANTS = new Set(['flower', 'flowers', 'plant', 'plants', 'tree', 'trees', 'rose', 'roses', 'garden', 'seed', 'seeds']);
+const BOOKS = new Set(['book', 'books', 'letter']);
+
+function characterKind(who: string): 'person' | 'animal' | 'plant' | 'book' | 'object' {
+  const words = who.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some((word) => ANIMALS.has(word))) return 'animal';
+  if (words.some((word) => PLANTS.has(word))) return 'plant';
+  if (words.some((word) => BOOKS.has(word))) return 'book';
+  if (words.some((word) => ['seat', 'seats', 'chair', 'chairs', 'table', 'tables', 'door', 'doors', 'window', 'windows', 'dinner', 'food', 'plate', 'cup', 'bag', 'phone', 'gift', 'ball', 'toy', 'house', 'home', 'school', 'village', 'room', 'clinic'].includes(word))) {
+    return 'object';
+  }
+  return 'person';
+}
+
+function characterPose(move: string, frame: number, span: number, index: number) {
+  const inn = Math.min(12, Math.max(4, Math.round(span * 0.2)));
+  const text = (move || 'Hold').toLowerCase();
+  const drift = text.includes('drift') || text.includes('leave');
+  const travel = text.includes('rise') || text.includes('push') || text.includes('slide') || text.includes('ease');
+  const opacity = drift
+    ? interpolate(frame, [0, inn, Math.max(inn + 1, span - 10), span - 1], [0, 1, 1, 0.15], ease)
+    : interpolate(frame, [0, inn], [0, 1], ease);
+  const fromY = travel || !drift ? 28 : 0;
+  const translateY = interpolate(frame, [0, inn], [fromY, 0], ease);
+  const translateX = drift
+    ? interpolate(frame, [Math.max(inn, span - 16), span - 1], [0, 70 + index * 8], ease)
+    : travel
+      ? interpolate(frame, [0, Math.max(1, span - 1)], [-18 - index * 6, 10], ease)
+      : 0;
+  const scale = travel
+    ? interpolate(frame, [0, Math.max(1, span - 1)], [1, 1.06], ease)
+    : 1;
+  return {opacity, translateY, translateX, scale};
+}
+
+function CharacterFigure({row, index, span}: {row: CharacterRow; index: number; span: number}) {
+  const frame = useCurrentFrame();
+  const pose = characterPose(row.move, frame, span, index);
+  const ink = INK[row.ink] || INK.slate;
+  const kind = characterKind(row.who);
+  return (
+    <div
+      style={{
+        opacity: pose.opacity,
+        translate: `${pose.translateX}px ${pose.translateY}px`,
+        scale: pose.scale,
+        width: 92,
+        height: 128,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+      }}
+    >
+      {kind === 'person' ? (
+        <>
+          <div style={{width: 36, height: 36, borderRadius: 18, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
+          <div style={{width: 54, height: 70, marginTop: 6, borderRadius: '18px 18px 8px 8px', background: ink}} />
+        </>
+      ) : null}
+      {kind === 'animal' ? (
+        <>
+          <div style={{width: 58, height: 34, borderRadius: 18, background: ink}} />
+          <div style={{width: 22, height: 22, marginTop: -28, marginLeft: 36, borderRadius: 11, background: ink}} />
+          <div style={{width: 64, height: 28, marginTop: 18, borderRadius: 10, background: ink}} />
+        </>
+      ) : null}
+      {kind === 'plant' ? (
+        <>
+          <div style={{width: 34, height: 34, borderRadius: 17, background: '#E5B83B'}} />
+          <div style={{width: 10, height: 54, marginTop: 4, background: ink}} />
+          <div style={{width: 36, height: 16, marginTop: -28, marginLeft: 22, borderRadius: 10, background: ink}} />
+        </>
+      ) : null}
+      {kind === 'book' ? (
+        <div style={{display: 'flex', width: 72, height: 52, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}}>
+          <div style={{flex: 1, background: ink, borderRadius: '4px 0 0 4px'}} />
+          <div style={{flex: 1, background: '#F5F0E6', border: `4px solid ${ink}`, borderRadius: '0 4px 4px 0'}} />
+        </div>
+      ) : null}
+      {kind === 'object' ? (
+        <div style={{width: 64, height: 48, borderRadius: 8, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
+      ) : null}
+    </div>
+  );
+}
+
 function Card({track}: {track: Track}) {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
@@ -195,6 +298,7 @@ function Card({track}: {track: Track}) {
   const pose = motionPose(track, local);
   const picture = track.move || track.media;
   const stream = track.template.includes('stream') || track.effect === 'live_frame';
+  const rows = (track.rows || []).filter((row) => row.who);
   return (
     <AbsoluteFill style={{...pose, justifyContent: 'center', alignItems: 'center'}}>
       <div
@@ -209,6 +313,7 @@ function Card({track}: {track: Track}) {
           display: 'flex',
           alignItems: 'flex-end',
           justifyContent: 'center',
+          position: 'relative',
         }}
       >
         {picture ? (
@@ -222,6 +327,23 @@ function Card({track}: {track: Track}) {
             {track.title}
           </div>
         )}
+        {rows.length ? (
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 18,
+              display: 'flex',
+              justifyContent: 'center',
+              gap: 18,
+            }}
+          >
+            {rows.slice(0, 4).map((row, index) => (
+              <CharacterFigure key={`${row.who}-${index}`} row={row} index={index} span={Math.max(1, track.durationInFrames)} />
+            ))}
+          </div>
+        ) : null}
         {stream ? <div style={{position: 'absolute', left: '14%', right: '14%', bottom: '22%', height: 10, background: '#111'}} /> : null}
       </div>
     </AbsoluteFill>

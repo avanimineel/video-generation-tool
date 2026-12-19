@@ -331,7 +331,8 @@ def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
     kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
     assert kept == []
     assert report["scenes"] == 0
-    assert state.ai_ingestion["compare"]["beats"][0]["online"]["subject"] == "enough"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["subject"] == "book"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["words"] == "enough"
     assert state.ai_ingestion["compare"]["beats"][0]["local"]["reason"]
 
 

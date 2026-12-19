@@ -43,7 +43,7 @@ MOVE_MODELS = ("veo-3.1-generate-preview", "veo-2.0-generate-001")
 
 PAPER_STYLE = (
     "Cream paper cutout on a cream ground, slate blue, mustard, and burnt orange. "
-    "Cut paper shapes with a soft shadow. No letters, no numbers, no captions, no watermark."
+    "Cut paper figures and objects with a soft shadow. No letters, no numbers, no captions, no watermark."
 )
 
 
@@ -102,7 +102,10 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     """The paper-cut look, examples from other talks, then this line in this story."""
     parts = [paper_style()]
     if style_reference_paths():
-        parts.append("Match the paper-cut look of the reference images. Do not copy the objects in them.")
+        parts.append(
+            "Use the cream paper, cut edges, and slate, mustard, and burnt orange of the reference images. "
+            "Do not copy their abstract shapes."
+        )
     context = context or {}
     others = context_examples(3)
     if others:
@@ -142,14 +145,20 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     move = " ".join(str(action or "").split())
     cast = " ".join(str(context.get("cast") or "").split())
     if cast:
-        parts.append(f"These people are in this story: {cast}. This line uses the people named on the line.")
+        parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
     if thing:
         parts.append(f"Subject: {thing}.")
+        parts.append(
+            f"Draw {thing} as recognizable paper-cut characters. "
+            "A person looks like a person, an animal looks like that animal, "
+            "a flower looks like a flower, a book looks like a book. "
+            "Do not draw loose abstract paper scraps."
+        )
     if move:
         parts.append(f"Action: {move}.")
     on_line = " ".join(str(context.get("on_line") or "").split())
     if on_line:
-        parts.append(f"On this line. {on_line} Move only these people through these actions.")
+        parts.append(f"On this line. {on_line} Move only these characters through these actions.")
     parts.append("No letters, no numbers, no captions.")
     return " ".join(parts)
 

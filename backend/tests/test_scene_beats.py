@@ -50,7 +50,8 @@ def test_the_still_prompt_names_each_person():
 
     prompt = paper_prompt("guest", "wave", {"on_line": "guest, slate: wave. Move: Hold. When “Hello”."})
     assert "On this line. guest, slate:" in prompt
-    assert "Move only these people through these actions." in prompt
+    assert "Move only these characters through these actions." in prompt
+    assert "Draw guest as recognizable paper-cut characters." in prompt
     assert "No letters, no numbers, no captions." in prompt
 
 
@@ -80,8 +81,8 @@ def test_every_scene_keeps_the_story_people():
             seen.setdefault(row["who"], row["ink"])
             assert seen[row["who"]] == row["ink"]
     prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room"})
-    assert "These people are in this story: guest, room." in prompt
-    assert "This line uses the people named on the line." in prompt
+    assert "These characters are in this story: guest, room." in prompt
+    assert "This line uses the characters named on the line." in prompt
     kept = board_from_reply({"show": True, "characters": "guest", "action": "offer"}, "get up and offer your seat", story="A guest walks into a room.")
     assert kept["characters"] == "guest"
     assert kept["action"] == "offer"
@@ -106,7 +107,7 @@ def test_a_missing_cloud_plan_still_names_the_people(monkeypatch):
     assert any(board.get("characters") or board.get("label") or board.get("action") for board in shown)
     assert "five and these" not in planned["story"]
     assert "spoken line" in planned["story"] or "own line" in planned["story"]
-    assert "parent" in planned["story"] or "person walking in" in planned["story"]
+    assert "room" in planned["story"] or "seat" in planned["story"] or "you" in planned["story"]
 
 
 def test_a_room_scene_keeps_the_people_in_that_line():
@@ -125,12 +126,14 @@ def test_a_room_scene_keeps_the_people_in_that_line():
     assert room["action"] == "walk"
     assert "five" not in room["characters"]
     assert "lost" not in room["characters"]
-    assert "person walking in" in room["characters"]
-    assert "everyone in the room" in room["characters"]
+    assert "person walking in" not in room["characters"]
+    assert "everyone in the room" not in room["characters"]
+    assert "parent" in room["characters"]
     assert any("greet" in (row.get("does") or "") or "greet" in (row.get("when") or "") for row in room["rows"])
     assert any("leave" in (row.get("does") or "") or "leave" in (row.get("when") or "") for row in room["rows"])
-    assert scenes[0]["characters"] == "five"
-    assert scenes[2]["characters"] == "lost"
+    assert scenes[0]["characters"] == "parent"
+    assert "lost" not in scenes[2]["characters"]
+    assert "parent" in scenes[2]["characters"]
 
 
 def test_a_story_uses_its_own_people_on_any_talk():
@@ -162,3 +165,19 @@ def test_an_edited_row_stays():
         "when": "Hello",
         "ink": "mustard",
     }]
+
+
+def test_a_line_names_animals_flowers_and_books():
+    from app.services.scene_beats import follow_story, people_in_line
+
+    assert people_in_line("The dog sits by the flower and the book.")[:3] == ["dog", "flower", "book"]
+    scenes = [
+        {"show": True, "kind": "picture", "text": "The dog sits by the flower.", "characters": "sits", "action": "sit", "motion": ""},
+        {"show": True, "kind": "picture", "text": "and the book stays open.", "characters": "open", "action": "", "motion": ""},
+    ]
+    follow_story("A dog waits by a flower. The book stays open.", scenes)
+    assert "dog" in scenes[0]["characters"]
+    assert "flower" in scenes[0]["characters"]
+    assert "book" in scenes[1]["characters"]
+    assert "sits" not in scenes[0]["characters"]
+    assert scenes[0]["rows"][0]["who"] in scenes[0]["characters"]
