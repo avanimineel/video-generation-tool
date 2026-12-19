@@ -125,7 +125,7 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     move = " ".join(str(action or "").split())
     cast = " ".join(str(context.get("cast") or "").split())
     if cast:
-        parts.append(f"These people follow the story and stay the same in every scene: {cast}.")
+        parts.append(f"These people are in this story: {cast}. This line uses the people named on the line.")
     if thing:
         parts.append(f"Subject: {thing}.")
     if move:

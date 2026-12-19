@@ -882,7 +882,9 @@ def teach(state) -> dict:
             subject = reading.get("subject") or ""
             action = reading.get("action") or ""
             reference = " ".join(part for part in (spoken, story_for.get(track) or "") if part)
-            if section != "story" and not grounded({"subject": subject, "action": action}, reference):
+            from app.services.scene_beats import mapped_from_line
+
+            if section != "story" and not grounded({"subject": subject, "action": action}, reference) and not mapped_from_line(subject, action, spoken, story_for.get(track) or ""):
                 continue
             fresh.append({
                 "story": story_for.get(track) or reading.get("story") or "",

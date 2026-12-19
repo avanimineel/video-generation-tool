@@ -19,7 +19,7 @@ The look is drawn in code from `tactile_explainer.TOKENS`. The spoken line picks
 | `#1E1E1E` | Ink |
 | `#A39E93` | Words not yet spoken |
 
-The studio choice `picture_plan` selects the plan. `story` sends every caption to the editorial Gemini model in one pass. It groups one idea and leaves a greeting on the speaker. `caption` asks the local Qwen model about one line. Neither prompt names a board type. A picture carries the characters, the action, the motion, and the words the model copied from that line. A line with nothing copied stays on the speaker. The painter eases a figure on when the line names someone, and reveals the words with the line.
+The studio choice `picture_plan` selects the plan. `story` sends every caption to the editorial Gemini model in one pass. It groups one idea and leaves a greeting on the speaker. `caption` asks the local Qwen model about one line. Neither prompt names a board type. A picture carries the characters, the action, the motion, and the words from that line. A later line keeps the same people only when it continues them. A line with nothing copied stays on the speaker. The painter eases a figure on when the line names someone, and reveals the words with the line.
 
 The plan is saved on the project as `ai_ingestion.storyline`: one story sentence, why that order, and a reason on every line. **View story** opens that plan. **Save story** writes it onto the project and leaves the pictures already on the video. Open the same project later to edit that story. Update this video also places the pictures. Try again asks the selected model to write the plan once more, then makes a still and an animation for every line that has a scene. A later project save keeps a story the browser did not send.
 

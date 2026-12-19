@@ -144,43 +144,136 @@ _STORY_SKIP = _MATCH_SKIP | _BEATS | {
 }
 
 
-def story_people(story: str) -> list:
-    """The people named in the story, in the order the story names them."""
+_NAMED_PEOPLE = (
+    "parent", "parents", "daughter", "daughters", "girl", "girls", "child", "children",
+    "guest", "student", "elder", "elders", "mentor", "mentors", "classmate", "teacher",
+    "family", "cousin", "sister", "mother", "father", "toddler", "toddlers", "person",
+    "boy", "woman", "man", "friend",
+)
+_ROLE_NAMES = {"person walking in", "everyone", "everyone in the room", "person seated", "you"}
+
+
+def people_in_line(spoken: str) -> list:
+    """The people this spoken line is about. A word from another line is left out."""
+    text = " ".join(str(spoken or "").split())
+    low = text.lower()
+    tokens = set(_tokens(text))
     people = []
-    for token in _tokens(story):
-        if len(token) < 4 or token in _STORY_SKIP or token in people:
-            continue
-        people.append(token)
-        if len(people) == 4:
-            break
+
+    def add(name: str) -> None:
+        if name and name not in people and len(people) < 4:
+            people.append(name)
+
+    named_here = [word for word in _NAMED_PEOPLE if word in tokens]
+    walking = "person walking in" in low or tokens & {"walk", "walks", "walking", "enter", "enters", "entering"} or "comes into" in low or "come into" in low
+    if walking and not named_here:
+        add("person walking in")
+    if "elder" in tokens or "elders" in tokens:
+        add("elder")
+    if "everyone in the room" in low or "everyone" in tokens:
+        add("everyone in the room" if "room" in tokens or "everyone in the room" in low else "everyone")
+    if "person seated" in low or (("your seat" in low or "seated" in tokens) and "person walking in" not in people):
+        add("person seated")
+    for word in _NAMED_PEOPLE:
+        if word in tokens:
+            add(word)
+    if "you" in tokens and not people:
+        add("you")
     return people
 
 
+def story_people(story: str) -> list:
+    """The people named in the story, in the order the story names them."""
+    return people_in_line(story)
+
+
+def _story_name(role: str, story: str, named: list) -> str:
+    """A story name replaces the person walking in only when the story says that person walks."""
+    if role != "person walking in":
+        return role
+    tokens = set(_tokens(story))
+    if not tokens & {"walk", "walks", "walking", "enter", "enters", "entering"}:
+        return role
+    for person in named:
+        if person not in _ROLE_NAMES:
+            return person
+    return role
+
+
 def follow_story(story: str, scenes: list, name: str = "characters") -> list:
-    """Every pictured line uses the people in this story. The speaker stays empty."""
-    people = story_people(story)
-    if not people:
-        for scene in scenes or []:
-            if scene.get("show") and str(scene.get("kind") or "picture") in {"", "picture"}:
-                people = _parts(scene.get(name) or "")[:4]
-                break
-    ink_of = {who: INKS[index % len(INKS)] for index, who in enumerate(people)}
+    """Each pictured line keeps its own people and action. The same people continue on the next line."""
+    named = story_people(story)
+    previous = []
+    previous_text = ""
+    cast = []
+    inks = {}
     for scene in scenes or []:
         pictured = bool(scene.get("show")) and str(scene.get("kind") or "picture") in {"", "picture"}
         if not pictured:
             if not scene.get("show"):
                 scene["rows"] = []
             continue
-        if people:
-            scene[name] = " and ".join(people)
-        rows = scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", scene.get("text") or "")
+        text = scene.get("text") or ""
+        own = people_in_line(text)
+        specific = [person for person in own if person not in _ROLE_NAMES]
+        story_continues = bool(previous) and any(person not in _ROLE_NAMES for person in previous)
+        if specific:
+            roles = list(own)
+        elif own and previous and previous_text.rstrip().endswith(","):
+            roles = list(previous)
+            for person in own:
+                if person.startswith("everyone") and not any(item.startswith("everyone") for item in roles):
+                    roles.append(person)
+        elif own == ["person seated"] and story_continues:
+            roles = list(previous)
+        elif own == ["you"] and not _is_beat(text):
+            roles = []
+        elif own:
+            roles = list(own)
+        elif previous and previous_text.rstrip().endswith(","):
+            roles = list(previous)
+        else:
+            roles = []
+        chosen = []
+        for role in roles:
+            person = _story_name(role, story, named)
+            if person and person not in chosen:
+                chosen.append(person)
+        if chosen:
+            scene[name] = " and ".join(chosen)
+            previous = chosen
+            previous_text = text
+        elif not previous_text.rstrip().endswith(","):
+            previous = []
+            previous_text = text
+        rows = scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", text)
         for row in rows:
-            who = next((person for person in people if person.lower() == str(row.get("who") or "").lower()), "")
-            if who:
-                row["who"] = who
-                row["ink"] = ink_of[who]
+            who = row.get("who") or ""
+            if who and who not in inks:
+                inks[who] = INKS[len(inks) % len(INKS)]
+            if who in inks:
+                row["ink"] = inks[who]
         scene["rows"] = rows
-    return people
+        for person in chosen:
+            if person not in cast:
+                cast.append(person)
+    return cast[:4]
+
+
+def mapped_from_line(subject: str, action: str, spoken: str, story: str) -> bool:
+    """A scene is mapped when its people and action come from this line or this story."""
+    from app.services.look_training import grounded
+
+    reference = " ".join(part for part in (spoken, story) if part)
+    if grounded({"subject": subject, "action": action}, reference):
+        return True
+    allowed = set(people_in_line(spoken)) | set(story_people(story))
+    parts = _parts(subject)
+    if not parts or not all(part in allowed for part in parts):
+        return False
+    if not action:
+        return True
+    return grounded({"subject": "room", "action": action}, spoken) or grounded({"subject": subject, "action": action}, reference)
 
 
 def scene_rows(characters: str, action: str, motion: str, spoken: str) -> list:

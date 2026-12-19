@@ -65,19 +65,23 @@ def test_every_scene_keeps_the_story_people():
         {"show": True, "kind": "picture", "text": "get up and offer your seat", "characters": "seat", "action": "offer", "motion": ""},
     ]
     people = follow_story("A guest walks into a room.", scenes)
-    assert people == ["guest", "room"]
-    assert scenes[0]["characters"] == "guest and room"
+    assert "guest" in people
+    assert scenes[0]["characters"].startswith("guest")
+    assert scenes[0]["action"] == "walk"
     assert scenes[1]["rows"] == []
-    assert scenes[2]["characters"] == "guest and room"
+    assert "guest" in scenes[2]["characters"]
+    assert scenes[2]["action"] == "offer"
+    assert "five" not in scenes[0]["characters"]
     seen = {}
     for scene in (scenes[0], scenes[2]):
         assert scene["rows"]
         for row in scene["rows"]:
-            assert row["who"] in {"guest", "room"}
+            assert row["who"] in scene["characters"]
             seen.setdefault(row["who"], row["ink"])
             assert seen[row["who"]] == row["ink"]
     prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room"})
-    assert "These people follow the story and stay the same in every scene: guest, room." in prompt
+    assert "These people are in this story: guest, room." in prompt
+    assert "This line uses the people named on the line." in prompt
     kept = board_from_reply({"show": True, "characters": "guest", "action": "offer"}, "get up and offer your seat", story="A guest walks into a room.")
     assert kept["characters"] == "guest"
     assert kept["action"] == "offer"
@@ -100,6 +104,32 @@ def test_a_missing_cloud_plan_still_names_the_people(monkeypatch):
     assert "people" in planned["story"].lower() or shown
     assert shown
     assert any(board.get("characters") or board.get("label") or board.get("action") for board in shown)
+    assert "five and these" not in planned["story"]
+    assert "spoken line" in planned["story"]
+
+
+def test_a_room_scene_keeps_the_people_in_that_line():
+    from app.services.scene_beats import follow_story
+
+    scenes = [
+        {"show": True, "kind": "picture", "text": "Here are five values I use in parenting.", "characters": "five", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": SPOKEN, "characters": "room", "action": "walk", "motion": "The figure eases across, then holds."},
+        {"show": True, "kind": "picture", "text": "but I promise you it's a lost art.", "characters": "lost", "action": "", "motion": ""},
+    ]
+    follow_story(
+        "Each scene follows its own spoken line, in the order of the talk.",
+        scenes,
+    )
+    room = scenes[1]
+    assert room["action"] == "walk"
+    assert "five" not in room["characters"]
+    assert "lost" not in room["characters"]
+    assert "person walking in" in room["characters"]
+    assert "everyone in the room" in room["characters"]
+    assert any("greet" in (row.get("does") or "") or "greet" in (row.get("when") or "") for row in room["rows"])
+    assert any("leave" in (row.get("does") or "") or "leave" in (row.get("when") or "") for row in room["rows"])
+    assert scenes[0]["characters"] == "five"
+    assert scenes[2]["characters"] == "lost"
 
 
 def test_an_edited_row_stays():

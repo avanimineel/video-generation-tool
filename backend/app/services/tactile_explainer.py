@@ -210,22 +210,12 @@ def _brief(value, limit: int = 400) -> str:
 
 
 def local_story_plan(lines: list) -> dict:
-    """One story from the spoken lines. The people are the things those lines already name."""
+    """One story from the spoken lines. Each scene stays on its own line."""
     boards = boards_for_lines(lines)
-    names = []
-    for index in sorted(boards, key=lambda item: int(item)):
-        board = boards[index] or {}
-        if not board.get("show"):
-            continue
-        who = board.get("characters") or board.get("label") or board.get("left") or ""
-        for part in [bit.strip() for bit in str(who).replace(" and ", ",").split(",")]:
-            token = " ".join(part.split())
-            if token and token.lower() not in {name.lower() for name in names}:
-                names.append(token)
-    story = f"The people in this story are {' and '.join(names)}." if names else "The pictures follow the spoken lines."
+    story = "Each scene follows its own spoken line, in the order of the talk. The same people continue when the next line continues them."
     return {
         "story": _brief(story),
-        "why": "The people follow the spoken lines, in the order they are said.",
+        "why": "Each scene uses its own spoken line. The same people continue when the next line continues them.",
         "boards": boards,
     }
 
