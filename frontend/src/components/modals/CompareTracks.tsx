@@ -459,7 +459,7 @@ export function CompareTracks({
         const shown = (compare.beats || []).filter((beat) => beat.online?.show);
         const done = shown.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
         if (!compare.making) {
-          setNote('A new story is saved. Each scene has a picture and an animation. Use one on this video when you want it there.');
+          setNote('A new story is on this video. Each scene that has a picture is overlaid.');
           return;
         }
         setNote(shown.length ? `Making the pictures… ${done.length} of ${shown.length}` : 'Making the pictures…');

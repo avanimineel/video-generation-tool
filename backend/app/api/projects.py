@@ -209,7 +209,7 @@ def _scene_job_running(project_id: str) -> bool:
     return project_id in _scene_jobs
 
 
-def _save_scene_progress(current):
+def _save_scene_progress(current, place: bool = False):
     """Save finished scenes. A newer browser save must not drop them."""
     from app.services.project_manager import ProjectConflict
 
@@ -234,6 +234,9 @@ def _save_scene_progress(current):
         current.name = latest.name
         current.ai_ingestion = kept
         current.updated_at = latest.updated_at
+        if place:
+            from app.services.compare_tracks import place_made_scenes
+            place_made_scenes(current)
         project_manager.save_project(current)
         return current
 
@@ -243,7 +246,7 @@ def _make_scenes_later(project_id: str) -> None:
     import threading
 
     def _run():
-        from app.services.compare_tracks import produce_scenes
+        from app.services.compare_tracks import place_made_scenes, produce_scenes
 
         current = project_manager.get_project(project_id)
         if current is None:
@@ -256,6 +259,7 @@ def _make_scenes_later(project_id: str) -> None:
 
         try:
             produce_scenes(current, after=_keep)
+            place_made_scenes(current)
         finally:
             try:
                 latest = dict(getattr(current, "ai_ingestion", None) or {})
@@ -263,7 +267,7 @@ def _make_scenes_later(project_id: str) -> None:
                 compare["making"] = 0
                 latest["compare"] = compare
                 current.ai_ingestion = latest
-                current = _save_scene_progress(current)
+                current = _save_scene_progress(current, place=True)
             except Exception as exc:
                 print(f"Scene pictures for {project_id} could not be saved: {exc}")
             _scene_jobs.discard(project_id)

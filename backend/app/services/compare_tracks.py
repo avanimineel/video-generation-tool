@@ -179,10 +179,11 @@ def _save_online_version(state, document: dict) -> None:
 
 
 def build_compare(state) -> dict:
-    """Run both readings, then make each scene. Pictures are not placed on the video."""
+    """Run both readings, make each scene, and put the finished pictures on the video."""
     _story, _why, cards = _online_cards(_lines(state))
     store_readings(state, _story, _why, cards, save_version=True)
     produce_scenes(state)
+    place_made_scenes(state)
     return _document(state)
 
 
@@ -804,6 +805,61 @@ def make_move(state, index: int) -> dict:
     return document
 
 
+def _ready_line(beat: dict) -> dict | None:
+    """A shown line that already has a still or a move."""
+    online = beat.get("online") or {}
+    media = online.get("media_path") or online.get("move_path") or ""
+    if not online.get("show") or not media:
+        return None
+    return {
+        "index": beat.get("index"),
+        "start": beat.get("start"),
+        "end": beat.get("end"),
+        "text": beat.get("text"),
+        "show": True,
+        "characters": online.get("subject") or "",
+        "action": online.get("action") or "",
+        "reason": online.get("reason") or "",
+        "media_path": media,
+    }
+
+
+def _mark_story_applied(state) -> None:
+    """The story whose pictures are on the video is the applied story."""
+    from app.services.shortform_pipeline import _mirror_story, _versions_from, remember_storyline
+
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if not isinstance(previous, dict):
+        return
+    versions = _versions_from(previous)
+    active = str(previous.get("active") or "")
+    if not active or not any(item.get("id") == active for item in versions):
+        return
+    remember_storyline(state, _mirror_story(versions, active, active))
+
+
+def place_made_scenes(state) -> int:
+    """Put every finished scene on the video. A line with no file stays on the speaker."""
+    document = _document(state)
+    ready = []
+    for beat in list(document.get("beats") or []):
+        row = _ready_line(beat)
+        if not row:
+            continue
+        ready.append(row)
+        choice = dict(beat.get("choice") or {})
+        choice["picture"] = "online"
+        if (beat.get("online") or {}).get("move_path"):
+            choice["move"] = "online"
+        beat["choice"] = choice
+    _remember(state, document)
+    graphics, count = _place_ready(state, ready, document)
+    state.graphics = graphics
+    if count:
+        _mark_story_applied(state)
+    return count
+
+
 def apply_choices(state) -> dict:
     """Place the online pictures the editor marked. A local pick stays a brief."""
     document = _document(state)
@@ -812,20 +868,9 @@ def apply_choices(state) -> dict:
         choice = beat.get("choice") or {}
         if choice.get("picture") != "online":
             continue
-        online = beat.get("online") or {}
-        if not online.get("show") or not online.get("media_path"):
-            continue
-        ready.append({
-            "index": beat.get("index"),
-            "start": beat.get("start"),
-            "end": beat.get("end"),
-            "text": beat.get("text"),
-            "show": True,
-            "characters": online.get("subject") or "",
-            "action": online.get("action") or "",
-            "reason": online.get("reason") or "",
-            "media_path": online.get("media_path") or "",
-        })
+        row = _ready_line(beat)
+        if row:
+            ready.append(row)
     graphics, count = _place_ready(state, ready, document)
     state.graphics = graphics
     return {"placed": count, "compare": _document(state)}
@@ -893,7 +938,7 @@ def _place_ready(state, ready: list, document: dict):
         graphic.parameters["media_url"] = graphic.media_url
         if online.get("move_url"):
             graphic.parameters["move_url"] = online["move_url"]
-        graphic.media_type = "video" if online.get("move_path") else "image"
+        graphic.media_type = "video" if online.get("move_path") or str(beat.get("media_path") or "").endswith(".mp4") else "image"
         placed.append(graphic)
         spans.append((start, end))
     return kept + placed, len(placed)

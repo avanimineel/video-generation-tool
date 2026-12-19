@@ -1,4 +1,4 @@
-"""The same spoken line in two stories stays two examples. A choice does not place a picture."""
+"""The same spoken line in two stories stays two examples. The first reading places the picture."""
 import json
 from types import SimpleNamespace
 
@@ -73,6 +73,7 @@ def _paper_file(subject, action, dest, context=None, include_move=True, seed=0):
 def test_the_same_caption_in_two_stories_is_not_one_picture(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
     from app.services.compare_tracks import build_compare, choose, teach
     from app.services.look_models import paper_prompt
 
@@ -80,10 +81,12 @@ def test_the_same_caption_in_two_stories_is_not_one_picture(monkeypatch, tmp_pat
     second = _state("class")
     build_compare(first)
     build_compare(second)
+    placed = len(first.graphics)
     choose(first, 0, "picture", "online")
     choose(second, 0, "picture", "online")
     assert first.graphics[0].template_id == "kinetic_typography"
-    assert len(first.graphics) == 1
+    assert any(item.template_id == "look_effect" for item in first.graphics)
+    assert len(first.graphics) == placed
     teach(first)
     taught = teach(second)
     assert taught["added"] >= 1
@@ -131,7 +134,9 @@ def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path)
 
     local = _state("class")
     build_compare(local)
+    assert any(item.template_id == "look_effect" for item in local.graphics)
     choose(local, 0, "picture", "local")
+    choose(local, 1, "picture", "local")
     stayed = apply_choices(local)
     assert stayed["placed"] == 0
     assert [item.template_id for item in local.graphics] == ["kinetic_typography"]
@@ -403,6 +408,8 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     assert len(shown) == 1
     assert shown[0]["online"]["rows"]
     assert shown[0]["online"]["move_url"]
+    assert any(item.template_id == "look_effect" for item in state.graphics)
+    assert state.ai_ingestion["storyline"]["applied"]
     assert calls and "Move:" in calls[0][1]
     speaker = next(beat for beat in made["beats"] if not beat["online"].get("show"))
     assert not speaker["online"].get("move_url")
@@ -413,6 +420,8 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     shown_again = [beat for beat in again if beat["online"].get("show")]
     assert len(shown_again) == 2
     assert all(beat["online"].get("rows") and beat["online"].get("move_url") for beat in shown_again)
+    assert len([item for item in state.graphics if item.template_id == "look_effect"]) == 2
+    assert state.ai_ingestion["storyline"]["applied"] == state.ai_ingestion["storyline"]["active"]
 
 
 def test_a_browser_save_keeps_the_comparison():
