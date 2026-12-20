@@ -154,6 +154,9 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     cast = " ".join(str(context.get("cast") or "").split())
     if cast:
         parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
+    bible = " ".join(str(context.get("bible") or "").split())
+    if bible:
+        parts.append(f"Draw each character the same way in every scene. {bible}")
     if thing:
         parts.append(f"Subject: {thing}.")
     if move:
@@ -191,7 +194,10 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     prompt = paper_prompt(subject, action, context)
-    references = style_reference_paths()
+    references = []
+    for path in list((context or {}).get("anchors") or []) + style_reference_paths():
+        if path and path not in references:
+            references.append(path)
     still, still_note = _still(prompt, dest, references, seed=seed)
     if not still:
         return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
@@ -241,12 +247,13 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
     except Exception:
         return None, "The online picture service is not available."
     contents = []
-    for ref in list(references or [])[:3]:
+    for ref in list(references or [])[:4]:
         file = Path(ref)
         if not file.is_file():
             continue
+        mime = "image/jpeg" if file.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
         try:
-            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type="image/png"))
+            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type=mime))
         except Exception:
             continue
     contents.append(prompt)
@@ -538,7 +545,7 @@ def animate(prompt: str, still_path, output_path: Path) -> dict:
     """Veo on the saved Gemini keys, then Krea animating the still. Cloudflare makes pictures only."""
     if _under_test():
         return {"error": "The move is not asked during a test."}
-    made = _veo_move(prompt, output_path)
+    made = _veo_move(prompt, output_path, still_path)
     if made.get("path"):
         return made
     krea = _krea_move(prompt, still_path, output_path)
@@ -665,7 +672,7 @@ def _png_from_text(text: str) -> bytes | None:
     return None
 
 
-def _veo_move(prompt: str, output_path: Path) -> dict:
+def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
     keys = _google_keys()
     if not keys:
         return {"error": "No picture key is set, so this line keeps the graphic."}
@@ -675,15 +682,23 @@ def _veo_move(prompt: str, output_path: Path) -> dict:
         from google.genai import types
     except Exception:
         return {"error": "The move service is not available, so this line keeps the graphic."}
+    image = None
+    still = Path(still_path) if still_path else None
+    if still and still.is_file():
+        try:
+            image = types.Image.from_file(location=str(still))
+        except Exception:
+            image = None
     limited = False
     missing = False
     for api_key in keys:
         client = genai.Client(api_key=api_key)
         for model in MOVE_MODELS:
             try:
+                source = types.GenerateVideosSource(prompt=prompt, image=image) if image else types.GenerateVideosSource(prompt=prompt)
                 operation = client.models.generate_videos(
                     model=model,
-                    source=types.GenerateVideosSource(prompt=prompt),
+                    source=source,
                     config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
                 )
                 polls = 0

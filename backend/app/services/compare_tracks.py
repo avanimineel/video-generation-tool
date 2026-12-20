@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+from app.services.scene_beats import overlay_kind
+
 SECTIONS = ("story", "picture", "move")
 TRACKS = ("local", "online")
 
@@ -90,6 +92,8 @@ def _online_cards(lines: list) -> tuple[str, str, dict]:
     note = " ".join(str(boards.get("_note") or "").split()) if isinstance(boards, dict) else ""
     if note:
         cards["_note"] = note
+    if planned.get("cast"):
+        cards["_cast"] = planned.get("cast")
     return (
         " ".join(str(planned.get("story") or "").split()),
         " ".join(str(planned.get("why") or "").split()),
@@ -132,7 +136,7 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         })
         if note and not online_cards:
             beats[-1]["online"]["note"] = note
-    from app.services.scene_beats import follow_story
+    from app.services.scene_beats import character_bible, follow_story
 
     online_rows = []
     for beat in beats:
@@ -140,6 +144,8 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         online["text"] = beat.get("text") or ""
         online_rows.append(online)
     cast = follow_story(story, online_rows, name="subject")
+    planned = (boards or {}).get("_cast") if isinstance(boards, dict) else None
+    bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned if isinstance(planned, list) else None)
     for online in online_rows:
         online.pop("text", None)
     document = {
@@ -149,6 +155,7 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         "why_online": " ".join(str(why or "").split()),
         "beats": beats,
         "cast": cast,
+        "cast_bible": bible,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
     _remember(state, document)
@@ -182,6 +189,7 @@ def build_compare(state) -> dict:
     """Run both readings, make each scene, and put the finished pictures on the video."""
     _story, _why, cards = _online_cards(_lines(state))
     store_readings(state, _story, _why, cards, save_version=True)
+    make_cast_anchors(state)
     produce_scenes(state)
     place_made_scenes(state)
     return _document(state)
@@ -196,8 +204,65 @@ def scenes_ready(state) -> bool:
     return False
 
 
+def make_cast_anchors(state) -> list:
+    """Draw one reference picture per story character. Later scenes reuse those pictures."""
+    from pathlib import Path
+
+    from app.core.config import settings
+    from app.services.look_models import generate_paper_cut
+    from app.services.scene_beats import character_bible
+
+    document = _document(state)
+    bible = document.get("cast_bible") if isinstance(document.get("cast_bible"), list) else None
+    if not bible:
+        bible = character_bible(document.get("story_online") or "", [{"text": (beat or {}).get("text") or ""} for beat in document.get("beats") or []])
+        document["cast_bible"] = bible
+    project_id = str(getattr(state, "id", "") or "preview")
+    folder = settings.projects_dir / project_id / "assets"
+    look = selected_look(state)
+    if look != "paper_cut":
+        _remember(state, document)
+        return bible
+    for item in bible[:6]:
+        if not isinstance(item, dict):
+            continue
+        saved = Path(str(item.get("anchorImagePath") or ""))
+        if saved.is_file():
+            continue
+        name = " ".join(str(item.get("name") or "").split())
+        if not name:
+            continue
+        dest = folder / f"cast_{item.get('characterId') or name.replace(' ', '_')}"
+        made = generate_paper_cut(
+            name,
+            "Hold",
+            dest,
+            {
+                "story": document.get("story_online") or "",
+                "cast": ", ".join(document.get("cast") or []),
+                "bible": item.get("visualDescription") or name,
+                "spoken": name,
+            },
+            include_move=False,
+            seed=sum(name.encode()) % 10000 or 1,
+        )
+        still = Path(str((made or {}).get("still") or ""))
+        if not still.is_file():
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        anchor = folder / f"{dest.name}{still.suffix or '.png'}"
+        if still.resolve() != anchor.resolve():
+            anchor.write_bytes(still.read_bytes())
+        item["anchorImagePath"] = str(anchor)
+        item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{anchor.name}"
+    document["cast_bible"] = bible
+    _remember(state, document)
+    return bible
+
+
 def produce_scenes(state, after=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
+    make_cast_anchors(state)
     document = _document(state)
     indexes = []
     for beat in document.get("beats") or []:
@@ -881,6 +946,20 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
     online["rows"] = people
     brief = animation_brief(people)
     online["animation"] = brief
+    from app.services.scene_beats import bible_line
+
+    names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict)}
+    anchors = []
+    looks = []
+    for item in document.get("cast_bible") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("name") or "").strip().lower() not in names:
+            continue
+        path = str(item.get("anchorImagePath") or "")
+        if path:
+            anchors.append(path)
+        looks.append(item)
     return {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
@@ -888,6 +967,8 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "after": beat.get("after") or "",
         "on_line": brief,
         "cast": ", ".join(document.get("cast") or []),
+        "bible": bible_line(looks or document.get("cast_bible") or []),
+        "anchors": anchors,
     }
 
 
@@ -1224,6 +1305,7 @@ def _place_ready(state, ready: list, document: dict):
                 "scene_start": round(start, 2),
                 "motion_curve": "ease_out",
                 "picture_plan": "story",
+                "overlay_kind": overlay_kind(beat.get("media_path") or "", online.get("move_path") or ""),
             },
         )
         from pathlib import Path

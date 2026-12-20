@@ -176,6 +176,52 @@ def test_krea_animates_the_still_when_veo_does_not(monkeypatch, tmp_path):
     assert any(url.endswith("/kling/kling-2.5") for url in calls)
 
 
+def test_veo_starts_the_move_from_the_still(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    still = tmp_path / "still.png"
+    still.write_bytes(b"\x89PNG" + b"x" * 40)
+    seen = {}
+
+    class Video:
+        video_bytes = b"mp4-from-still"
+        uri = ""
+
+    class Generated:
+        video = Video()
+
+    class Response:
+        generated_videos = [Generated()]
+
+    class Operation:
+        done = True
+        response = Response()
+
+    class FakeModels:
+        def generate_videos(self, **kwargs):
+            seen["image"] = getattr(kwargs.get("source"), "image", None)
+            seen["prompt"] = getattr(kwargs.get("source"), "prompt", "")
+            return Operation()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+            self.operations = self
+
+        def get(self, operation):
+            return operation
+
+    monkeypatch.setenv("LOOK_MODELS_LIVE", "1")
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["fresh-key"])
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    made = look_models._veo_move("the guest waves", tmp_path / "move.mp4", still)
+    assert made["model"] == "veo-3.1-generate-preview"
+    assert seen["prompt"] == "the guest waves"
+    assert seen["image"] is not None
+    assert (tmp_path / "move.mp4").read_bytes() == b"mp4-from-still"
+
+
 def test_a_missed_gemini_still_tries_cloudflare_then_krea(monkeypatch, tmp_path):
     from app.services import look_models
 

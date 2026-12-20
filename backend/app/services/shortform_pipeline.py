@@ -863,9 +863,13 @@ def refresh_storyline(state, scenes: bool = True):
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
+    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, store_readings
+    if planned.get("cast"):
+        boards = dict(boards) if isinstance(boards, dict) else {}
+        boards["_cast"] = planned.get("cast")
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     if scenes:
+        make_cast_anchors(state)
         produce_scenes(state)
         place_made_scenes(state)
     return full

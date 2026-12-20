@@ -1,5 +1,5 @@
 """A spoken line splits into one row per person. The summary stays the summary."""
-from app.services.scene_beats import animation_brief, clean_rows, scene_rows
+from app.services.scene_beats import animation_brief, character_bible, clean_rows, overlay_kind, scene_rows
 
 
 SPOKEN = "Number one, when you walk into a room, greet everyone in it, and when you leave"
@@ -48,6 +48,21 @@ def test_a_greeting_with_nothing_to_show_has_no_rows():
     assert scene_rows("", "", "", "Hello there") == []
 
 
+def test_the_character_bible_keeps_one_look_for_each_name():
+    bible = character_bible(
+        "A guest walks into a room.",
+        [{"text": "when you walk into a room, greet everyone in it"}],
+        [{"name": "guest", "look": "guest: a tall paper figure in slate"}],
+    )
+    names = [item["name"] for item in bible]
+    assert "guest" in names
+    guest = next(item for item in bible if item["name"] == "guest")
+    assert "tall paper figure" in guest["visualDescription"]
+    assert overlay_kind("still.png", "move.mp4") == "graphic_and_animation"
+    assert overlay_kind("still.png", "") == "graphic"
+    assert overlay_kind("", "move.mp4") == "animation"
+
+
 def test_the_still_prompt_names_each_person():
     from app.services.look_models import paper_prompt
 
@@ -85,9 +100,10 @@ def test_every_scene_keeps_the_story_people():
             assert row["who"] in scene["characters"]
             seen.setdefault(row["who"], row["ink"])
             assert seen[row["who"]] == row["ink"]
-    prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room"})
+    prompt = paper_prompt("guest", "walk", {"story": "A guest walks into a room.", "cast": "guest, room", "bible": "guest: the same person in every scene of this story"})
     assert "These characters are in this story: guest, room." in prompt
     assert "This line uses the characters named on the line." in prompt
+    assert "Draw each character the same way in every scene." in prompt
     kept = board_from_reply({"show": True, "characters": "guest", "action": "offer"}, "get up and offer your seat", story="A guest walks into a room.")
     assert kept["characters"] == "guest"
     assert kept["action"] == "offer"

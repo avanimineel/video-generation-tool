@@ -424,7 +424,11 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     assert shown[0]["online"]["move_url"]
     assert any(item.template_id == "look_effect" for item in state.graphics)
     assert state.ai_ingestion["storyline"]["applied"]
-    assert calls and "Move:" in calls[0][1]
+    assert any("Move:" in item[1] for item in calls)
+    bible = state.ai_ingestion["compare"].get("cast_bible") or []
+    assert bible
+    placed = next(item for item in state.graphics if item.template_id == "look_effect")
+    assert placed.parameters.get("overlay_kind") in {"graphic", "animation", "graphic_and_animation"}
     speaker = next(beat for beat in made["beats"] if not beat["online"].get("show"))
     assert not speaker["online"].get("move_url")
     first_calls = len(calls)
@@ -436,6 +440,7 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     assert all(beat["online"].get("rows") and beat["online"].get("move_url") for beat in shown_again)
     assert len([item for item in state.graphics if item.template_id == "look_effect"]) == 2
     assert state.ai_ingestion["storyline"]["applied"] == state.ai_ingestion["storyline"]["active"]
+    assert state.ai_ingestion["compare"].get("cast_bible")
 
 
 def test_a_missed_move_uses_an_online_clip(monkeypatch, tmp_path):

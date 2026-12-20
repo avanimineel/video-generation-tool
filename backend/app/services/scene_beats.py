@@ -308,6 +308,63 @@ def story_cast(story: str, scenes: list) -> list:
     return names
 
 
+def _look_for(name: str, planned: list) -> str:
+    """A drawn look stays only when it names this character and adds no new person."""
+    wanted = " ".join(str(name or "").split()).lower()
+    for item in planned or []:
+        if not isinstance(item, dict):
+            continue
+        named = " ".join(str(item.get("name") or item.get("characterId") or "").split()).lower()
+        if named != wanted:
+            continue
+        look = " ".join(str(item.get("look") or item.get("visualDescription") or "").split())[:180]
+        if look and wanted in look.lower():
+            return look
+        if look:
+            return f"{name}: {look}"
+    kind = "person" if _living(name) else "thing"
+    return f"{name}: the same {kind} in every scene of this story, drawn so it can be recognized again."
+
+
+def character_bible(story: str, scenes: list, planned: list | None = None) -> list:
+    """One drawn look per story character. Later scenes reuse that same look."""
+    bible = []
+    for index, name in enumerate(story_cast(story, scenes)[:8]):
+        bible.append({
+            "characterId": f"cast_{index}_{name.replace(' ', '_')}",
+            "name": name,
+            "visualDescription": _look_for(name, planned or []),
+            "anchorImagePath": "",
+            "anchorImageUrl": "",
+        })
+    return bible
+
+
+def bible_line(bible: list) -> str:
+    """The cast sentence sent with every still and every move."""
+    parts = []
+    for item in bible or []:
+        if not isinstance(item, dict):
+            continue
+        look = " ".join(str(item.get("visualDescription") or item.get("name") or "").split())
+        if look:
+            parts.append(look)
+    return " ".join(parts)
+
+
+def overlay_kind(still: str = "", move: str = "") -> str:
+    """A placed overlay is a graphic, an animation, or both."""
+    has_still = bool(str(still or "").strip())
+    has_move = bool(str(move or "").strip())
+    if has_still and has_move:
+        return "graphic_and_animation"
+    if has_move:
+        return "animation"
+    if has_still:
+        return "graphic"
+    return ""
+
+
 def _continues_line(previous_text: str, text: str) -> bool:
     """The next line continues the people already named."""
     if previous_text.rstrip().endswith(","):
