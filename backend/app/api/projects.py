@@ -161,7 +161,21 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     action = str(req.action or "update").strip().lower()
     try:
         if action == "retry":
-            await run_in_threadpool(refresh_storyline, state)
+            compare = (state.ai_ingestion or {}).get("compare") or {}
+            if compare.get("making") and _scene_job_running(project_id):
+                raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
+            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
+            document = (state.ai_ingestion or {}).get("compare") or {}
+            waiting = 0
+            for beat in document.get("beats") or []:
+                online = beat.get("online") or {}
+                if online.get("show") and (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
+                    waiting += 1
+            if waiting:
+                document["making"] = waiting
+                ingestion = dict(state.ai_ingestion or {})
+                ingestion["compare"] = document
+                state.ai_ingestion = ingestion
         elif action == "delete":
             await run_in_threadpool(drop_story, state, str(req.version_id or "").strip())
         elif action == "open":
@@ -181,7 +195,87 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     project_manager.save_project(state)
-    return project_manager.get_project(project_id)
+    project = project_manager.get_project(project_id)
+    making = ((getattr(project, "ai_ingestion", None) or {}).get("compare") or {}).get("making") if project else 0
+    if action == "retry" and making:
+        _make_scenes_later(project_id)
+    return project
+
+
+_scene_jobs: set[str] = set()
+
+
+def _scene_job_running(project_id: str) -> bool:
+    return project_id in _scene_jobs
+
+
+def _save_scene_progress(current, place: bool = False):
+    """Save finished scenes. A newer browser save must not drop them."""
+    from app.services.project_manager import ProjectConflict
+
+    try:
+        project_manager.save_project(current)
+        return current
+    except ProjectConflict:
+        latest = project_manager.get_project(current.id)
+        if latest is None:
+            raise
+        worker = dict(getattr(current, "ai_ingestion", None) or {})
+        kept = dict(latest.ai_ingestion or {})
+        if worker.get("compare"):
+            kept["compare"] = worker["compare"]
+        worker_story = worker.get("storyline") if isinstance(worker.get("storyline"), dict) else {}
+        latest_story = kept.get("storyline") if isinstance(kept.get("storyline"), dict) else {}
+        if len(worker_story.get("versions") or []) >= len(latest_story.get("versions") or []):
+            kept["storyline"] = worker_story
+        current.captions = latest.captions
+        current.graphics = latest.graphics
+        current.settings = latest.settings
+        current.name = latest.name
+        current.ai_ingestion = kept
+        current.updated_at = latest.updated_at
+        if place:
+            from app.services.compare_tracks import place_made_scenes
+            place_made_scenes(current)
+        project_manager.save_project(current)
+        return current
+
+
+def _make_scenes_later(project_id: str) -> None:
+    """Make each still and animation after the story is already saved."""
+    import threading
+
+    def _run():
+        from app.services.compare_tracks import place_made_scenes, produce_scenes
+
+        current = project_manager.get_project(project_id)
+        if current is None:
+            _scene_jobs.discard(project_id)
+            return
+
+        def _keep():
+            nonlocal current
+            from app.services.compare_tracks import place_made_scenes
+            place_made_scenes(current)
+            current = _save_scene_progress(current, place=True)
+
+        try:
+            produce_scenes(current, after=_keep)
+            place_made_scenes(current)
+        finally:
+            try:
+                latest = dict(getattr(current, "ai_ingestion", None) or {})
+                compare = dict(latest.get("compare") or {})
+                compare["making"] = 0
+                latest["compare"] = compare
+                current.ai_ingestion = latest
+                current = _save_scene_progress(current, place=True)
+            except Exception as exc:
+                print(f"Scene pictures for {project_id} could not be saved: {exc}")
+            _scene_jobs.discard(project_id)
+
+    _scene_jobs.add(project_id)
+    threading.Thread(target=_run, name=f"scenes-{project_id}", daemon=True).start()
 
 
 class CompareRequest(BaseModel):
@@ -240,8 +334,12 @@ async def compare_tracks(project_id: str, req: CompareRequest):
                     **({"rows": req.rows} if req.rows is not None else {}),
                 },
             )
+            from app.services.compare_tracks import place_made_scenes
+            await run_in_threadpool(place_made_scenes, state)
         elif action == "move":
             await run_in_threadpool(make_move, state, req.index)
+            from app.services.compare_tracks import place_made_scenes
+            await run_in_threadpool(place_made_scenes, state)
         elif action == "delete":
             await run_in_threadpool(drop_media, state, req.index, req.track, req.section)
         elif action == "apply":

@@ -143,6 +143,7 @@ def test_cloudflare_decodes_the_picture(monkeypatch, tmp_path):
 
 
 def test_krea_animates_the_still_when_veo_does_not(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOOK_MODELS_LIVE", "1")
     from app.services import look_models
 
     still = tmp_path / "still.png"
@@ -205,3 +206,38 @@ def test_a_missed_gemini_still_tries_cloudflare_then_krea(monkeypatch, tmp_path)
     assert order == ["gemini", "cloudflare", "krea", "animate"]
     assert made["model"] == "krea/krea-3"
     assert made["move_error"] == "no animation"
+
+
+def test_the_backup_waits_when_the_free_limit_asks(monkeypatch, tmp_path):
+    from app.services import look_models
+
+    calls = []
+    waits = []
+
+    class Reply:
+        def __init__(self, status, content=b"", headers=None, payload=None):
+            self.status_code = status
+            self.content = content
+            self.headers = headers or {}
+            self._payload = payload or {}
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+    def get(url, timeout=45):
+        calls.append(url)
+        if len(calls) == 1:
+            return Reply(402, payload={"error": {"message": "Free limit reached. Retry after 2s"}})
+        return Reply(200, content=b"\xff\xd8" + b"x" * 6000, headers={"content-type": "image/jpeg"})
+
+    monkeypatch.setattr(look_models.time, "sleep", lambda seconds: waits.append(seconds))
+    monkeypatch.setattr(look_models, "_http", lambda: None)
+    import requests
+    monkeypatch.setattr(requests, "get", get)
+    made, note = look_models._flux_still("a room", tmp_path / "still.jpg", seed=7)
+    assert note == ""
+    assert made["model"] == look_models.FLUX_MODEL
+    assert waits == [2]
+    assert "seed=7" in calls[0]
+    assert (tmp_path / "still.jpg").stat().st_size > 5000

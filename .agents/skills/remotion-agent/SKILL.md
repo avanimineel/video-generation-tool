@@ -34,7 +34,7 @@ The story agent builds that file from captions:
 - `durationInFrames` is the video length at 30 fps.
 - `stylePack` is `direct_response`, `documentary`, or `explainer`. One pack for the whole video.
 - `story` is the spine. Render those strings only if they also appear in the captions.
-- `tracks[]` has `id`, `template`, `from`, `durationInFrames`, `effect`, `title`, and `motion`. Frame math is `from = round(start * 30)`. `motion` is the card every look shares: enter, during, exit, inFrames, outFrames, scale, drift, ease. Remotion draws that card. It does not ask a model to write a new sentence.
+- `tracks[]` has `id`, `template`, `from`, `durationInFrames`, `effect`, `title`, `motion`, and `rows`. Frame math is `from = round(start * 30)`. `motion` is the card every look shares: enter, during, exit, inFrames, outFrames, scale, drift, ease. `rows` are the characters on that line: who, does, move, when, ink. Those rows are the brief for the picture model and the video model. Remotion draws kinetic captions. A paper-cut move comes from the video model, or from an online clip when the model misses. It does not ask a model to write a new sentence.
 
 ## Draw rules
 

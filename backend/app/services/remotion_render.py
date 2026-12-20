@@ -66,6 +66,18 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
             "media": "" if look == "kinetic" else f"line-stills/{copied.name}",
             "move": "",
             "motion": card,
+            "subject": str(online.get("subject") or ""),
+            "rows": [
+                {
+                    "who": str(row.get("who") or ""),
+                    "does": str(row.get("does") or ""),
+                    "move": str(row.get("move") or "Hold"),
+                    "when": str(row.get("when") or ""),
+                    "ink": str(row.get("ink") or ""),
+                }
+                for row in (online.get("rows") or [])
+                if isinstance(row, dict) and str(row.get("who") or "").strip()
+            ],
         }],
     }
     props = output.parent / f"compare_{index}_remotion.json"

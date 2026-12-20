@@ -285,6 +285,7 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
     # 502/503/504 and a spent rate limit mean Gemini cannot plan this call.
     # Walk the model list first. If every model is unavailable, use Cursor.
     outage=False
+    stop=False
     for model in models:
         for attempt in range(2):
             if max_requests is not None and requests_made >= max_requests:
@@ -297,6 +298,16 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
                     if gemini_daily_quota(response.status_code, response.text):
                         errors.append(err_msg)
                         quota_hit=True
+                        break
+                    invalid_key = response.status_code in (401, 403) or (
+                        response.status_code == 400 and (
+                            'API_KEY_INVALID' in response.text or 'API key not valid' in response.text
+                        )
+                    )
+                    if invalid_key:
+                        errors.append(err_msg)
+                        outage = True
+                        stop = True
                         break
                     if response.status_code in (429, 503, 504) and attempt == 0:
                         time.sleep(1.5)
@@ -316,7 +327,7 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
                     continue
                 errors.append(model+': '+safe_error(exc))
                 break
-        if quota_hit:
+        if quota_hit or stop:
             break
     if quota_hit or outage:
         try:

@@ -844,8 +844,8 @@ def _caption_lines(state) -> list:
     return rows
 
 
-def refresh_storyline(state):
-    """Ask the selected model for another story, then make each scene. The previous plan stays. Pictures land on the video when a story is used."""
+def refresh_storyline(state, scenes: bool = True):
+    """Ask the selected model for another story, then make each scene. The previous plan stays. Finished pictures go on the video."""
     from app.services.tactile_explainer import boards_from_model, story_plan
 
     plan = picture_plan(state)
@@ -863,9 +863,11 @@ def refresh_storyline(state):
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import produce_scenes, store_readings
+    from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
-    produce_scenes(state)
+    if scenes:
+        produce_scenes(state)
+        place_made_scenes(state)
     return full
 
 
@@ -935,10 +937,12 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import produce_scenes, store_readings
+    from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
-    scenes = produce_scenes(state)
-    return _drop_painted(graphics), {"status": plan, "scenes": scenes, "badges": 0, "cast_scenes": 0}
+    produce_scenes(state)
+    state.graphics = _drop_painted(graphics)
+    placed = place_made_scenes(state)
+    return list(getattr(state, "graphics", None) or []), {"status": plan, "scenes": placed, "badges": 0, "cast_scenes": placed}
 
 
 def motion_agent(graphics):

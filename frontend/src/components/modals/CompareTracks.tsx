@@ -68,7 +68,14 @@ interface CompareDocument {
   story_online?: string;
   why_local?: string;
   why_online?: string;
+  built_at?: string;
+  making?: number;
   beats?: CompareBeat[];
+}
+
+function stamp(value?: string) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) ? time : 0;
 }
 
 const SECTIONS: { id: 'story' | 'picture' | 'move'; label: string }[] = [
@@ -195,6 +202,7 @@ export function CompareTracks({
   const beatsRef = useRef<StoryBeat[]>([]);
   const sceneTimer = useRef<number | null>(null);
   const started = useRef(false);
+  const watching = useRef(false);
   const saved = project.ai_ingestion?.storyline;
   const versions = versionsOf(saved);
   const activeId = String(saved?.active || versions[0]?.id || '');
@@ -205,19 +213,23 @@ export function CompareTracks({
   const stored = (project.ai_ingestion?.compare || null) as CompareDocument | null;
   const beats = stored?.beats || [];
   const selected = versions.find((version) => version.id === selectedId) || versions.find((version) => version.id === activeId) || versions[0];
-  const [story, setStory] = useState(selected?.story || stored?.story_online || '');
-  const [why, setWhy] = useState(selected?.why || stored?.why_online || '');
+  const compareIsNewer = stamp(stored?.built_at) > stamp(selected?.saved_at);
+  const [story, setStory] = useState((compareIsNewer && stored?.story_online) || selected?.story || stored?.story_online || '');
+  const [why, setWhy] = useState((compareIsNewer && stored?.why_online) || selected?.why || stored?.why_online || '');
   const [name, setName] = useState(selected?.name || '');
   const [storyBeats, setStoryBeats] = useState<StoryBeat[]>(selected?.beats || []);
+  const [seenBuilt, setSeenBuilt] = useState(stored?.built_at || '');
   beatsRef.current = storyBeats;
 
-  if (seenId !== project.id || seenActive !== activeId) {
+  if (seenId !== project.id || seenActive !== activeId || seenBuilt !== (stored?.built_at || '')) {
     const next = versions.find((version) => version.id === activeId) || versions[0];
+    const newer = stamp(stored?.built_at) > stamp(next?.saved_at);
     setSeenId(project.id);
     setSeenActive(activeId);
+    setSeenBuilt(stored?.built_at || '');
     setSelectedId(next?.id || '');
-    setStory(next?.story || stored?.story_online || '');
-    setWhy(next?.why || stored?.why_online || '');
+    setStory((newer && stored?.story_online) || next?.story || stored?.story_online || '');
+    setWhy((newer && stored?.why_online) || next?.why || stored?.why_online || '');
     setName(next?.name || '');
     setStoryBeats(next?.beats || []);
     setEditing(null);
@@ -229,12 +241,19 @@ export function CompareTracks({
   useEffect(() => {
     if (!open) {
       started.current = false;
+      watching.current = false;
+      return;
+    }
+    const making = Number(stored?.making || 0);
+    if (making && !watching.current) {
+      setNote('Making the pictures…');
+      void watchScenes(project.id);
       return;
     }
     if (busy || beats.length || started.current) return;
     started.current = true;
     void run({ action: 'build' }, 'build');
-  }, [open, busy, beats.length, project.id]);
+  }, [open, busy, beats.length, project.id, stored?.making]);
 
   if (!open) return null;
 
@@ -253,7 +272,7 @@ export function CompareTracks({
         const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
         if (made?.note) setNote(made.note);
         else if (body.action === 'move' && made?.motion_card) setNote(made.note || 'The story from the cloud is on this line. Remotion will draw the move.');
-        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this line. Mark Picture, then use them on this video.' : (made?.note || 'The graphic is on this line. Remotion will draw the move.'));
+        else if (body.action === 'move' && (made?.move_url || made?.media_url)) setNote(made?.move_url ? 'The graphic and the animation are on this video.' : (made?.note || 'The graphic is on this line. Remotion will draw the move.'));
         else if (made?.media_url) setNote('The graphic is on this line. Asking for the move.');
       }
       if (body.action === 'teach') setNote('The chosen rows were saved for the next video. The same words in another story can still take a different picture.');
@@ -295,7 +314,7 @@ export function CompareTracks({
       onSaved(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
       if (finished?.motion_card) setNote(finished.note || 'The story from the cloud is on this line. Remotion will draw the move.');
-      else if (finished?.move_url) setNote('The graphic and the animation are on this line. Mark Picture, then use them on this video.');
+      else if (finished?.move_url) setNote('The graphic and the animation are on this video.');
       else setNote(finished?.note || 'The graphic is on this line. Remotion will draw the move.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
@@ -428,14 +447,45 @@ export function CompareTracks({
     }
   }
 
+  async function watchScenes(id: string) {
+    watching.current = true;
+    try {
+      for (let turn = 0; turn < 600 && watching.current; turn += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 4000));
+        if (!watching.current) return;
+        const next = await api.getProject(id);
+        onSaved({ ...next, video_url: project.video_url });
+        const compare = (next.ai_ingestion?.compare || {}) as { making?: number; beats?: { online?: { show?: boolean; media_url?: string; move_url?: string; note?: string } }[] };
+        const shown = (compare.beats || []).filter((beat) => beat.online?.show);
+        const done = shown.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
+        if (!compare.making) {
+          setNote('A new story is on this video. Each scene that has a picture is overlaid.');
+          return;
+        }
+        setNote(shown.length ? `Making the pictures… ${done.length} of ${shown.length}` : 'Making the pictures…');
+      }
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'The pictures are still being made.');
+    } finally {
+      watching.current = false;
+    }
+  }
+
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
-    setNote('Reading the talk again and making each scene…');
+    setNote('Reading the talk again…');
     try {
       const updated = await api.saveStoryline(project.id, { action: 'retry' });
       onSaved({ ...updated, video_url: project.video_url });
-      setNote('A new story is saved. Each scene has a picture and an animation. Use one on this video when you want it there.');
+      const making = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
+      if (making) {
+        setNote('The story is saved. Making each picture…');
+        setWorking('');
+        void watchScenes(updated.id);
+      } else {
+        setNote('A new story is saved. Each line stays with the speaker.');
+      }
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The story could not be read again.');
     } finally {
@@ -531,7 +581,7 @@ export function CompareTracks({
               choice: {} as CompareBeat['choice'],
             }))).map((beat) => {
               const versionBeat = storyBeats.find((row) => row.index === beat.index) || storyBeats.find((row) => row.text === beat.text);
-              const online = onlineFromVersion(versionBeat, beat.online || {});
+              const online = compareIsNewer && selected?.id === activeId ? (beat.online || {}) : onlineFromVersion(versionBeat, beat.online || {});
               const openRow = editing === beat.index;
               const media = shownMedia(beat.local || {}, online);
               const drawingPicture = working === `picture-${beat.index}`;

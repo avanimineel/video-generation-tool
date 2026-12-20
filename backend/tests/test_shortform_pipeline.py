@@ -15,7 +15,7 @@ def _look(effect, start, title="Look"):
     return SimpleNamespace(id=f"{effect}-{start}", start=start, end=start + 1.5, template_id="look_effect", title=title, parameters={"effect": effect})
 
 
-def _paper_file(subject, action, dest):
+def _paper_file(subject, action, dest, context=None, include_move=True, seed=0):
     from pathlib import Path
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -331,7 +331,8 @@ def test_a_one_word_anchor_uses_the_caption_sentence(monkeypatch):
     kept, report = paper_purple_agent(state, [], {"lines": []}, ["paper_purple"], True, claims)
     assert kept == []
     assert report["scenes"] == 0
-    assert state.ai_ingestion["compare"]["beats"][0]["online"]["subject"] == "enough"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["subject"] == "book"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["words"] == "enough"
     assert state.ai_ingestion["compare"]["beats"][0]["local"]["reason"]
 
 
