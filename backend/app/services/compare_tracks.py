@@ -204,7 +204,7 @@ def scenes_ready(state) -> bool:
     return False
 
 
-def make_cast_anchors(state) -> list:
+def make_cast_anchors(state, after=None) -> list:
     """Draw one reference picture per story character. Later scenes reuse those pictures."""
     from pathlib import Path
 
@@ -228,11 +228,29 @@ def make_cast_anchors(state) -> list:
             continue
         saved = Path(str(item.get("anchorImagePath") or ""))
         if saved.is_file():
+            from app.services.look_models import _strip_backup_mark
+
+            _strip_backup_mark(saved)
             continue
         name = " ".join(str(item.get("name") or "").split())
         if not name:
             continue
         dest = folder / f"cast_{item.get('characterId') or name.replace(' ', '_')}"
+        existing = next((folder / f"{dest.name}{suffix}" for suffix in (".jpg", ".jpeg", ".png") if (folder / f"{dest.name}{suffix}").is_file()), None)
+        if existing:
+            from app.services.look_models import _strip_backup_mark
+
+            _strip_backup_mark(existing)
+            item["anchorImagePath"] = str(existing)
+            item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{existing.name}"
+            document["cast_bible"] = bible
+            _remember(state, document)
+            if after:
+                try:
+                    after()
+                except Exception:
+                    pass
+            continue
         made = generate_paper_cut(
             name,
             "Hold",
@@ -255,6 +273,13 @@ def make_cast_anchors(state) -> list:
             anchor.write_bytes(still.read_bytes())
         item["anchorImagePath"] = str(anchor)
         item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{anchor.name}"
+        document["cast_bible"] = bible
+        _remember(state, document)
+        if after:
+            try:
+                after()
+            except Exception:
+                pass
     document["cast_bible"] = bible
     _remember(state, document)
     return bible
@@ -262,7 +287,7 @@ def make_cast_anchors(state) -> list:
 
 def produce_scenes(state, after=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
-    make_cast_anchors(state)
+    make_cast_anchors(state, after=after)
     document = _document(state)
     indexes = []
     for beat in document.get("beats") or []:
@@ -823,6 +848,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         online["prompt"] = made.get("prompt")
     if made and made.get("still") and picture_has_letters(made.get("still")):
         made = {**(made or {}), "still": "", "model": ""}
+    backup = made if made and made.get("still") and made.get("model") == "flux" else None
     if not made or not made.get("still") or made.get("model") == "flux":
         found = find_online_scene(
             project_id,
@@ -845,6 +871,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 "prompt": (made or {}).get("prompt") or "",
                 "note": found.get("note") or "",
             }
+        elif backup and backup.get("still") and not picture_has_letters(backup.get("still")):
+            made = backup
         elif made and made.get("model") == "flux":
             made = {**(made or {}), "still": "", "model": ""}
     if not made or not made.get("still"):
@@ -1215,6 +1243,19 @@ def _mark_story_applied(state) -> None:
     remember_storyline(state, _mirror_story(versions, active, active))
 
 
+def drop_look_overlays(state) -> None:
+    """Take the previous story pictures off the video. The next finished scene goes back on."""
+    from app.services.overlay_styles import _RETIRED
+
+    kept = []
+    for graphic in list(getattr(state, "graphics", None) or []):
+        params = getattr(graphic, "parameters", None) or {}
+        if getattr(graphic, "template_id", "") == "look_effect" and params.get("effect") in {"paper_purple", *_RETIRED}:
+            continue
+        kept.append(graphic)
+    state.graphics = kept
+
+
 def place_made_scenes(state) -> int:
     """Put every finished scene on the video. A line with no file stays on the speaker."""
     document = _document(state)
@@ -1230,6 +1271,8 @@ def place_made_scenes(state) -> int:
             choice["move"] = "online"
         beat["choice"] = choice
     _remember(state, document)
+    if not ready and document.get("making"):
+        return 0
     graphics, count = _place_ready(state, ready, document)
     state.graphics = graphics
     if count:

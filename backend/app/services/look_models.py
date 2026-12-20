@@ -605,7 +605,30 @@ def _flux_still(prompt: str, output_path: Path, seed: int = 0) -> tuple:
         return None, "The backup picture did not come back."
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(response.content)
+    _strip_backup_mark(output_path)
     return {"path": str(output_path), "model": FLUX_MODEL}, ""
+
+
+def _strip_backup_mark(path: Path) -> None:
+    """The free backup prints a corner mark. Cut that strip so the still can stay on the line."""
+    try:
+        from PIL import Image
+    except Exception:
+        return
+    try:
+        image = Image.open(path)
+        width, height = image.size
+        cut = max(28, int(height * 0.05))
+        if width < 32 or height - cut < 32:
+            return
+        cropped = image.crop((0, 0, width, height - cut))
+        suffix = path.suffix.lower()
+        if suffix in {".jpg", ".jpeg"}:
+            cropped.convert("RGB").save(path, quality=92)
+        else:
+            cropped.save(path)
+    except Exception:
+        return
 
 
 def _cursor_key() -> str:

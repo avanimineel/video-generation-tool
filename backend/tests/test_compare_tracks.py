@@ -514,3 +514,46 @@ def test_a_browser_save_keeps_the_comparison():
     kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})
     assert kept["compare"]["beats"][0]["text"] == "Hello"
     assert kept["storyline"]["story"] == "A door."
+
+
+def test_a_retry_drops_the_previous_story_pictures():
+    from app.services.compare_tracks import drop_look_overlays, place_made_scenes
+
+    previous = SimpleNamespace(
+        id="old-look",
+        template_id="look_effect",
+        start=2.0,
+        end=4.0,
+        parameters={"effect": "paper_purple", "look_overlay": True, "media_path": "/tmp/old.jpg"},
+    )
+    title = SimpleNamespace(id="title", template_id="kinetic_typography", start=0.2, end=2.0, parameters={})
+    state = _state("retry-drop")
+    state.graphics = [title, previous]
+    state.ai_ingestion = {"compare": {"making": 1, "beats": []}}
+    drop_look_overlays(state)
+    assert state.graphics == [title]
+    state.graphics = [title, previous]
+    assert place_made_scenes(state) == 0
+    assert previous in state.graphics
+
+
+def test_a_letter_free_backup_still_stays_when_the_search_finds_none(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
+
+    def backup(subject, action, dest, context=None, include_move=True, seed=0):
+        made = _paper_file(subject, action, dest, context, include_move, seed)
+        made["model"] = "flux"
+        return made
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", backup)
+    from app.services.compare_tracks import build_compare
+
+    state = _state("backup-still")
+    made = build_compare(state)
+    shown = next(beat for beat in made["beats"] if beat["online"].get("show"))
+    assert shown["online"]["still_model"] == "flux"
+    assert shown["online"]["media_path"]
+    assert any(item.template_id == "look_effect" for item in state.graphics)

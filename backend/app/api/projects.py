@@ -165,17 +165,23 @@ async def update_storyline(project_id: str, req: StorylineRequest):
             if compare.get("making") and _scene_job_running(project_id):
                 raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
             await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
+            from app.services.compare_tracks import drop_look_overlays
+
+            drop_look_overlays(state)
             document = (state.ai_ingestion or {}).get("compare") or {}
             waiting = 0
             for beat in document.get("beats") or []:
                 online = beat.get("online") or {}
                 if online.get("show") and (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
                     waiting += 1
+            ingestion = dict(state.ai_ingestion or {})
+            ingestion["errors"] = []
+            if ingestion.get("status") in {"needs_configuration", "needs_review", "needs_attention"}:
+                ingestion["status"] = "completed"
             if waiting:
                 document["making"] = waiting
-                ingestion = dict(state.ai_ingestion or {})
-                ingestion["compare"] = document
-                state.ai_ingestion = ingestion
+            ingestion["compare"] = document
+            state.ai_ingestion = ingestion
         elif action == "delete":
             await run_in_threadpool(drop_story, state, str(req.version_id or "").strip())
         elif action == "open":
@@ -264,6 +270,9 @@ def _make_scenes_later(project_id: str) -> None:
             place_made_scenes(current)
         finally:
             try:
+                from app.services.compare_tracks import place_made_scenes
+
+                place_made_scenes(current)
                 latest = dict(getattr(current, "ai_ingestion", None) or {})
                 compare = dict(latest.get("compare") or {})
                 compare["making"] = 0

@@ -287,3 +287,18 @@ def test_the_backup_waits_when_the_free_limit_asks(monkeypatch, tmp_path):
     assert waits == [2]
     assert "seed=7" in calls[0]
     assert (tmp_path / "still.jpg").stat().st_size > 5000
+
+
+def test_the_backup_still_loses_the_corner_mark(tmp_path):
+    from PIL import Image, ImageDraw
+    from app.services import look_models
+
+    path = tmp_path / "still.jpg"
+    image = Image.new("RGB", (80, 120), (20, 80, 90))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((40, 108, 78, 118), fill=(255, 255, 255))
+    image.save(path, quality=92)
+    look_models._strip_backup_mark(path)
+    cleaned = Image.open(path)
+    assert cleaned.size[1] < 120
+    assert cleaned.size[0] == 80
