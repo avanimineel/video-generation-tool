@@ -2,7 +2,7 @@
 
 Story asks Gemini for the whole talk. Caption asks Qwen about one line. The picture is a still
 from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The animation is a
-move from Veo, then Krea. A missed still leaves the speaker.
+move from Veo, then Krea. A missed still or move searches online for a matching picture or clip.
 """
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     on_line = " ".join(str(context.get("on_line") or "").split())
     if on_line:
         parts.append(f"On this line. {on_line} Move only these characters through these actions.")
-    parts.append("No letters, no numbers, no captions.")
+    parts.append("No letters, no numbers, no captions. Do not write the spoken line on the picture.")
     return " ".join(parts)
 
 
@@ -536,6 +536,8 @@ def _download(url: str) -> tuple:
 
 def animate(prompt: str, still_path, output_path: Path) -> dict:
     """Veo on the saved Gemini keys, then Krea animating the still. Cloudflare makes pictures only."""
+    if _under_test():
+        return {"error": "The move is not asked during a test."}
     made = _veo_move(prompt, output_path)
     if made.get("path"):
         return made

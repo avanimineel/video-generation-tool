@@ -286,6 +286,23 @@ def test_gemini_outage_uses_cursor_after_the_model_list(monkeypatch):
     assert len(calls) == 8
 
 
+def test_an_invalid_gemini_key_uses_cursor(monkeypatch):
+    monkeypatch.setenv('GEMINI_API_KEY', 'fixture-credential-abc123')
+    monkeypatch.setattr(e.time, 'sleep', lambda *_: None)
+    calls = []
+    monkeypatch.setattr(
+        e.requests,
+        'post',
+        lambda *a, **k: calls.append(1) or SimpleNamespace(
+            status_code=400,
+            text='{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
+        ),
+    )
+    monkeypatch.setattr(e, 'cursor_json', lambda *a, **k: {'ok': True, 'via': 'cursor'})
+    assert e.gemini_json('review this picture') == {'ok': True, 'via': 'cursor'}
+    assert len(calls) == 1
+
+
 def test_daily_quota_uses_cursor_and_skips_later_gemini_models(monkeypatch):
     monkeypatch.setenv('GEMINI_API_KEY', 'fixture-credential-abc123')
     monkeypatch.setattr(e.time, 'sleep', lambda *_: None)

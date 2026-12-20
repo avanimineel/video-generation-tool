@@ -468,6 +468,236 @@ def _keep_edited_line(state, index: int, online: dict) -> None:
                 beat["rows"] = online.get("rows")
 
 
+def _under_test() -> bool:
+    import os
+
+    return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("SCENE_SEARCH_LIVE") != "1"
+
+
+_MOVE_SEARCH = {
+    "Wave, then drift out": "waving goodbye",
+    "Wave": "waving hello",
+    "Walk across": "walking",
+    "Rise": "standing up",
+    "Offer": "offering a seat",
+}
+
+
+def scene_queries(online: dict, spoken: str) -> list:
+    """Search words from this line's spoken sentence, characters, and actions."""
+    online = online or {}
+    subject = " ".join(str(online.get("subject") or "").split())
+    action = " ".join(str(online.get("action") or "").split())
+    spoken = " ".join(str(spoken or "").split())
+    beats = []
+    for row in online.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        move = " ".join(str(row.get("move") or "").split())
+        if move in {"Hold", "Sit"}:
+            continue
+        piece = " ".join(part for part in (row.get("when") or row.get("does") or move,) if part)
+        if piece and piece not in beats:
+            beats.append(piece)
+    brief = " ".join(beats)
+    moves = []
+    for row in online.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        move = " ".join(str(row.get("move") or "").split())
+        when = " ".join(str(row.get("when") or row.get("does") or "").split())
+        piece = " ".join(part for part in (when, move) if part and move not in {"Hold", "Sit"})
+        if piece and piece not in moves:
+            moves.append(piece)
+    search_moves = []
+    for row in online.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        phrase = _MOVE_SEARCH.get(" ".join(str(row.get("move") or "").split()))
+        if phrase == "waving goodbye" and "family" in subject:
+            phrase = "waving goodbye to family"
+        if phrase and phrase not in search_moves:
+            search_moves.append(phrase)
+    action_query = " ".join(search_moves)
+    plain = spoken
+    lowered = spoken.lower()
+    if lowered.startswith("number "):
+        plain = " ".join(spoken.split()[2:]).lstrip(", ")
+    queries = []
+    for item in (
+        action_query,
+        plain,
+        spoken,
+        " ".join(part for part in (subject, brief) if part) or brief,
+        " ".join(part for part in (subject, action) if part),
+    ):
+        item = " ".join(item.split())
+        if item and item not in queries:
+            queries.append(item)
+    return queries[:5]
+
+
+def scene_review_brief(online: dict, spoken: str) -> str:
+    """The visible action the picture or clip has to show."""
+    online = online or {}
+    parts = []
+    for row in online.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        does = " ".join(str(row.get("when") or row.get("does") or "").split())
+        move = " ".join(str(row.get("move") or "").split())
+        if move in {"Hold", "Sit"} and not does:
+            continue
+        if move in {"Hold", "Sit"}:
+            continue
+        search = _MOVE_SEARCH.get(move) or move
+        parts.append(f"{does or move}. {search}".strip())
+    action = "; ".join(parts)
+    spoken = " ".join(str(spoken or "").split())
+    return " ".join(part for part in (
+        f"Show this action: {action}." if action else "",
+        f"Spoken line: {spoken}." if spoken else "",
+        "Approve when the action is visible. The people do not need the story names.",
+    ) if part)
+
+
+def picture_has_letters(path: str) -> bool:
+    """A still with written words is not the picture for this line."""
+    if _under_test() or not path:
+        return False
+    from pathlib import Path
+
+    file = Path(path)
+    if not file.is_file():
+        return False
+    try:
+        import base64
+        from app.services.editorial_planner import gemini_json
+
+        raw = file.read_bytes()
+        data = gemini_json(
+            "Look at this picture. Return JSON with letters true when any letter, number, or caption is visible, otherwise false.",
+            timeout=25,
+            image_parts=[{"inlineData": {"data": base64.b64encode(raw).decode(), "mimeType": "image/png" if file.suffix.lower() == ".png" else "image/jpeg"}}],
+            max_requests=2,
+        )
+        return bool(isinstance(data, dict) and data.get("letters") is True)
+    except Exception:
+        return False
+
+
+def _clip_frame(item: dict) -> str:
+    """Three frames from the preview clip. One poster often misses the action."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    url = str(item.get("preview_url") or "")
+    if ".mp4" not in url and ".webm" not in url and ".mov" not in url:
+        return ""
+    try:
+        import requests
+        from PIL import Image
+
+        response = requests.get(url, timeout=20, headers={"User-Agent": "Resolve-Companion/1.0"})
+    except Exception:
+        return ""
+    if response.status_code != 200 or len(response.content) < 32:
+        return ""
+    folder = Path(tempfile.mkdtemp(prefix="scene-frame-"))
+    clip = folder / "preview.mp4"
+    clip.write_bytes(response.content)
+    frames = []
+    for index, stamp in enumerate(("0.3", "1.5", "3.0")):
+        frame = folder / f"{index}.jpg"
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", stamp, "-i", str(clip), "-frames:v", "1", str(frame)],
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+        except Exception:
+            continue
+        if frame.is_file() and frame.stat().st_size > 100:
+            frames.append(frame)
+    if not frames:
+        return ""
+    pictures = [Image.open(path).convert("RGB") for path in frames]
+    height = 180
+    resized = [picture.resize((max(1, int(picture.width * height / picture.height)), height)) for picture in pictures]
+    sheet = Image.new("RGB", (sum(picture.width for picture in resized), height), (255, 255, 255))
+    left = 0
+    for picture in resized:
+        sheet.paste(picture, (left, 0))
+        left += picture.width
+    out = folder / "sheet.jpg"
+    sheet.save(out, quality=85)
+    return str(out) if out.is_file() and out.stat().st_size > 100 else ""
+
+
+def find_online_scene(project_id: str, queries: list, kind: str, brief: str) -> dict:
+    """Find a picture or clip for this brief. Pexels, then Pixabay, then Wikimedia."""
+    if _under_test() or not queries:
+        return {}
+    from app.core.config import reload_env
+    from app.services.asset_downloader import asset_downloader
+    from app.services.media_search_service import media_search_service as media
+
+    reload_env()
+    review = brief or " | ".join(queries)
+    for provider in ("pexels", "pixabay", "wikimedia"):
+        for query in queries:
+            pool = []
+            seen = set()
+            try:
+                results = media.search_media(query, media_type=kind, provider=provider, limit=8)
+            except Exception:
+                continue
+            for item in results or []:
+                url = item.get("download_url") or item.get("url")
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                reviewed = dict(item)
+                if kind == "video":
+                    frame = _clip_frame(item)
+                    if frame:
+                        reviewed["thumb_url"] = frame
+                pool.append(reviewed)
+            if not pool:
+                continue
+            selected = None
+            reason = ""
+            try:
+                selected, reason = media.rerank_candidates_with_vision(
+                    pool[:8],
+                    review,
+                    query,
+                    strict=True,
+                    brief_only=True,
+                )
+            except Exception:
+                selected = None
+            if not selected:
+                continue
+            try:
+                saved = asset_downloader.download_asset(project_id, selected)
+            except Exception:
+                continue
+            path = saved.get("local_path") or ""
+            if not saved.get("success") or not path:
+                continue
+            return {
+                "path": path,
+                "model": selected.get("provider") or "online",
+                "note": reason,
+                "approved": True,
+                "query": query,
+            }
+    return {}
+
+
 def make_picture(state, index: int, reading: dict | None = None) -> dict:
     """Ask the online models for one line. A typed edit is the line that gets the picture."""
     from app.core.config import settings
@@ -526,8 +756,42 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     )
     if made and made.get("prompt"):
         online["prompt"] = made.get("prompt")
+    if made and made.get("still") and picture_has_letters(made.get("still")):
+        made = {**(made or {}), "still": "", "model": ""}
+    if not made or not made.get("still") or made.get("model") == "flux":
+        found = find_online_scene(
+            project_id,
+            scene_queries(online, beat.get("text") or ""),
+            "image",
+            scene_review_brief(online, beat.get("text") or ""),
+        )
+        if found.get("path"):
+            from pathlib import Path
+
+            dest.mkdir(parents=True, exist_ok=True)
+            source = Path(found["path"])
+            still = dest / f"still{source.suffix or '.jpg'}"
+            still.write_bytes(source.read_bytes())
+            made = {
+                "still": str(still),
+                "model": found.get("model") or "online",
+                "move": "",
+                "move_model": "",
+                "prompt": (made or {}).get("prompt") or "",
+                "note": found.get("note") or "",
+            }
+        elif made and made.get("model") == "flux":
+            made = {**(made or {}), "still": "", "model": ""}
     if not made or not made.get("still"):
-        online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
+        kept_path = str(online.get("media_path") or "")
+        kept_model = str(online.get("still_model") or "")
+        if kept_path and kept_model not in {"", "flux"} and not picture_has_letters(kept_path):
+            online["note"] = "The new picture did not come back. The picture already on this line stays."
+        else:
+            online["media_path"] = ""
+            online["media_url"] = ""
+            online["still_model"] = ""
+            online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
         still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
         kept = [
@@ -758,7 +1022,7 @@ def _motion_card(document: dict, beat: dict, online: dict, story: str) -> dict:
 
 
 def make_move(state, index: int) -> dict:
-    """Pass this line's cloud story to Remotion. The graphic is already on the line."""
+    """Animate this line from its brief. The video model goes first, then an online clip."""
     document = _document(state)
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
     if beat is None:
@@ -780,11 +1044,37 @@ def make_move(state, index: int) -> dict:
     _motion_card(document, beat, online, _joined(story, brief) if brief else story)
     online["animation"] = animation_brief(online.get("rows") or [], online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
     from app.core.config import settings
-    from app.services.remotion_render import render_line_move
 
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
-    rendered = render_line_move(state, beat, online, dest / "move.mp4")
+    rendered = {}
+    if look == "kinetic":
+        from app.services.remotion_render import render_line_move
+
+        rendered = render_line_move(state, beat, online, dest / "move.mp4")
+    else:
+        from app.services.look_models import animate, paper_prompt
+
+        context = _picture_context(document, beat, online)
+        prompt = paper_prompt(online.get("subject") or "", online.get("action") or "", context)
+        prompt = _joined(prompt, "Animate this scene. Each named character performs the action on this line.")
+        rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+        if not rendered.get("path"):
+            found = find_online_scene(
+                project_id,
+                scene_queries(online, beat.get("text") or ""),
+                "video",
+                scene_review_brief(online, beat.get("text") or ""),
+            )
+            if found.get("path"):
+                from pathlib import Path
+
+                dest.mkdir(parents=True, exist_ok=True)
+                clip = dest / "move.mp4"
+                clip.write_bytes(Path(found["path"]).read_bytes())
+                rendered = {"path": str(clip), "model": found.get("model") or "online", "note": found.get("note") or ""}
+            else:
+                rendered = {"error": rendered.get("error") or "The move did not come back, and no online clip was found."}
     if rendered.get("path"):
         if online.get("media_path"):
             _still = {"still": online["media_path"], "move": rendered["path"]}
@@ -798,10 +1088,13 @@ def make_move(state, index: int) -> dict:
             move_url = f"/api/media/{project_id}/asset/{flat_move.name}"
         online["move_path"] = move
         online["move_url"] = move_url
-        online["move_model"] = rendered.get("model") or "remotion"
+        online["move_model"] = rendered.get("model") or "online"
         online["note"] = "The move is on this line."
     else:
-        detail = rendered.get("error") or "Remotion did not write the video."
+        online["move_path"] = ""
+        online["move_url"] = ""
+        online["move_model"] = ""
+        detail = rendered.get("error") or "The move did not come back."
         online["note"] = f"The cloud story is on this line. {detail}"
     beat["online"] = online
     _remember(state, document)

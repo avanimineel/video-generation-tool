@@ -143,6 +143,7 @@ def test_cloudflare_decodes_the_picture(monkeypatch, tmp_path):
 
 
 def test_krea_animates_the_still_when_veo_does_not(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOOK_MODELS_LIVE", "1")
     from app.services import look_models
 
     still = tmp_path / "still.png"

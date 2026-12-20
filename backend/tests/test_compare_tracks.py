@@ -50,6 +50,15 @@ def _plans():
     return plan
 
 
+def _animate_file(prompt, still_path, output_path):
+    from pathlib import Path
+
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(b"video-from-the-model-padding-32b")
+    return {"path": str(output), "model": "veo-3.1-generate-preview"}
+
+
 def _paper_file(subject, action, dest, context=None, include_move=True, seed=0):
     from pathlib import Path
     dest = Path(dest)
@@ -74,6 +83,7 @@ def test_the_same_caption_in_two_stories_is_not_one_picture(monkeypatch, tmp_pat
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import build_compare, choose, teach
     from app.services.look_models import paper_prompt
 
@@ -116,6 +126,7 @@ def test_use_on_this_video_places_only_the_online_picture(monkeypatch, tmp_path)
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import apply_choices, build_compare, choose, make_picture
 
     online = _state("visit")
@@ -146,6 +157,7 @@ def test_an_edited_speaker_line_makes_a_picture(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import build_compare, make_picture
 
     state = _state("seat")
@@ -170,6 +182,7 @@ def test_a_missing_graphic_is_told_on_the_line(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "The first picture service is over its limit."})
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *a, **k: {})
     from app.services.compare_tracks import build_compare, make_picture
 
     state = _state("busy")
@@ -190,7 +203,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
         made["move_model"] = ""
         return made
 
-    def veo(_prompt, path):
+    def veo(_prompt, _still, path):
         from pathlib import Path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_bytes(b"video")
@@ -203,8 +216,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
         return {"path": str(output), "model": "remotion"}
 
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
-    monkeypatch.setattr("app.services.look_models._veo_move", veo)
-    monkeypatch.setattr("app.services.remotion_render.render_line_move", drawn)
+    monkeypatch.setattr("app.services.look_models.animate", veo)
     from app.services.compare_tracks import build_compare, make_move, make_picture
 
     state = _state("order")
@@ -216,7 +228,7 @@ def test_the_move_is_asked_after_the_graphic(monkeypatch, tmp_path):
     moved = make_move(state, 0)
     online = moved["beats"][0]["online"]
     assert online["move_url"].endswith("compare_0.mp4")
-    assert online["move_model"] == "remotion"
+    assert online["move_model"] == "veo-3.1-generate-preview"
     assert "walk" in online["cloud_story"]
     assert "A guest walks into a room." in online["cloud_story"]
     assert online["motion_card"]["ease"] == "ease_out"
@@ -240,7 +252,7 @@ def test_a_missing_cloud_story_is_read_before_the_move(monkeypatch, tmp_path):
         return {"path": str(output), "model": "remotion"}
 
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
-    monkeypatch.setattr("app.services.remotion_render.render_line_move", drawn)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import build_compare, make_move, make_picture
 
     state = _state("empty-cloud")
@@ -291,6 +303,7 @@ def test_a_repeated_backup_graphic_is_not_kept(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _flat_paper)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import build_compare, make_picture
 
     state = _state("repeat")
@@ -307,6 +320,7 @@ def test_a_picture_or_a_move_can_be_deleted_on_its_own(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from pathlib import Path
 
     from app.services.compare_tracks import build_compare, drop_media, make_picture
@@ -398,7 +412,7 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
         return {"path": str(output), "model": "remotion"}
 
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper)
-    monkeypatch.setattr("app.services.remotion_render.render_line_move", _move)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
     from app.services.compare_tracks import build_compare
     from app.services.shortform_pipeline import refresh_storyline
 
@@ -422,6 +436,72 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     assert all(beat["online"].get("rows") and beat["online"].get("move_url") for beat in shown_again)
     assert len([item for item in state.graphics if item.template_id == "look_effect"]) == 2
     assert state.ai_ingestion["storyline"]["applied"] == state.ai_ingestion["storyline"]["active"]
+
+
+def test_a_missed_move_uses_an_online_clip(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+
+    def still_only(subject, action, dest, context=None, include_move=True, seed=0):
+        made = _paper_file(subject, action, dest, context)
+        made["move"] = ""
+        made["move_model"] = ""
+        return made
+
+    def found(_project, queries, kind, _brief):
+        from pathlib import Path
+
+        assert kind == "video"
+        assert queries
+        clip = tmp_path / "found.mp4"
+        clip.write_bytes(b"online-clip-padding-bytes-32xxxx")
+        return {"path": str(clip), "model": "pexels", "note": "found"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
+    monkeypatch.setattr("app.services.look_models.animate", lambda *_args, **_kwargs: {"error": "The move did not come back."})
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", found)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("found")
+    build_compare(state)
+    make_picture(state, 0)
+    moved = make_move(state, 0)
+    online = moved["beats"][0]["online"]
+    assert online["move_model"] == "pexels"
+    assert online["move_url"].endswith("compare_0.mp4")
+    assert "walk" in (online.get("animation") or "")
+
+
+def test_the_review_brief_names_the_action_on_the_line():
+    from app.services.compare_tracks import scene_review_brief
+
+    brief = scene_review_brief(
+        {"rows": [{"who": "guest", "does": "greet everyone", "move": "Wave"}]},
+        "when you walk into a room, greet everyone in it",
+    )
+    assert "greet everyone" in brief
+    assert "waving hello" in brief
+    assert "when you walk into a room, greet everyone in it" in brief
+    assert "story names" in brief
+
+
+def test_scene_search_starts_with_the_spoken_line():
+    from app.services.compare_tracks import scene_queries
+
+    queries = scene_queries(
+        {
+            "subject": "guest and room",
+            "action": "walk",
+            "rows": [
+                {"who": "guest", "does": "walk into a room", "move": "Walk across", "when": "when you walk into a room"},
+                {"who": "guest", "does": "greet everyone", "move": "Wave", "when": "greet everyone in it"},
+            ],
+        },
+        "when you walk into a room, greet everyone in it",
+    )
+    assert "waving hello" in queries[0]
+    assert "when you walk into a room, greet everyone in it" in queries
+    assert "guest and room" in " ".join(queries)
 
 
 def test_a_browser_save_keeps_the_comparison():

@@ -66,6 +66,7 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
             "media": "" if look == "kinetic" else f"line-stills/{copied.name}",
             "move": "",
             "motion": card,
+            "subject": str(online.get("subject") or ""),
             "rows": [
                 {
                     "who": str(row.get("who") or ""),

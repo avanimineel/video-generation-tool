@@ -588,7 +588,8 @@ class MediaSearchService:
         candidates: List[Dict[str, Any]],
         visual_reasoning: str,
         search_query: str,
-        strict: bool = False
+        strict: bool = False,
+        brief_only: bool = False,
     ) -> Tuple[Dict[str, Any], str]:
         """
         Batches candidate thumbnails + visual reasoning to Gemini 2.5 Flash to pick the optimal match.
@@ -611,14 +612,23 @@ class MediaSearchService:
 
         def fetch_thumb(c):
             url = c.get("thumb_url") or c.get("url")
-            if not url or not url.startswith("http"):
+            if not url:
                 return None
             try:
-                r = requests.get(url, timeout=3.0, headers={"User-Agent": "Resolve-Companion/1.0"})
-                if r.status_code == 200 and len(r.content) > 100:
+                raw = None
+                if str(url).startswith("http"):
+                    r = requests.get(url, timeout=3.0, headers={"User-Agent": "Resolve-Companion/1.0"})
+                    if r.status_code == 200:
+                        raw = r.content
+                else:
+                    from pathlib import Path
+                    file = Path(str(url))
+                    if file.is_file():
+                        raw = file.read_bytes()
+                if raw and len(raw) > 100:
                     from PIL import Image
                     from io import BytesIO
-                    image=Image.open(BytesIO(r.content)).convert('RGB');image.thumbnail((768,768))
+                    image=Image.open(BytesIO(raw)).convert('RGB');image.thumbnail((768,768))
                     output=BytesIO();image.save(output,format='JPEG');return output.getvalue()
             except Exception:
                 pass
@@ -662,8 +672,12 @@ class MediaSearchService:
                 justification = str(data.get("justification", "Best contextual visual alignment."))
                 if strict and (not 0 <= sel_idx < len(pool) or not thumb_bytes_list[sel_idx] or float(data.get('confidence',0)) < .7):
                     return {}, justification
-                if strict and (data.get('required_subject_visible') is False or data.get('missing')):
-                    return {}, 'Required subject not visible: ' + (', '.join(map(str, data.get('missing') or [])) or justification)
+                missing = [str(item) for item in (data.get('missing') or []) if str(item).strip()]
+                if brief_only:
+                    brief_text = f"{visual_reasoning} {search_query}".lower()
+                    missing = [item for item in missing if item.lower() in brief_text]
+                if strict and (data.get('required_subject_visible') is False or missing):
+                    return {}, 'Required subject not visible: ' + (', '.join(missing) or justification)
                 if 0 <= sel_idx < len(pool):
                     print(f"[MediaSearch] Vision rerank chose Candidate #{sel_idx} ({pool[sel_idx].get('title')}): {justification}")
                     return pool[sel_idx], justification

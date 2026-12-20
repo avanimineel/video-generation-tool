@@ -12,17 +12,20 @@ def test_a_walk_in_names_each_person():
         "",
         SPOKEN,
     )
-    assert [(row["who"], row["move"], row["when"]) for row in rows] == [
-        ("Person moving in", "Rise, then a slow push", "when you walk into a room"),
-        ("person sitting in room", "Hold", "greet everyone in it"),
-        ("Person moving in", "Drift out", "when you leave"),
+    assert [(row["who"], row["move"], row["when"]) for row in rows[:3]] == [
+        ("Person moving in", "Walk across", "when you walk into a room"),
+        ("Person moving in", "Wave", "greet everyone in it"),
+        ("Person moving in", "Wave, then drift out", "when you leave"),
     ]
+    assert rows[3]["who"] == "person sitting in room"
+    assert rows[3]["move"] == "Hold"
     assert rows[0]["does"] == "when you walk into a room"
     assert rows[1]["does"] == "greet everyone in it"
     assert rows[2]["does"] == "when you leave"
     assert rows[0]["ink"] == "slate"
-    assert rows[1]["ink"] == "mustard"
+    assert rows[1]["ink"] == "slate"
     assert rows[2]["ink"] == "slate"
+    assert rows[3]["ink"] == "mustard"
     brief = animation_brief(rows, {"enter": "rise", "during": "push", "scale": [1, 1.06]})
     assert "Person moving in, slate:" in brief
     assert "person sitting in room, mustard:" in brief
@@ -37,8 +40,8 @@ def test_one_motion_guides_the_walk_and_leaves_the_rest():
         SPOKEN,
     )
     assert rows[0]["move"] == "Slide in"
-    assert rows[1]["move"] == "Hold"
-    assert rows[2]["move"] == "Drift out"
+    assert rows[1]["move"] == "Wave"
+    assert rows[2]["move"] == "Wave, then drift out"
 
 
 def test_a_greeting_with_nothing_to_show_has_no_rows():
@@ -54,6 +57,7 @@ def test_the_still_prompt_names_each_person():
     assert "A paper-cut scene of guest." in prompt
     assert "a person has a head and a body" in prompt
     assert "No letters, no numbers, no captions." in prompt
+    assert "Do not write the spoken line on the picture." in prompt
 
 
 def test_every_scene_keeps_the_story_people():
@@ -182,3 +186,48 @@ def test_a_line_names_animals_flowers_and_books():
     assert "book" in scenes[1]["characters"]
     assert "sits" not in scenes[0]["characters"]
     assert scenes[0]["rows"][0]["who"] in scenes[0]["characters"]
+
+
+def test_a_room_line_walks_greets_and_leaves():
+    from app.services.scene_beats import follow_story, scene_rows
+
+    rows = scene_rows(
+        "parent and family and room",
+        "walk",
+        "The figure eases across, then holds.",
+        SPOKEN,
+    )
+    assert [(row["who"], row["move"]) for row in rows[:3]] == [
+        ("parent", "Walk across"),
+        ("parent", "Wave"),
+        ("parent", "Wave, then drift out"),
+    ]
+    goodbye = scene_rows("parent and family and room", "", "The two sides ease apart, then hold.", "make sure you say goodbye to everyone individually.")
+    assert goodbye[0]["who"] == "parent"
+    assert goodbye[0]["move"] == "Wave, then drift out"
+    offer = scene_rows("elder and parent and room and seat", "offer", "The figure eases across, then holds.", "and there are no more seats, get up and offer your seat.")
+    assert any(row["who"] == "parent" and row["move"] == "Rise" for row in offer)
+    assert any(row["who"] == "parent" and row["move"] == "Offer" for row in offer)
+    assert any(row["who"] == "seat" and row["move"] == "Hold" for row in offer)
+    assert all(row["who"] != "seat" or row["move"] == "Hold" for row in offer)
+    assert all(row["who"] != "elder" or row["move"] == "Hold" for row in offer)
+    enter = scene_rows("elder and parent and room", "comes", "The figure eases across, then holds.", "If an elder comes into a room and you're seated,")
+    assert enter[0]["who"] == "elder"
+    assert enter[0]["move"] == "Walk across"
+    assert any(row["who"] == "parent" and row["move"] == "Sit" for row in enter)
+    dinner = scene_rows("parents and dinner", "", "", "if it doesn't matter even if you're eating dinner, get up, find another spot to eat.")
+    assert any(row["who"] == "parents" and row["move"] == "Rise" for row in dinner)
+    assert any(row["who"] == "parents" and row["move"] == "Walk across" for row in dinner)
+    mentors = scene_rows("mentors", "run", "", "talking to so many mentors who own and run")
+    assert mentors[0]["move"] == "Hold"
+    scenes = [
+        {"show": True, "kind": "picture", "text": SPOKEN, "characters": "room", "action": "walk", "motion": "The figure eases across, then holds."},
+        {"show": True, "kind": "picture", "text": "If an elder comes into a room and you're seated,", "characters": "elder", "action": "comes", "motion": ""},
+        {"show": True, "kind": "picture", "text": "and there are no more seats, get up and offer your seat.", "characters": "seat", "action": "offer", "motion": ""},
+    ]
+    follow_story("This story follows parent and family and elder.", scenes)
+    assert scenes[0]["rows"][0]["move"] == "Walk across"
+    assert any(row["move"] == "Wave" for row in scenes[0]["rows"])
+    assert "parent" in scenes[1]["characters"]
+    assert any(row["who"] == "parent" and row["move"] == "Sit" for row in scenes[1]["rows"])
+    assert any(row["who"] == "parent" and row["move"] in {"Rise", "Offer"} for row in scenes[2]["rows"])

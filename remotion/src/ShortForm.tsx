@@ -47,6 +47,7 @@ export type Track = {
   move: string;
   motion?: MotionCard;
   rows?: CharacterRow[];
+  subject?: string;
 };
 
 export type ShortFormProps = {
@@ -218,25 +219,56 @@ function characterKind(who: string): 'person' | 'animal' | 'plant' | 'book' | 'o
   return 'person';
 }
 
-function characterPose(move: string, frame: number, span: number, index: number) {
-  const inn = Math.min(12, Math.max(4, Math.round(span * 0.2)));
+function beatWindow(beats: CharacterRow[], frame: number, span: number) {
+  const count = Math.max(1, beats.length);
+  const beatSpan = Math.max(1, Math.floor(span / count));
+  const index = Math.min(count - 1, Math.floor(frame / beatSpan));
+  const local = frame - index * beatSpan;
+  const localSpan = index === count - 1 ? Math.max(1, span - index * beatSpan) : beatSpan;
+  return {beat: beats[index] || beats[0], local, localSpan, index};
+}
+
+function characterPose(move: string, frame: number, span: number) {
+  const inn = Math.min(12, Math.max(4, Math.round(span * 0.25)));
   const text = (move || 'Hold').toLowerCase();
-  const drift = text.includes('drift') || text.includes('leave');
-  const travel = text.includes('rise') || text.includes('push') || text.includes('slide') || text.includes('ease');
-  const opacity = drift
-    ? interpolate(frame, [0, inn, Math.max(inn + 1, span - 10), span - 1], [0, 1, 1, 0.15], ease)
-    : interpolate(frame, [0, inn], [0, 1], ease);
-  const fromY = travel || !drift ? 28 : 0;
-  const translateY = interpolate(frame, [0, inn], [fromY, 0], ease);
-  const translateX = drift
-    ? interpolate(frame, [Math.max(inn, span - 16), span - 1], [0, 70 + index * 8], ease)
-    : travel
-      ? interpolate(frame, [0, Math.max(1, span - 1)], [-18 - index * 6, 10], ease)
-      : 0;
-  const scale = travel
-    ? interpolate(frame, [0, Math.max(1, span - 1)], [1, 1.06], ease)
-    : 1;
-  return {opacity, translateY, translateX, scale};
+  const walk = text.includes('walk') || text.includes('slide') || text.includes('across') || text.includes('push');
+  const wave = text.includes('wave') || text.includes('greet');
+  const leave = text.includes('drift') || text.includes('leave');
+  const rise = text.includes('rise') || text.includes('get up');
+  const offer = text.includes('offer');
+  const sit = text === 'sit' || text.startsWith('sit');
+  const leaveStart = Math.max(inn, Math.round(span * 0.42));
+  const opacity = leave
+    ? interpolate(frame, [0, inn, leaveStart, Math.max(leaveStart + 1, span - 1)], [1, 1, 1, 0], ease)
+    : walk
+      ? 1
+      : interpolate(frame, [0, inn], [0, 1], ease);
+  const translateY = rise
+    ? interpolate(frame, [0, Math.max(1, span - 1)], [64, 0], ease)
+    : sit
+      ? 28
+      : walk
+        ? interpolate(
+            frame,
+            [0, Math.max(2, Math.round(span * 0.25)), Math.max(3, Math.round(span * 0.5)), Math.max(4, Math.round(span * 0.75)), Math.max(5, span - 1)],
+            [10, 0, 10, 0, 4],
+            ease,
+          )
+        : 0;
+  const translateX = leave
+    ? interpolate(frame, [leaveStart, Math.max(leaveStart + 1, span - 1)], [0, -420], ease)
+    : walk
+      ? interpolate(frame, [0, Math.max(1, span - 1)], [-420, 0], ease)
+      : offer
+        ? interpolate(frame, [0, Math.max(1, span - 1)], [0, 36], ease)
+        : 0;
+  const waveTurn = wave || leave
+    ? interpolate(frame, [0, Math.max(2, Math.round(span * 0.18)), Math.max(3, Math.round(span * 0.36)), Math.max(4, Math.round(span * 0.54))], [-8, 78, -8, 78], ease)
+    : offer
+      ? interpolate(frame, [0, Math.max(1, span - 1)], [-8, 48], ease)
+      : -8;
+  const seated = sit ? 1 : rise ? interpolate(frame, [0, Math.max(1, span - 1)], [1, 0], ease) : 0;
+  return {opacity, translateY, translateX, waveTurn, seated};
 }
 
 function personCount(who: string) {
@@ -247,27 +279,41 @@ function personCount(who: string) {
   return 1;
 }
 
-function PersonShape({ink, size}: {ink: string; size: number}) {
+function PersonShape({ink, size, waveTurn, seated}: {ink: string; size: number; waveTurn: number; seated: number}) {
+  const body = size * (0.78 - seated * 0.28);
   return (
-    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
+    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative'}}>
       <div style={{width: size * 0.42, height: size * 0.42, borderRadius: size, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
-      <div style={{width: size * 0.62, height: size * 0.78, marginTop: 6, borderRadius: '22px 22px 10px 10px', background: ink}} />
+      <div style={{width: size * (0.62 + seated * 0.12), height: body, marginTop: 6, borderRadius: '22px 22px 10px 10px', background: ink}} />
+      <div
+        style={{
+          position: 'absolute',
+          right: -size * 0.08,
+          top: size * 0.46,
+          width: Math.max(10, size * 0.16),
+          height: size * 0.52,
+          borderRadius: 8,
+          background: ink,
+          rotate: `${waveTurn}deg`,
+          transformOrigin: 'top center',
+        }}
+      />
     </div>
   );
 }
 
-function CharacterFigure({row, index, span}: {row: CharacterRow; index: number; span: number}) {
+function CharacterFigure({who, ink, beats, span}: {who: string; ink: string; beats: CharacterRow[]; span: number}) {
   const frame = useCurrentFrame();
-  const pose = characterPose(row.move, frame, span, index);
-  const ink = INK[row.ink] || INK.slate;
-  const kind = characterKind(row.who);
-  const group = kind === 'person' ? personCount(row.who) : 1;
+  const {beat, local, localSpan} = beatWindow(beats, frame, span);
+  const pose = characterPose(beat.move, local, localSpan);
+  const color = INK[ink] || INK.slate;
+  const kind = characterKind(who);
+  const group = kind === 'person' ? personCount(who) : 1;
   return (
     <div
       style={{
         opacity: pose.opacity,
         translate: `${pose.translateX}px ${pose.translateY}px`,
-        scale: pose.scale,
         minWidth: group > 1 ? 168 : 110,
         height: 210,
         display: 'flex',
@@ -278,29 +324,29 @@ function CharacterFigure({row, index, span}: {row: CharacterRow; index: number; 
       }}
     >
       {kind === 'person' ? Array.from({length: group}, (_, person) => (
-        <PersonShape key={person} ink={ink} size={group > 1 ? 78 : 108} />
+        <PersonShape key={person} ink={color} size={group > 1 ? 78 : 108} waveTurn={pose.waveTurn} seated={pose.seated} />
       )) : null}
       {kind === 'animal' ? (
         <div style={{position: 'relative', width: 120, height: 90}}>
-          <div style={{position: 'absolute', left: 8, bottom: 18, width: 86, height: 48, borderRadius: 24, background: ink}} />
-          <div style={{position: 'absolute', right: 4, bottom: 42, width: 36, height: 36, borderRadius: 18, background: ink}} />
+          <div style={{position: 'absolute', left: 8, bottom: 18, width: 86, height: 48, borderRadius: 24, background: color}} />
+          <div style={{position: 'absolute', right: 4, bottom: 42, width: 36, height: 36, borderRadius: 18, background: color}} />
         </div>
       ) : null}
       {kind === 'plant' ? (
         <div style={{position: 'relative', width: 90, height: 150}}>
           <div style={{position: 'absolute', left: 22, top: 8, width: 46, height: 46, borderRadius: 23, background: '#E5B83B'}} />
-          <div style={{position: 'absolute', left: 40, top: 50, width: 12, height: 90, background: ink}} />
-          <div style={{position: 'absolute', left: 50, top: 78, width: 34, height: 18, borderRadius: 10, background: ink}} />
+          <div style={{position: 'absolute', left: 40, top: 50, width: 12, height: 90, background: color}} />
+          <div style={{position: 'absolute', left: 50, top: 78, width: 34, height: 18, borderRadius: 10, background: color}} />
         </div>
       ) : null}
       {kind === 'book' ? (
         <div style={{display: 'flex', width: 120, height: 84, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}}>
-          <div style={{flex: 1, background: ink, borderRadius: '6px 0 0 6px'}} />
-          <div style={{flex: 1, background: '#F5F0E6', border: `5px solid ${ink}`, borderRadius: '0 6px 6px 0'}} />
+          <div style={{flex: 1, background: color, borderRadius: '6px 0 0 6px'}} />
+          <div style={{flex: 1, background: '#F5F0E6', border: `5px solid ${color}`, borderRadius: '0 6px 6px 0'}} />
         </div>
       ) : null}
       {kind === 'object' ? (
-        <div style={{width: 108, height: 78, borderRadius: 10, background: ink, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
+        <div style={{width: 108, height: 78, borderRadius: 10, background: color, boxShadow: '0 6px 0 rgba(0,0,0,0.08)'}} />
       ) : null}
     </div>
   );
@@ -313,12 +359,18 @@ function Card({track}: {track: Track}) {
   const pose = motionPose(track, local);
   const picture = track.move || track.media;
   const stream = track.template.includes('stream') || track.effect === 'live_frame';
-  const seen = new Set<string>();
-  const rows = (track.rows || []).filter((row) => {
-    if (!row.who || seen.has(row.who)) return false;
-    seen.add(row.who);
-    return true;
-  });
+  const order: string[] = [];
+  const grouped: Record<string, CharacterRow[]> = {};
+  for (const row of track.rows || []) {
+    if (!row.who) continue;
+    if (!grouped[row.who]) {
+      grouped[row.who] = [];
+      order.push(row.who);
+    }
+    grouped[row.who].push(row);
+  }
+  const rows = order.slice(0, 4).map((who) => ({who, ink: grouped[who][0].ink, beats: grouped[who]}));
+  const room = `${track.subject || ''} ${rows.map((row) => row.who).join(' ')}`.toLowerCase().includes('room');
   return (
     <AbsoluteFill style={{...pose, justifyContent: 'center', alignItems: 'center'}}>
       <div
@@ -362,8 +414,22 @@ function Card({track}: {track: Track}) {
               background: '#F5F0E6',
             }}
           >
-            {rows.slice(0, 4).map((row, index) => (
-              <CharacterFigure key={`${row.who}-${index}`} row={row} index={index} span={Math.max(1, track.durationInFrames)} />
+            {room ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '10%',
+                  right: '10%',
+                  top: '16%',
+                  bottom: '14%',
+                  border: '8px solid #3B6E9C',
+                  borderRadius: 8,
+                  background: 'rgba(245,240,230,0.2)',
+                }}
+              />
+            ) : null}
+            {rows.filter((row) => !row.who.toLowerCase().includes('room')).map((row) => (
+              <CharacterFigure key={row.who} who={row.who} ink={row.ink} beats={row.beats} span={Math.max(1, track.durationInFrames)} />
             ))}
           </div>
         ) : null}

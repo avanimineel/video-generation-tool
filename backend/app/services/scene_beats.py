@@ -10,11 +10,14 @@ import re
 INKS = ("slate", "mustard", "burnt orange")
 
 _MOVES = (
-    ({"leave", "leaves", "leaving", "goodbye"}, "Drift out"),
-    ({"walk", "walks", "walking", "enter", "enters", "entering", "come", "comes", "coming", "open", "opens", "opening", "run", "runs"}, "Rise, then a slow push"),
-    ({"greet", "greets", "greeting", "sit", "sits", "sitting", "offer", "offers", "offering", "hold"}, "Hold"),
+    ({"leave", "leaves", "leaving", "goodbye"}, "Wave, then drift out"),
+    ({"walk", "walks", "walking", "enter", "enters", "entering", "open", "opens", "opening", "find", "finds"}, "Walk across"),
+    ({"greet", "greets", "greeting", "wave", "waves", "waving", "hello"}, "Wave"),
+    ({"offer", "offers", "offering"}, "Offer"),
+    ({"stand", "stands", "standing"}, "Rise"),
+    ({"sit", "sits", "sitting", "hold"}, "Hold"),
 )
-_BEATS = set().union(*(_words for _words, _move in _MOVES))
+_BEATS = set().union(*(_words for _words, _move in _MOVES)) | {"come", "comes", "coming", "up", "run", "runs", "running"}
 _MATCH_SKIP = {"when", "your", "into", "with", "from", "that", "this", "them", "they", "have", "been", "will", "then", "than", "after", "before"}
 _WORD = re.compile(r"[a-z0-9']+")
 
@@ -42,16 +45,48 @@ def _move_parts(text: str) -> list:
     return [bit.strip(" .") for bit in re.split(r"\s*(?:;|\band\b|\|)\s*", text, flags=re.I) if bit.strip(" .")]
 
 
+def _physical_run(tokens: set) -> bool:
+    return bool(tokens & {"run", "runs", "running"} and tokens & {"into", "across", "to", "toward", "towards", "away"})
+
+
 def _is_beat(text: str) -> bool:
-    return bool(set(_tokens(text)) & _BEATS)
+    tokens = set(_tokens(text))
+    if tokens & (_BEATS - {"come", "comes", "coming", "up", "run", "runs", "running"}):
+        return True
+    if tokens & {"come", "comes", "coming"} and "into" in tokens:
+        return True
+    if _physical_run(tokens):
+        return True
+    return "get up" in (text or "").lower()
 
 
 def _move_for(text: str) -> str:
+    low = (text or "").lower()
     tokens = set(_tokens(text))
+    if "get up" in low or tokens & {"stand", "stands", "standing"}:
+        return "Rise"
     for words, move in _MOVES:
         if tokens & words:
             return move
+    if tokens & {"come", "comes", "coming"} and "into" in tokens:
+        return "Walk across"
+    if _physical_run(tokens):
+        return "Walk across"
     return "Hold"
+
+
+def _place(who: str) -> bool:
+    return bool(set(_tokens(who)) & {
+        "room", "seat", "seats", "clinic", "school", "village", "house", "home",
+        "dinner", "door", "table", "chair", "book", "flower",
+    })
+
+
+def _actor(whos: list) -> str:
+    for who in whos:
+        if not _place(who):
+            return who
+    return whos[0]
 
 
 def _moving(who: str) -> bool:
@@ -60,24 +95,46 @@ def _moving(who: str) -> bool:
 
 
 def _seated(who: str) -> bool:
-    return bool(set(_tokens(who)) & {"sit", "sits", "sitting", "seat", "seated", "room"})
+    return (not _place(who)) and bool(set(_tokens(who)) & {"sit", "sits", "sitting", "seated"})
 
 
-def _pick_who(clause: str, whos: list) -> str:
+def _story_seated(who: str) -> bool:
+    return _seated(who) or who in {"you", "parent", "parents", "person seated"}
+
+
+def _seated_who(whos: list, spoken: str) -> str:
+    low = (spoken or "").lower()
+    if not (("seated" in low) or ("your seat" in low) or ("get up" in low) or ("you're seated" in low)):
+        return ""
+    for who in whos:
+        if _story_seated(who):
+            return who
+    living = [who for who in whos if not _place(who)]
+    if len(living) >= 2:
+        return living[-1]
+    return living[0] if living else ""
+
+
+def _pick_who(clause: str, whos: list, seated_who: str = "") -> str:
     if not whos:
         return "Person"
     tokens = set(_tokens(clause))
-    if tokens & {"leave", "leaves", "leaving", "walk", "walks", "walking", "enter", "enters", "entering", "come", "comes", "open", "opens", "run", "runs"}:
+    low = (clause or "").lower()
+    if tokens & {"leave", "leaves", "leaving", "goodbye", "walk", "walks", "walking", "enter", "enters", "entering", "come", "comes", "open", "opens", "find", "finds", "greet", "greets", "greeting", "wave", "waves", "hello"} or _physical_run(tokens):
         for who in whos:
             if _moving(who):
                 return who
-        return whos[0]
-    if tokens & {"greet", "greets", "greeting", "sit", "sits", "sitting", "offer", "offers", "seat", "seated"}:
+        if tokens & {"find", "finds"} and seated_who:
+            return seated_who
+        return _actor(whos)
+    if "get up" in low or tokens & {"offer", "offers", "seat", "seated", "sit", "sits", "sitting"}:
+        if seated_who and seated_who in whos:
+            return seated_who
         for who in whos:
             if _seated(who):
                 return who
-        return whos[1] if len(whos) > 1 else whos[0]
-    return whos[0]
+        return _actor(whos)
+    return _actor(whos)
 
 
 def _match_action(clause: str, actions: list) -> str:
@@ -115,8 +172,15 @@ def _paint(rows: list) -> None:
         count += 1
 
 
+def _character_motion(move: str) -> bool:
+    low = (move or "").lower()
+    if any(word in low for word in ("ease", "apart", "card", "word", "sides", "wind")):
+        return False
+    return bool(low)
+
+
 def _apply_motion(rows: list, motion: str) -> None:
-    moves = _move_parts(motion)
+    moves = [move for move in _move_parts(motion) if _character_motion(move)]
     if not moves or not rows:
         return
     if len(moves) == len(rows):
@@ -296,6 +360,7 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
         shown = bool(scene.get("show")) and str(scene.get("kind") or "") != "speaker"
         own = people_in_line(text)
         own_living = [person for person in own if _living(person)]
+        own_roles = [person for person in own if person in _ROLE_NAMES]
         own_objects = [person for person in own if person not in _ROLE_NAMES and person not in own_living]
         continues = bool(previous) and (
             (carry_text.rstrip().endswith(",") and previous_text == carry_text)
@@ -315,14 +380,14 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
                 carry_text = text
             continue
         if own_living and not continues:
-            roles = own_living + own_objects
+            roles = own_living + own_roles + own_objects
         elif continues and previous:
             roles = list(previous)
-            for person in own_living + own_objects:
+            for person in own_living + own_roles + own_objects:
                 if person not in roles:
                     roles.append(person)
         elif own_living:
-            roles = own_living + own_objects
+            roles = own_living + own_roles + own_objects
         elif own:
             roles = list(own)
             if previous and not own_living:
@@ -397,33 +462,51 @@ def scene_rows(characters: str, action: str, motion: str, spoken: str) -> list:
     actions = _parts(action)
     clauses = [part for part in _parts(spoken) if _is_beat(part)]
     if not clauses:
-        clauses = list(actions)
+        clauses = [part for part in actions if _is_beat(part)]
     if not clauses and not whos:
         return []
-    if not clauses:
-        clauses = [""] * len(whos)
     if not whos:
         return []
+    seated_who = _seated_who(whos, spoken)
+    spoken_low = (spoken or "").lower()
     rows = []
+    if not clauses:
+        for who in whos[:4]:
+            sit = who == seated_who and "get up" not in spoken_low
+            rows.append({
+                "who": who,
+                "does": "Sit" if sit else "Hold",
+                "move": "Sit" if sit else "Hold",
+                "when": _clip(spoken, 80),
+                "ink": "",
+            })
+        _apply_motion(rows, motion)
+        _paint(rows)
+        return rows
     for clause in clauses:
         if len(rows) >= 4:
             break
         does = _match_action(clause, actions) if clause else (actions[len(rows)] if len(rows) < len(actions) else "")
+        who = _pick_who(clause or does, whos, seated_who)
+        move = _move_for(clause or does)
         rows.append({
-            "who": _pick_who(clause or does, whos),
+            "who": who,
             "does": _clip(does or clause or "Hold", 140),
-            "move": _move_for(clause or does),
+            "move": move,
             "when": _when(clause, does, spoken),
             "ink": "",
         })
     used = {row["who"] for row in rows}
-    for who in whos:
-        if len(rows) >= 4 or who in used:
-            continue
+    unused = [who for who in whos if who not in used]
+    unused.sort(key=lambda who: 0 if not _place(who) else 2 if "room" in _tokens(who) else 1)
+    for who in unused:
+        if len(rows) >= 4:
+            break
+        sit = who == seated_who and "get up" not in spoken_low
         rows.append({
             "who": who,
-            "does": "Hold",
-            "move": "Hold",
+            "does": "Sit" if sit else "Hold",
+            "move": "Sit" if sit else "Hold",
             "when": rows[0]["when"] if rows else _clip(spoken, 80),
             "ink": "",
         })
