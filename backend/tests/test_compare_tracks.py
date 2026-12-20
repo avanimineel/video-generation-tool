@@ -514,6 +514,12 @@ def test_a_browser_save_keeps_the_comparison():
     kept = carry_storyline({"status": "completed"}, {"compare": {"beats": [{"text": "Hello"}]}, "storyline": {"story": "A door.", "versions": [{"id": "a"}]}})
     assert kept["compare"]["beats"][0]["text"] == "Hello"
     assert kept["storyline"]["story"] == "A door."
+    making = carry_storyline(
+        {"compare": {"making": 0, "beats": [{"text": "Old", "online": {"note": "The graphic did not come back."}}]}},
+        {"compare": {"making": 2, "beats": [{"text": "New", "online": {"media_url": "/picture.jpg"}}]}},
+    )
+    assert making["compare"]["making"] == 2
+    assert making["compare"]["beats"][0]["online"]["media_url"] == "/picture.jpg"
 
 
 def test_a_retry_drops_the_previous_story_pictures():

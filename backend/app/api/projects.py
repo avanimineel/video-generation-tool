@@ -107,6 +107,8 @@ async def save_project(project_id: str, state: ProjectState):
     if not latest:raise HTTPException(404, 'Project not found')
     from app.services.shortform_pipeline import carry_storyline
     state.ai_ingestion = carry_storyline(dict(state.ai_ingestion or {}), latest.ai_ingestion or {})
+    if ((latest.ai_ingestion or {}).get("compare") or {}).get("making"):
+        state.graphics = latest.graphics
     project_manager.save_project(state)
     from app.services.overlay_styles import save_creator_preset
     save_creator_preset(state)
@@ -127,6 +129,9 @@ async def autosave_project(project_id: str, state: ProjectState):
         raise HTTPException(status_code=409,detail='A newer project version is saved. Reload it before editing.')
     from app.services.shortform_pipeline import carry_storyline
     state.ai_ingestion = carry_storyline(dict(state.ai_ingestion or {}), latest.ai_ingestion or {})
+    making = ((latest.ai_ingestion or {}).get("compare") or {}).get("making")
+    if making:
+        state.graphics = latest.graphics
     from starlette.concurrency import run_in_threadpool
     from app.services.subject_layers import prepare_subject_layers
     await run_in_threadpool(prepare_subject_layers,state,state.graphics)

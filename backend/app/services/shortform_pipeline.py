@@ -665,6 +665,8 @@ def carry_storyline(fresh: dict, previous) -> dict:
     previous_compare = previous.get("compare") if isinstance(previous, dict) else None
     if previous_compare and not fresh.get("compare"):
         fresh["compare"] = previous_compare
+    if isinstance(previous_compare, dict) and previous_compare.get("making"):
+        fresh["compare"] = previous_compare
     return fresh
 
 
