@@ -482,7 +482,7 @@ def test_a_missed_move_animates_the_paper_still(monkeypatch, tmp_path):
         made["move_model"] = ""
         return made
 
-    def paper_move(still_path, output_path, seconds=3.2):
+    def paper_move(still_path, output_path, seconds=3.2, rows=None):
         from pathlib import Path
 
         output = Path(output_path)
@@ -503,6 +503,9 @@ def test_a_missed_move_animates_the_paper_still(monkeypatch, tmp_path):
     assert online["move_model"] == "paper"
     assert online["move_url"].endswith("compare_0.mp4")
     assert "walk" in (online.get("animation") or "")
+    assert len(online.get("animation_prompt") or "") > len(online.get("prompt") or "")
+    assert "Who, Does, Move, and When" in (online.get("animation_prompt") or "")
+    assert "On this line." in (online.get("animation_prompt") or "")
 
 
 def test_the_review_brief_names_the_action_on_the_line():
@@ -641,3 +644,32 @@ def test_a_short_line_does_not_drop_the_next_scene(monkeypatch, tmp_path):
     placed = [item for item in state.graphics if item.template_id == "look_effect"]
     assert len(placed) == 2
     assert placed[0].end <= placed[1].start + 0.001
+
+
+def test_daughters_use_the_girls_reference_picture(tmp_path):
+    from app.services.compare_tracks import _picture_context
+
+    anchor = tmp_path / "girls.jpg"
+    anchor.write_bytes(b"girls-anchor")
+    document = {
+        "story_online": "Parents teach the girls already at three and four.",
+        "cast": ["girls"],
+        "cast_map": {"daughter": "girls", "daughters": "girls", "girls": "girls"},
+        "cast_bible": [{
+            "name": "girls",
+            "visualDescription": "girls: two small children about three and four. Age: three and four.",
+            "anchorImagePath": str(anchor),
+        }],
+        "beats": [{"text": "So every night our daughters include someone", "before": "", "after": ""}],
+    }
+    online = {
+        "subject": "daughters",
+        "action": "Hold",
+        "rows": [{"who": "daughters", "does": "Hold", "move": "Hold", "when": "our daughters", "ink": "mustard"}],
+    }
+    context = _picture_context(document, document["beats"][0], online)
+    assert online["rows"][0]["who"] == "girls"
+    assert online["subject"] == "girls"
+    assert str(anchor) in context["anchors"]
+    assert "three and four" in context["bible"]
+    assert "girls" in (online.get("animation_prompt") or "")

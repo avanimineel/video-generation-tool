@@ -213,7 +213,7 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
         }
         if (graphic.template_id === 'authored_title') return null;
         if (graphic.template_id === 'look_effect') {
-          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} media={String(graphic.parameters.media_url || graphic.media_url || '')} move={String(graphic.parameters.move_url || '')} clip={String(graphic.parameters.clip_url || '')} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} />;
+          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} media={String(graphic.parameters.media_url || graphic.media_url || '')} move={String(graphic.parameters.move_url || '')} clip={String(graphic.parameters.clip_url || '')} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} overlayTop={Number(graphic.parameters.overlay_top ?? 0.04)} overlayHeight={Number(graphic.parameters.overlay_height ?? 0.22)} overlayWidth={Number(graphic.parameters.overlay_width ?? 0.88)} />;
         }
 
         // Same camera maths as the export (burnin_renderer.camera_pose): scale, shift (fraction of frame), rotation.
@@ -2012,7 +2012,7 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
 
         // Effective position: if during graphic/split, use dedicated override, or default to 0.90 for split-screen to keep off the speaker's face!
         const effectivePosY = paperScene
-          ? 0.20
+          ? caption.pos_y
           : activeGraphic
           ? (caption.pos_y_during_graphic ?? (isSplitActive ? 0.90 : caption.pos_y))
           : caption.pos_y;

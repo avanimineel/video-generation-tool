@@ -372,12 +372,12 @@ function Card({track}: {track: Track}) {
   const rows = order.slice(0, 4).map((who) => ({who, ink: grouped[who][0].ink, beats: grouped[who]}));
   const room = `${track.subject || ''} ${rows.map((row) => row.who).join(' ')}`.toLowerCase().includes('room');
   return (
-    <AbsoluteFill style={{...pose, justifyContent: 'center', alignItems: 'center'}}>
+    <AbsoluteFill style={{...pose, justifyContent: 'flex-start', alignItems: 'center'}}>
       <div
         style={{
-          width: '72%',
-          height: '42%',
-          marginTop: '-8%',
+          width: '88%',
+          height: '22%',
+          marginTop: '4%',
           background: '#f4efe4',
           border: stream ? '8px solid #111' : '1px solid #d6d3d1',
           boxShadow: '0 18px 40px rgba(0,0,0,0.18)',

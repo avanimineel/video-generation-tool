@@ -23,6 +23,7 @@ interface Reading {
   motion_card?: { enter?: string; during?: string; scale?: number[]; model?: string };
   look?: string;
   prompt?: string;
+  animation_prompt?: string;
   rows?: SceneRow[];
   animation?: string;
 }
@@ -167,7 +168,7 @@ function animationLine(online: Reading, saved?: SceneRow[]) {
   const unchanged = samePeople(people, saved);
   const sent = Boolean(online.prompt || online.move_url);
   const card = unchanged && online.motion_card?.enter ? online.motion_card : undefined;
-  const text = animationBrief(people, card);
+  const text = (unchanged && online.animation_prompt) || animationBrief(people, card);
   if (!text) return null;
   const label = unchanged && sent ? 'Sent for the animation. ' : 'Will send for the animation. ';
   return (
