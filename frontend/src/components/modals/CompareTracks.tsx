@@ -24,6 +24,8 @@ interface Reading {
   look?: string;
   prompt?: string;
   animation_prompt?: string;
+  prompt_edited?: boolean;
+  animation_prompt_edited?: boolean;
   rows?: SceneRow[];
   animation?: string;
 }
@@ -201,6 +203,8 @@ export function CompareTracks({
   const [confirmMerge, setConfirmMerge] = useState<number | null>(null);
   const [dividing, setDividing] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [editingPrompt, setEditingPrompt] = useState<{ index: number; kind: 'look' | 'move' } | null>(null);
+  const [promptDraft, setPromptDraft] = useState('');
   const [sceneSaved, setSceneSaved] = useState<number | null>(null);
   const beatsRef = useRef<StoryBeat[]>([]);
   const sceneTimer = useRef<number | null>(null);
@@ -245,6 +249,7 @@ export function CompareTracks({
     setConfirmRetry(false);
     setConfirmMerge(null);
     setDividing(null);
+    setEditingPrompt(null);
   }
 
   const marked = beats.some((beat) => beat.choice?.story || beat.choice?.picture || beat.choice?.move);
@@ -478,6 +483,32 @@ export function CompareTracks({
       setNote(error instanceof Error ? error.message : 'The pictures are still being made.');
     } finally {
       watching.current = false;
+    }
+  }
+
+  function animationText(online: Reading, saved?: SceneRow[]) {
+    const people = online.rows || [];
+    if (!people.length) return '';
+    const unchanged = samePeople(people, saved);
+    const card = unchanged && online.motion_card?.enter ? online.motion_card : undefined;
+    return (unchanged && online.animation_prompt) || animationBrief(people, card) || '';
+  }
+
+  async function savePrompt(index: number, online: Reading, saved?: SceneRow[]) {
+    if (!editingPrompt || editingPrompt.index !== index) return;
+    setWorking(`prompt-${index}`);
+    setNote('');
+    try {
+      const look = editingPrompt.kind === 'look' ? promptDraft : (online.prompt || '');
+      const move = editingPrompt.kind === 'move' ? promptDraft : animationText(online, saved);
+      const result = await api.compareTracks(project.id, { action: 'prompts', index, prompt: look, animation_prompt: move });
+      onSaved(result.project);
+      setEditingPrompt(null);
+      setNote(editingPrompt.kind === 'look' ? 'The look prompt is saved on this scene. Make the picture and the animation to use it.' : 'The animation prompt is saved on this scene. Make the picture and the animation to use it.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'This prompt could not be saved.');
+    } finally {
+      setWorking('');
     }
   }
 
@@ -719,8 +750,48 @@ export function CompareTracks({
                     )}
                   </div>
                   {online.note && !drawingPicture && !drawingMove && <p className="text-xs text-neutral-700">{online.note}</p>}
-                  {online.prompt && <p className="text-[11px] text-neutral-600 select-text"><span className="font-semibold">Sent for this look. </span>{online.prompt}</p>}
-                  {animationLine(online, beat.online?.rows)}
+                  {online.prompt && (
+                    editingPrompt?.index === beat.index && editingPrompt.kind === 'look' ? (
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-semibold text-neutral-700">
+                          Sent for this look
+                          <textarea value={promptDraft} onChange={(event) => setPromptDraft(event.target.value)} rows={8} className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900" />
+                        </label>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={working !== '' || making > 0} onClick={() => { void savePrompt(beat.index, online, beat.online?.rows); }} className="rounded-md bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-50">
+                            {working === `prompt-${beat.index}` ? 'Saving…' : 'Save prompt'}
+                          </button>
+                          <button type="button" onClick={() => setEditingPrompt(null)} className="rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">Cancel</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <p className="text-[11px] text-neutral-600 select-text"><span className="font-semibold">Sent for this look. </span>{online.prompt}</p>
+                        <button type="button" disabled={working !== '' || making > 0} onClick={() => { setEditingPrompt({ index: beat.index, kind: 'look' }); setPromptDraft(online.prompt || ''); }} className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40">Edit</button>
+                      </div>
+                    )
+                  )}
+                  {animationText(online, beat.online?.rows) && (
+                    editingPrompt?.index === beat.index && editingPrompt.kind === 'move' ? (
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-semibold text-neutral-700">
+                          Sent for the animation
+                          <textarea value={promptDraft} onChange={(event) => setPromptDraft(event.target.value)} rows={8} className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-xs font-normal text-neutral-900" />
+                        </label>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={working !== '' || making > 0} onClick={() => { void savePrompt(beat.index, online, beat.online?.rows); }} className="rounded-md bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-50">
+                            {working === `prompt-${beat.index}` ? 'Saving…' : 'Save prompt'}
+                          </button>
+                          <button type="button" onClick={() => setEditingPrompt(null)} className="rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">Cancel</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {animationLine(online, beat.online?.rows)}
+                        <button type="button" disabled={working !== '' || making > 0} onClick={() => { setEditingPrompt({ index: beat.index, kind: 'move' }); setPromptDraft(animationText(online, beat.online?.rows)); }} className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40">Edit</button>
+                      </div>
+                    )
+                  )}
                   <details className="rounded-md border border-neutral-200 bg-white px-2 py-1.5">
                     <summary className="cursor-pointer text-[11px] font-semibold text-neutral-600">Sources</summary>
                     <div className="mt-2 space-y-2">

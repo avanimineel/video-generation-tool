@@ -338,3 +338,6 @@ def test_each_look_prompt_keeps_the_story_and_changes_only_the_drawing():
     move = move_prompt("guest", "wave", {**context, "look": "flat_vector"})
     assert flat in move
     assert "Who, Does, Move, and When" in move
+    edited = move_prompt("guest", "wave", {**context, "look": "flat_vector", "prompt": "Edited still of the guest."})
+    assert edited.startswith("Edited still of the guest.")
+    assert "Who, Does, Move, and When" in edited

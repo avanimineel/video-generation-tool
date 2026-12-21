@@ -532,6 +532,34 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
     return document
 
 
+def save_prompts(state, index: int, prompt: str = "", animation_prompt: str = "") -> dict:
+    """Keep the still prompt and the animation prompt the editor wrote for this scene."""
+    document = _document(state)
+    if document.get("making"):
+        raise ValueError("Pictures for this story are still being made.")
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That scene is not on this story.")
+    online = dict(beat.get("online") or {})
+    look = " ".join(str(prompt or "").split())
+    move = " ".join(str(animation_prompt or "").split())
+    if not look and not move:
+        raise ValueError("Write the look prompt or the animation prompt.")
+    if look:
+        online["prompt"] = look
+        online["prompt_edited"] = True
+    if move:
+        online["animation_prompt"] = move
+        online["animation_prompt_edited"] = True
+    kept_look = " ".join(str(online.get("prompt") or "").split())
+    kept_move = " ".join(str(online.get("animation_prompt") or "").split())
+    if kept_look and kept_move and len(kept_move) < len(kept_look):
+        raise ValueError("The animation prompt needs at least the same detail as the look prompt.")
+    beat["online"] = online
+    _remember(state, document)
+    return document
+
+
 def _beat_position(beats: list, index: int) -> int | None:
     for position, beat in enumerate(beats or []):
         try:
@@ -1046,6 +1074,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     online["look"] = look
     picture_context = _picture_context(document, beat, online)
     picture_context["look"] = look
+    if online.get("prompt_edited") and online.get("prompt"):
+        picture_context["prompt"] = online.get("prompt")
     _keep_edited_line(state, index, online)
     if not look:
         online["note"] = "Choose a look for this video, then make the picture."
@@ -1073,7 +1103,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     made = None
     if look_source(look) == "stock":
-        online["prompt"] = look_prompt(online.get("subject") or online.get("words") or "", online.get("action") or "", picture_context)
+        if not (online.get("prompt_edited") and online.get("prompt")):
+            online["prompt"] = look_prompt(online.get("subject") or online.get("words") or "", online.get("action") or "", picture_context)
         found = find_online_scene(
             project_id,
             scene_queries(online, beat.get("text") or ""),
@@ -1104,7 +1135,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             include_move=False,
             seed=index + 1,
         )
-    if made and made.get("prompt"):
+    if made and made.get("prompt") and not online.get("prompt_edited"):
         online["prompt"] = made.get("prompt")
     if made and made.get("still") and picture_has_letters(made.get("still")):
         made = {**(made or {}), "still": "", "model": ""}
@@ -1183,7 +1214,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["move_url"] = move_url
             online["still_model"] = made.get("model") or ""
             online["move_model"] = made.get("move_model") or ""
-            online["prompt"] = made.get("prompt") or ""
+            if not online.get("prompt_edited"):
+                online["prompt"] = made.get("prompt") or ""
             online["note"] = ""
     beat["online"] = online
     _remember(state, document)
@@ -1271,7 +1303,10 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "anchors": anchors,
     }
     context["look"] = str(online.get("look") or document.get("look") or "")
-    online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
+    if online.get("prompt_edited") and online.get("prompt"):
+        context["prompt"] = online.get("prompt")
+    if not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
+        online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
     return context
 
 
@@ -1445,7 +1480,7 @@ def make_move(state, index: int) -> dict:
         else:
             context = _picture_context(document, beat, online)
             context["look"] = look
-            prompt = move_prompt(online.get("subject") or "", online.get("action") or "", context)
+            prompt = online.get("animation_prompt") if online.get("animation_prompt_edited") and online.get("animation_prompt") else move_prompt(online.get("subject") or "", online.get("action") or "", context)
             online["animation_prompt"] = prompt
             rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
             if not rendered.get("path"):

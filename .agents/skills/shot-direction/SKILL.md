@@ -27,7 +27,7 @@ On Story, Merge with next joins this scene with the following scene, and Divide 
 
 ## Still prompt and animation prompt
 
-**Sent for this look** is the still prompt. **Sent for the animation** is the move prompt for that same line.
+**Sent for this look** is the still prompt. **Sent for the animation** is the move prompt for that same line. On Story, Edit opens that prompt. Save prompt keeps the editor's text on the scene. The next Make the picture and the animation uses that saved text.
 
 The animation prompt carries at least the same story, before, spoken, after, mapped cast, bible look, subject, action, and **On this line** detail as the still. It then tells the video model to keep those characters and to perform every Who, Does, Move, and When. A move brief that is only the four row fields is shorter than the look and is not sent as the animation.
 
