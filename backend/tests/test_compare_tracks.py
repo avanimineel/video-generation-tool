@@ -443,7 +443,7 @@ def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     assert state.ai_ingestion["compare"].get("cast_bible")
 
 
-def test_a_missed_move_uses_an_online_clip(monkeypatch, tmp_path):
+def test_a_missed_move_animates_the_paper_still(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
 
@@ -453,18 +453,17 @@ def test_a_missed_move_uses_an_online_clip(monkeypatch, tmp_path):
         made["move_model"] = ""
         return made
 
-    def found(_project, queries, kind, _brief):
+    def paper_move(still_path, output_path, seconds=3.2):
         from pathlib import Path
 
-        assert kind == "video"
-        assert queries
-        clip = tmp_path / "found.mp4"
-        clip.write_bytes(b"online-clip-padding-bytes-32xxxx")
-        return {"path": str(clip), "model": "pexels", "note": "found"}
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"paper-move-from-the-still-padding")
+        return {"path": str(output), "model": "paper"}
 
     monkeypatch.setattr("app.services.look_models.generate_paper_cut", still_only)
     monkeypatch.setattr("app.services.look_models.animate", lambda *_args, **_kwargs: {"error": "The move did not come back."})
-    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", found)
+    monkeypatch.setattr("app.services.look_models.animate_paper_still", paper_move)
     from app.services.compare_tracks import build_compare, make_move, make_picture
 
     state = _state("found")
@@ -472,7 +471,7 @@ def test_a_missed_move_uses_an_online_clip(monkeypatch, tmp_path):
     make_picture(state, 0)
     moved = make_move(state, 0)
     online = moved["beats"][0]["online"]
-    assert online["move_model"] == "pexels"
+    assert online["move_model"] == "paper"
     assert online["move_url"].endswith("compare_0.mp4")
     assert "walk" in (online.get("animation") or "")
 
@@ -563,3 +562,53 @@ def test_a_letter_free_backup_still_stays_when_the_search_finds_none(monkeypatch
     assert shown["online"]["still_model"] == "flux"
     assert shown["online"]["media_path"]
     assert any(item.template_id == "look_effect" for item in state.graphics)
+
+
+def test_a_paper_still_is_kept_ahead_of_a_stock_photo(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
+    searched = []
+
+    def backup(subject, action, dest, context=None, include_move=True, seed=0):
+        made = _paper_file(subject, action, dest, context, include_move, seed)
+        made["model"] = "flux"
+        return made
+
+    def found(*_args, **_kwargs):
+        searched.append(True)
+        return {}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", backup)
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", found)
+    from app.services.compare_tracks import build_compare
+
+    state = _state("paper-ahead")
+    made = build_compare(state)
+    shown = next(beat for beat in made["beats"] if beat["online"].get("show"))
+    assert shown["online"]["still_model"] == "flux"
+    assert searched == []
+
+
+def test_a_short_line_does_not_drop_the_next_scene(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    from app.services.compare_tracks import place_made_scenes
+
+    first = tmp_path / "one.jpg"
+    second = tmp_path / "two.jpg"
+    first.write_bytes(b"one")
+    second.write_bytes(b"two")
+    state = _state("short-line")
+    state.graphics = []
+    state.ai_ingestion = {
+        "compare": {
+            "beats": [
+                {"index": 0, "start": 1.0, "end": 1.4, "text": "Hello there", "online": {"show": True, "media_path": str(first), "subject": "door"}},
+                {"index": 1, "start": 1.5, "end": 4.0, "text": "Open the door", "online": {"show": True, "media_path": str(second), "subject": "door"}},
+            ]
+        }
+    }
+    assert place_made_scenes(state) == 2
+    placed = [item for item in state.graphics if item.template_id == "look_effect"]
+    assert len(placed) == 2
+    assert placed[0].end <= placed[1].start + 0.001

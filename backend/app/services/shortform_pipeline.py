@@ -777,6 +777,9 @@ def place_storyline(graphics, document: dict, state=None):
         end = min(float(beat.get("end") or start), start + 3.2)
         if end - start < 0.8:
             end = start + 1.2
+        later = next((float(row.get("start") or 0) for row in (document.get("beats") or []) if float(row.get("start") or 0) > float(beat.get("start") or 0) and row.get("kind") != "speaker" and row.get("show") is not False), None)
+        if later is not None:
+            end = min(end, later)
         if start >= float(beat.get("end") or end) - 0.2:
             continue
         if _hits(start, end, spans):

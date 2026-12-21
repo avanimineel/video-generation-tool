@@ -2,7 +2,7 @@
 
 Story asks Gemini for the whole talk. Caption asks Qwen about one line. The picture is a still
 from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The animation is a
-move from Veo, then Krea. A missed still or move searches online for a matching picture or clip.
+move from Veo, then Krea, then a paper move drawn from the still. A stock photo is used only when no paper still came back.
 """
 from __future__ import annotations
 
@@ -552,6 +552,34 @@ def animate(prompt: str, still_path, output_path: Path) -> dict:
     if krea.get("path"):
         return krea
     return {"error": " ".join(part for part in (made.get("error"), krea.get("error")) if part)}
+
+
+def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2) -> dict:
+    """Move the paper still itself. The overlay keeps the paper-cut picture."""
+    if _under_test():
+        return {"error": "The paper move is not drawn during a test."}
+    import subprocess
+
+    still = Path(still_path) if still_path else None
+    output_path = Path(output_path)
+    if not still or not still.is_file():
+        return {"error": "The paper still is not on disk, so this line keeps the graphic."}
+    span = max(1.2, min(float(seconds or 3.2), 4.0))
+    frames = max(36, int(round(span * 30)))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        "ffmpeg", "-y", "-loop", "1", "-i", str(still),
+        "-vf",
+        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,format=yuv420p",
+        "-frames:v", str(frames), "-an", str(output_path),
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except Exception:
+        return {"error": "The paper move took too long, so this line keeps the graphic."}
+    if completed.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 1000:
+        return {"error": "The paper move did not write, so this line keeps the graphic."}
+    return {"path": str(output_path), "model": "paper"}
 
 
 def _flux_wait(response) -> float:

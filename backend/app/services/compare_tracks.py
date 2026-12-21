@@ -849,7 +849,9 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if made and made.get("still") and picture_has_letters(made.get("still")):
         made = {**(made or {}), "still": "", "model": ""}
     backup = made if made and made.get("still") and made.get("model") == "flux" else None
-    if not made or not made.get("still") or made.get("model") == "flux":
+    if backup and backup.get("still") and not picture_has_letters(backup.get("still")):
+        made = backup
+    elif not made or not made.get("still"):
         found = find_online_scene(
             project_id,
             scene_queries(online, beat.get("text") or ""),
@@ -871,8 +873,6 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 "prompt": (made or {}).get("prompt") or "",
                 "note": found.get("note") or "",
             }
-        elif backup and backup.get("still") and not picture_has_letters(backup.get("still")):
-            made = backup
         elif made and made.get("model") == "flux":
             made = {**(made or {}), "still": "", "model": ""}
     if not made or not made.get("still"):
@@ -1131,7 +1131,7 @@ def _motion_card(document: dict, beat: dict, online: dict, story: str) -> dict:
 
 
 def make_move(state, index: int) -> dict:
-    """Animate this line from its brief. The video model goes first, then an online clip."""
+    """Animate this line from its brief. The video model goes first, then a paper move of the still."""
     document = _document(state)
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
     if beat is None:
@@ -1169,21 +1169,17 @@ def make_move(state, index: int) -> dict:
         prompt = _joined(prompt, "Animate this scene. Each named character performs the action on this line.")
         rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
         if not rendered.get("path"):
-            found = find_online_scene(
-                project_id,
-                scene_queries(online, beat.get("text") or ""),
-                "video",
-                scene_review_brief(online, beat.get("text") or ""),
-            )
-            if found.get("path"):
-                from pathlib import Path
+            from app.services.look_models import animate_paper_still
 
-                dest.mkdir(parents=True, exist_ok=True)
-                clip = dest / "move.mp4"
-                clip.write_bytes(Path(found["path"]).read_bytes())
-                rendered = {"path": str(clip), "model": found.get("model") or "online", "note": found.get("note") or ""}
+            paper = animate_paper_still(
+                online.get("media_path"),
+                dest / "move.mp4",
+                float(beat.get("end") or 0) - float(beat.get("start") or 0),
+            )
+            if paper.get("path"):
+                rendered = paper
             else:
-                rendered = {"error": rendered.get("error") or "The move did not come back, and no online clip was found."}
+                rendered = {"error": paper.get("error") or rendered.get("error") or "The move did not come back."}
     if rendered.get("path"):
         if online.get("media_path"):
             _still = {"still": online["media_path"], "move": rendered["path"]}
@@ -1312,7 +1308,8 @@ def _place_ready(state, ready: list, document: dict):
     spans = _occupied(kept)
     placed = []
     by_text = {row.get("text"): row for row in document.get("beats") or []}
-    for beat in ready:
+    next_starts = [float(row.get("start") or 0) for row in ready]
+    for index, beat in enumerate(ready):
         if not beat.get("show") or not beat.get("media_path"):
             continue
         source = by_text.get(beat.get("text")) or {}
@@ -1320,8 +1317,15 @@ def _place_ready(state, ready: list, document: dict):
         end = min(float(beat.get("end") or start), start + 3.2)
         if end - start < 0.8:
             end = start + 1.2
-        if _hits(start, end, spans):
+        later = next((stamp for stamp in next_starts[index + 1:] if stamp > start), None)
+        if later is not None:
+            end = min(end, later)
+        if end - start < 0.35:
             continue
+        if _hits(start, end, spans):
+            start = max([start] + [stop for begin, stop in spans if begin < end and stop > start])
+            if end - start < 0.35:
+                continue
         online = source.get("online") or {}
         graphic = _graphic(
             f"compare_{int(beat.get('index') or len(placed))}_{int(start * 100)}",
