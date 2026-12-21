@@ -235,6 +235,17 @@ _OBJECTS = (
 _ALIASES = {"parenting": "parent"}
 _LIVING = set(_NAMED_PEOPLE) | set(_ANIMALS) | set(_PLANTS) | set(_ALIASES.values())
 _ROLE_NAMES = {"person walking in", "everyone", "everyone in the room", "person seated", "you"}
+_SAME_CAST = (
+    frozenset({"girl", "girls", "daughter", "daughters", "toddler", "toddlers", "child", "children", "kid", "kids"}),
+    frozenset({"boy", "boys", "son", "sons"}),
+)
+_AGE_WORDS = {
+    "one": "one", "two": "two", "three": "three", "four": "four", "five": "five",
+    "six": "six", "seven": "seven", "eight": "eight", "nine": "nine", "ten": "ten",
+    "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
+    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+}
+_AGE_TOKEN = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})"
 
 
 def _living(name: str) -> bool:
@@ -295,8 +306,8 @@ def story_people(story: str) -> list:
     return people
 
 
-def story_cast(story: str, scenes: list) -> list:
-    """The people of this story: named in the story, then named on the lines."""
+def _raw_cast(story: str, scenes: list) -> list:
+    """Every name the story and the lines used, before names that mean the same people are joined."""
     names = []
     for person in story_people(story):
         if person not in _ROLE_NAMES and person not in names:
@@ -308,32 +319,113 @@ def story_cast(story: str, scenes: list) -> list:
     return names
 
 
-def _look_for(name: str, planned: list) -> str:
+def cast_aliases(story: str, scenes: list, names: list | None = None) -> dict:
+    """Names that mean the same people in this story share one canonical name."""
+    names = list(names if names is not None else _raw_cast(story, scenes))
+    mapping = {}
+    story_order = [person for person in story_people(story) if person not in _ROLE_NAMES]
+    for group in _SAME_CAST:
+        present = [name for name in names if name in group]
+        if not present:
+            continue
+        ordered = [name for name in story_order if name in group]
+        canonical = ordered[0] if ordered else present[0]
+        for name in group:
+            mapping[name] = canonical
+    return mapping
+
+
+def map_cast_name(name: str, mapping: dict | None) -> str:
+    """A later name such as daughters becomes the story name that already has the look."""
+    plain = " ".join(str(name or "").split())
+    if not plain:
+        return ""
+    mapped = (mapping or {}).get(plain.lower())
+    return mapped or plain
+
+
+def map_rows(rows: list, mapping: dict | None) -> list:
+    """Each On this line row uses the mapped story name."""
+    mapped = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        item["who"] = map_cast_name(item.get("who") or "", mapping) or item.get("who") or "Person"
+        mapped.append(item)
+    return mapped
+
+
+def age_phrase(story: str, scenes: list | None = None) -> str:
+    """The age the story gave the children, kept for every later name of those children."""
+    text = " ".join(
+        [str(story or "")]
+        + [str((scene or {}).get("text") or "") for scene in (scenes or [])]
+    ).lower()
+    pair = re.search(rf"\b({_AGE_TOKEN})\s*(?:and|to|-)\s*({_AGE_TOKEN})\b", text)
+    if pair:
+        first = _AGE_WORDS.get(pair.group(1), pair.group(1))
+        second = _AGE_WORDS.get(pair.group(2), pair.group(2))
+        return f"{first} and {second}"
+    single = re.search(rf"\b(?:aged|age|at)\s+({_AGE_TOKEN})\b", text)
+    if single:
+        return _AGE_WORDS.get(single.group(1), single.group(1))
+    return ""
+
+
+def story_cast(story: str, scenes: list) -> list:
+    """The people of this story: named in the story, then named on the lines, with shared names joined."""
+    names = _raw_cast(story, scenes)
+    mapping = cast_aliases(story, scenes, names)
+    canonical = []
+    for person in names:
+        mapped = map_cast_name(person, mapping)
+        if mapped and mapped not in canonical:
+            canonical.append(mapped)
+    return canonical
+
+
+def _look_for(name: str, planned: list, mapping: dict | None = None, ages: str = "") -> str:
     """A drawn look stays only when it names this character and adds no new person."""
     wanted = " ".join(str(name or "").split()).lower()
+    aliases = {wanted}
+    for alias, canonical in (mapping or {}).items():
+        if canonical == wanted or alias == wanted:
+            aliases.add(alias)
+            aliases.add(canonical)
+    look = ""
     for item in planned or []:
         if not isinstance(item, dict):
             continue
         named = " ".join(str(item.get("name") or item.get("characterId") or "").split()).lower()
-        if named != wanted:
+        if named not in aliases and map_cast_name(named, mapping).lower() not in aliases:
             continue
-        look = " ".join(str(item.get("look") or item.get("visualDescription") or "").split())[:180]
-        if look and wanted in look.lower():
-            return look
-        if look:
-            return f"{name}: {look}"
-    kind = "person" if _living(name) else "thing"
-    return f"{name}: the same {kind} in every scene of this story, drawn so it can be recognized again."
+        found = " ".join(str(item.get("look") or item.get("visualDescription") or "").split())[:180]
+        if found and wanted in found.lower():
+            look = found
+            break
+        if found:
+            look = f"{name}: {found}"
+            break
+    if not look:
+        kind = "person" if _living(name) else "thing"
+        look = f"{name}: the same {kind} in every scene of this story, drawn so it can be recognized again."
+    if ages and any(alias in _SAME_CAST[0] or alias in _SAME_CAST[1] for alias in aliases):
+        if ages not in look.lower():
+            look = f"{look} Age: {ages}."
+    return look
 
 
 def character_bible(story: str, scenes: list, planned: list | None = None) -> list:
     """One drawn look per story character. Later scenes reuse that same look."""
+    mapping = cast_aliases(story, scenes)
+    ages = age_phrase(story, scenes)
     bible = []
     for index, name in enumerate(story_cast(story, scenes)[:8]):
         bible.append({
             "characterId": f"cast_{index}_{name.replace(' ', '_')}",
             "name": name,
-            "visualDescription": _look_for(name, planned or []),
+            "visualDescription": _look_for(name, planned or [], mapping, ages),
             "anchorImagePath": "",
             "anchorImageUrl": "",
         })
@@ -407,6 +499,7 @@ def _story_name(role: str, story: str, named: list) -> str:
 def follow_story(story: str, scenes: list, name: str = "characters") -> list:
     """Each shown line uses the story characters who act on that line. Abstract words are not characters."""
     named = story_cast(story, scenes)
+    mapping = cast_aliases(story, scenes)
     previous = []
     previous_text = ""
     carry_text = ""
@@ -428,7 +521,7 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
                 scene["rows"] = []
             kept = []
             for person in own_living or own:
-                mapped = _story_name(person, story, named)
+                mapped = map_cast_name(_story_name(person, story, named), mapping)
                 if mapped and mapped not in kept and mapped not in _ROLE_NAMES:
                     kept.append(mapped)
             if kept:
@@ -460,6 +553,7 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
             person = _story_name(role, story, named)
             if person in _ROLE_NAMES:
                 person = _story_name(person, story, named)
+            person = map_cast_name(person, mapping)
             if person and person not in chosen and (person == "you" or person not in _ROLE_NAMES):
                 chosen.append(person)
         if not chosen and named:
@@ -483,7 +577,7 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
                 previous_text = text
                 carry_text = ""
             continue
-        rows = scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", text)
+        rows = map_rows(scene_rows(scene.get(name) or "", scene.get("action") or "", scene.get("motion") or "", text), mapping)
         for row in rows:
             who = row.get("who") or ""
             if who and who not in inks:

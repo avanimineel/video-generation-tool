@@ -168,6 +168,22 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     return " ".join(parts)
 
 
+def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """The animation prompt carries the same scene as the still, then every On this line row."""
+    context = context or {}
+    still = paper_prompt(subject, action, context)
+    on_line = " ".join(str(context.get("on_line") or "").split())
+    parts = [
+        still,
+        "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible.",
+    ]
+    if on_line:
+        parts.append(f"On this line. {on_line}")
+        parts.append("Each named character performs that Who, Does, Move, and When. Do not replace those actions with a generic zoom.")
+    parts.append("The animation uses the same story, mapped cast, and line detail as the still.")
+    return " ".join(parts)
+
+
 def assignment(look: str, finish: str, plan: str) -> dict:
     """The models and the clip for one look and one finish."""
     from app.services.overlay_styles import finish_file
@@ -554,8 +570,29 @@ def animate(prompt: str, still_path, output_path: Path) -> dict:
     return {"error": " ".join(part for part in (made.get("error"), krea.get("error")) if part)}
 
 
-def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2) -> dict:
-    """Move the paper still itself. The overlay keeps the paper-cut picture."""
+def paper_move_filter(rows, frames: int) -> str:
+    """The paper still follows the Move on this line: walk, wave, rise, leave, or hold."""
+    text = " ".join(
+        f"{(row or {}).get('move') or ''} {(row or {}).get('does') or ''}"
+        for row in (rows or [])
+        if isinstance(row, dict)
+    ).lower()
+    frames = max(36, int(frames or 36))
+    if any(word in text for word in ("walk", "across", "enter", "slide")):
+        zoom = f"zoompan=z='1.06':x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+    elif "wave" in text or "greet" in text:
+        zoom = f"zoompan=z='1.04':x='iw/2-(iw/zoom/2)+12*sin(on/3)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+    elif any(word in text for word in ("rise", "stand", "get up")):
+        zoom = f"zoompan=z='1.06':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{frames})':d={frames}:s=1080x1920:fps=30"
+    elif any(word in text for word in ("drift", "leave", "goodbye")):
+        zoom = f"zoompan=z='1.05':x='(iw-iw/zoom)*(1-on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+    else:
+        zoom = f"zoompan=z='min(zoom+0.0012,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+    return f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,{zoom},format=yuv420p"
+
+
+def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2, rows=None) -> dict:
+    """Move the paper still itself from the On this line rows. The overlay keeps the paper-cut picture."""
     if _under_test():
         return {"error": "The paper move is not drawn during a test."}
     import subprocess
@@ -570,7 +607,7 @@ def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2) -> 
     command = [
         "ffmpeg", "-y", "-loop", "1", "-i", str(still),
         "-vf",
-        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,format=yuv420p",
+        paper_move_filter(rows, frames),
         "-frames:v", str(frames), "-an", str(output_path),
     ]
     try:

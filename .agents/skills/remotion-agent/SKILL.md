@@ -34,12 +34,12 @@ The story agent builds that file from captions:
 - `durationInFrames` is the video length at 30 fps.
 - `stylePack` is `direct_response`, `documentary`, or `explainer`. One pack for the whole video.
 - `story` is the spine. Render those strings only if they also appear in the captions.
-- `tracks[]` has `id`, `template`, `from`, `durationInFrames`, `effect`, `title`, `motion`, and `rows`. Frame math is `from = round(start * 30)`. `motion` is the card every look shares: enter, during, exit, inFrames, outFrames, scale, drift, ease. `rows` are the characters on that line: who, does, move, when, ink. Those rows are the brief for the picture model and the video model. The character bible keeps the same drawn look across scenes. Remotion draws kinetic captions. A paper-cut move comes from the video model starting at the still, or from a paper move of that still when the model misses. It does not ask a model to write a new sentence.
+- `tracks[]` has `id`, `template`, `from`, `durationInFrames`, `effect`, `title`, `motion`, and `rows`. Frame math is `from = round(start * 30)`. `motion` is the card every look shares: enter, during, exit, inFrames, outFrames, scale, drift, ease. `rows` are the characters on that line: who, does, move, when, ink. Those rows create the animation. The animation prompt carries at least the same story, mapped cast, and On this line detail as the still. The character bible keeps the same drawn look and age across scenes, including mapped names such as daughters and girls. Remotion draws kinetic captions. A paper-cut move comes from the video model starting at the still, or from a paper move of that still when the model misses. That paper move reads the same rows. It does not ask a model to write a new sentence.
 
 ## Draw rules
 
 - One React component per `template`. `look_effect` switches on `effect`.
-- Captions sit above the bottom 18 percent. Cards stay out of the top 12 percent and the bottom 18 percent.
+- Captions sit above the bottom 18 percent. A paper-cut overlay sits in the top section when that section clears the speaker's head, otherwise in the lower section above the captions. It does not cover the speaker. Other cards stay out of the top 12 percent and the bottom 18 percent.
 - Do not render the word LIVE. A streaming track is a frame and a lower bar.
 - Punch-in scale eases from 1.0 to 1.15. Paper-craft and scrapbook step at 12 fps inside the 30 fps composition.
 - Fog, rain, confetti, and light leak prefer an alpha clip. A missing licensed clip uses the procedural layer already in the preview.

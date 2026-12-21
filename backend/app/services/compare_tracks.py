@@ -146,6 +146,9 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
     cast = follow_story(story, online_rows, name="subject")
     planned = (boards or {}).get("_cast") if isinstance(boards, dict) else None
     bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned if isinstance(planned, list) else None)
+    from app.services.scene_beats import cast_aliases
+
+    mapping = cast_aliases(story, [{"text": beat.get("text") or ""} for beat in beats])
     for online in online_rows:
         online.pop("text", None)
     document = {
@@ -156,6 +159,7 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         "beats": beats,
         "cast": cast,
         "cast_bible": bible,
+        "cast_map": mapping,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
     _remember(state, document)
@@ -223,7 +227,7 @@ def make_cast_anchors(state, after=None) -> list:
     if look != "paper_cut":
         _remember(state, document)
         return bible
-    for item in bible[:6]:
+    for item in bible:
         if not isinstance(item, dict):
             continue
         saved = Path(str(item.get("anchorImagePath") or ""))
@@ -468,12 +472,16 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         if same:
             spoken = beat.get("text") or ""
             break
-    from app.services.scene_beats import animation_brief, clean_rows, scene_rows
+    from app.services.scene_beats import animation_brief, cast_aliases, clean_rows, map_rows, scene_rows
 
+    mapping = document.get("cast_map") if isinstance(document.get("cast_map"), dict) else cast_aliases(
+        document.get("story_online") or "",
+        [{"text": (beat or {}).get("text") or ""} for beat in document.get("beats") or []],
+    )
     if isinstance(fields.get("rows"), list):
-        people = clean_rows(fields.get("rows"))
+        people = map_rows(clean_rows(fields.get("rows")), mapping)
     else:
-        people = scene_rows(characters, action, motion, spoken)
+        people = map_rows(scene_rows(characters, action, motion, spoken), mapping)
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
     if isinstance(storyline, dict):
         active = str(storyline.get("active") or "")
@@ -969,31 +977,42 @@ def _same_graphic(path, current=None) -> bool:
 
 def _picture_context(document: dict, beat: dict, online: dict) -> dict:
     """The still sees the story around the line, then one row per person."""
-    from app.services.scene_beats import animation_brief, clean_rows, scene_rows
+    from app.services.scene_beats import animation_brief, bible_line, cast_aliases, clean_rows, map_cast_name, map_rows, scene_rows
+    from app.services.look_models import move_prompt
 
     spoken = beat.get("text") or ""
+    scenes = [{"text": (row or {}).get("text") or ""} for row in document.get("beats") or []]
+    mapping = document.get("cast_map") if isinstance(document.get("cast_map"), dict) else cast_aliases(document.get("story_online") or "", scenes)
     if isinstance(online.get("rows"), list):
-        people = clean_rows(online.get("rows"))
+        people = map_rows(clean_rows(online.get("rows")), mapping)
     else:
-        people = scene_rows(online.get("subject"), online.get("action"), online.get("motion"), spoken)
+        people = map_rows(scene_rows(online.get("subject"), online.get("action"), online.get("motion"), spoken), mapping)
     online["rows"] = people
+    if online.get("subject"):
+        mapped_subject = []
+        for part in str(online.get("subject") or "").replace(" and ", ",").split(","):
+            name = map_cast_name(part.strip(), mapping)
+            if name and name not in mapped_subject:
+                mapped_subject.append(name)
+        if mapped_subject:
+            online["subject"] = " and ".join(mapped_subject)
     brief = animation_brief(people)
     online["animation"] = brief
-    from app.services.scene_beats import bible_line
-
     names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict)}
     anchors = []
     looks = []
     for item in document.get("cast_bible") or []:
         if not isinstance(item, dict):
             continue
-        if str(item.get("name") or "").strip().lower() not in names:
+        bible_name = str(item.get("name") or "").strip().lower()
+        mapped_bible = map_cast_name(bible_name, mapping).lower()
+        if bible_name not in names and mapped_bible not in names:
             continue
         path = str(item.get("anchorImagePath") or "")
         if path:
             anchors.append(path)
         looks.append(item)
-    return {
+    context = {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
         "spoken": spoken,
@@ -1003,6 +1022,8 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "bible": bible_line(looks or document.get("cast_bible") or []),
         "anchors": anchors,
     }
+    online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
+    return context
 
 
 def drop_media(state, index: int, track: str, kind: str) -> dict:
@@ -1167,11 +1188,11 @@ def make_move(state, index: int) -> dict:
 
         rendered = render_line_move(state, beat, online, dest / "move.mp4")
     elif look == "paper_cut":
-        from app.services.look_models import animate, paper_prompt
+        from app.services.look_models import animate, move_prompt
 
         context = _picture_context(document, beat, online)
-        prompt = paper_prompt(online.get("subject") or "", online.get("action") or "", context)
-        prompt = _joined(prompt, "Animate this scene. Each named character performs the action on this line.")
+        prompt = move_prompt(online.get("subject") or "", online.get("action") or "", context)
+        online["animation_prompt"] = prompt
         rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
         if not rendered.get("path"):
             from app.services.look_models import animate_paper_still
@@ -1180,6 +1201,7 @@ def make_move(state, index: int) -> dict:
                 online.get("media_path"),
                 dest / "move.mp4",
                 float(beat.get("end") or 0) - float(beat.get("start") or 0),
+                rows=online.get("rows") or [],
             )
             if paper.get("path"):
                 rendered = paper
@@ -1334,6 +1356,14 @@ def _place_ready(state, ready: list, document: dict):
             if end - start < 0.35:
                 continue
         online = source.get("online") or {}
+        from app.services.overlay_styles import paper_overlay_box
+        from app.services.subject_layers import speaker_head_band
+
+        try:
+            band = speaker_head_band(state, start)
+        except Exception:
+            band = None
+        box = paper_overlay_box(band)
         graphic = _graphic(
             f"compare_{int(beat.get('index') or len(placed))}_{int(start * 100)}",
             start,
@@ -1360,6 +1390,10 @@ def _place_ready(state, ready: list, document: dict):
                 "motion_curve": "ease_out",
                 "picture_plan": "story",
                 "overlay_kind": overlay_kind(beat.get("media_path") or "", online.get("move_path") or ""),
+                "overlay_top": box["top"],
+                "overlay_height": box["height"],
+                "overlay_width": box["width"],
+                "overlay_section": box["section"],
             },
         )
         from pathlib import Path

@@ -169,8 +169,20 @@ def test_a_paper_still_keeps_its_shape_on_the_card(tmp_path):
     Image.new("RGB", (40, 80), (200, 40, 40)).save(still)
     canvas = Image.new("RGB", (100, 200), (8, 8, 8))
     paint_look_effect(canvas, "paper_purple", 1.0, {"scene_start": 0, "media_path": str(still)})
-    assert canvas.getpixel((18, 90)) == (8, 8, 8)
-    assert canvas.getpixel((50, 90))[0] > 150
+    assert canvas.getpixel((18, 30)) == (8, 8, 8)
+    assert canvas.getpixel((50, 30))[0] > 150
+    assert canvas.getpixel((50, 120)) == (8, 8, 8)
+
+
+def test_the_overlay_stays_off_the_speaker_head():
+    from app.services.overlay_styles import paper_overlay_box
+
+    top = paper_overlay_box((0.306, 0.569))
+    assert top["section"] == "top"
+    assert top["top"] + top["height"] <= 0.306
+    high = paper_overlay_box((0.16, 0.40))
+    assert high["section"] == "lower"
+    assert high["top"] >= 0.40
 
 
 def test_a_move_arrives_on_an_ease_out_and_then_holds():

@@ -21,14 +21,20 @@ Welcome to the **DaVinci Resolve AI Editing Companion** project directory.
    * Karaoke word highlights require per-word timing arrays in `captions.json`.
    * **Caption transcription (required context):** Read `.agents/skills/caption-transcription/SKILL.md` and the always-on rule `.cursor/rules/caption-transcription.mdc` before changing Whisper, translation, NLLB, Join sentences, Redo captions, or Save mapping. Hindi uses Gemini when a key exists; NLLB is the fallback. The same video reuses its saved captions. An accepted line is also stored for a later training run. Model weights are not changed inside the caption pass.
 
-4. **Resilient AI Visuals & Quota Handling**:
+4. **Shot Direction, Cast, and Overlay**:
+   * Read `.agents/skills/shot-direction/SKILL.md` and `.cursor/rules/shot-direction.mdc` before changing paper-cut stills, animation, the character bible, or overlay placement.
+   * The animation prompt carries at least the same story, mapped cast, and On this line detail as the still prompt. Who, Does, Move, and When create the animation.
+   * Names that mean the same people share one look and one age. Daughters keep the girls' drawn age when the story gave it.
+   * The overlay sits in the top section when that clears the speaker's head, otherwise in the lower section above the captions. It does not cover the speaker.
+
+5. **Resilient AI Visuals & Quota Handling**:
    * Cloud image diffusion models (`gemini-3.1-flash-image`) may encounter `429 RESOURCE_EXHAUSTED` on Free Tier keys.
    * In `google_ai.py`, always maintain the procedural graphic generator fallback (`create_procedural_graphic`) using PIL TrueType fonts. Never allow unhandled exceptions or 500 error banners to surface to the user.
 
-5. **Sandbox & Network Rules**:
+6. **Sandbox & Network Rules**:
    * When launching backend servers, unit tests, or scripts that make external network requests (Pexels, Pixabay, Google AI API, or DNS lookups), always run with `BypassSandbox: true` to avoid macOS `[Errno 8] nodename nor servname provided, or not known`.
 
-6. **FFmpeg & Export Standards**:
+7. **FFmpeg & Export Standards**:
    * Use hardware-accelerated Apple VideoToolbox (`h264_videotoolbox`) whenever available on macOS.
    * All visible timeline elements (subtitles, 50/50 vertical split B-roll, AI graphics, dynamic cards) must be properly composited into the exported MP4.
 

@@ -1475,7 +1475,7 @@ def render_caption_overlay(
     s = canvas_w / 380.0
 
     if paper_strip and paper_scene:
-        pos_y = 0.20
+        pos_y = caption.pos_y if caption.pos_y is not None else 0.82
     elif is_split_active:
         pos_y = caption.pos_y_during_graphic if caption.pos_y_during_graphic is not None else 0.90
     else:

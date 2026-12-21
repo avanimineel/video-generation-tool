@@ -2,7 +2,8 @@
 name: shot-direction
 description: >-
   One shot decision per spoken line for a short. Use before changing the story
-  spine, paper-purple scenes, look overlays, or the ease on a card.
+  spine, paper-purple scenes, look overlays, the animation brief, the character
+  bible, overlay placement, or the ease on a card.
 ---
 
 # Shot direction
@@ -22,7 +23,37 @@ Speech sets the words and the time. The story and the overlay read the same deci
 
 Paper cut sends the subject and the action to the image model, then the video model. A finish is one clip for the video. Kinetic captions keep the spoken line. The ease is the shared move: a punch settles in 12 frames, a word in 8.
 
-The scene editor keeps Characters, Action, Motion, and Words as the summary. Under them, one row per character: who, does, move, when, and a paper ink from the look. Characters are the people, animals, flowers, books, and other named things in the story. A generic role such as person walking in, and an abstract word such as five or lost, is not a character. The story also writes a character bible: one name and one drawn look per character, then one reference picture. The still prompt asks the image model to draw those named characters from that bible and the action on that line. The video model animates that still. When the selected look is paper cut, a paper still stays on the line. The search looks online for a picture, Pexels then Pixabay then Wikimedia, only when no paper still came back. If the video model misses, the paper still itself is moved. A stock clip is not the paper-cut animation. Kinetic captions keep the spoken line and do not take that paper path. Try again takes the previous story pictures off the video, then places the pictures from this story. A placed overlay is a graphic, an animation, or both. Empty rows leave the line on the speaker. The first reading, Try again, and Start with this look write those rows, make the still and the animation for every line that has a scene, and place those pictures on the video. Each scene uses the characters of that story who act on its own spoken line. The same characters continue when the next line continues them. A word from another line does not become this scene's cast. When the cloud plan does not return, the spoken lines still name those characters. A line on the speaker is left alone.
+The scene editor keeps Characters, Action, Motion, and Words as the summary. Under them, one row per character: who, does, move, when, and a paper ink from the look. Characters are the people, animals, flowers, books, and other named things in the story. A generic role such as person walking in, and an abstract word such as five or lost, is not a character. The story also writes a character bible: one name and one drawn look per character, then one reference picture. The still prompt asks the image model to draw those named characters from that bible and the action on that line. The video model animates that still. When the selected look is paper cut, a paper still stays on the line. The search looks online for a picture, Pexels then Pixabay then Wikimedia, only when no paper still came back. If the video model misses, the paper still itself is moved from the rows on that line. A stock clip is not the paper-cut animation. Kinetic captions keep the spoken line and do not take that paper path. Try again takes the previous story pictures off the video, then places the pictures from this story. A placed overlay is a graphic, an animation, or both. Empty rows leave the line on the speaker. The first reading, Try again, and Start with this look write those rows, make the still and the animation for every line that has a scene, and place those pictures on the video. Each scene uses the characters of that story who act on its own spoken line. The same characters continue when the next line continues them. A word from another line does not become this scene's cast. When the cloud plan does not return, the spoken lines still name those characters. A line on the speaker is left alone.
+
+## Still prompt and animation prompt
+
+**Sent for this look** is the still prompt. **Sent for the animation** is the move prompt for that same line.
+
+The animation prompt carries at least the same story, before, spoken, after, mapped cast, bible look, subject, action, and **On this line** detail as the still. It then tells the video model to keep those characters and to perform every Who, Does, Move, and When. A move brief that is only the four row fields is shorter than the look and is not sent as the animation.
+
+`paper_prompt` writes the still. `move_prompt` writes the animation from that same context. The compare stores `prompt` for the look and `animation_prompt` for the move.
+
+## On this line creates the animation
+
+**On this line** is one row per character: Who, Does, Move, When.
+
+Those rows create the animation. Veo and Krea read them inside `move_prompt`. Remotion reads them on the kinetic path. When the video model misses, `animate_paper_still` moves the paper still from those same Move values: walk across, wave, rise, drift out, or hold. A generic zoom that ignores the rows is not the animation.
+
+## Mapped cast
+
+Story names that mean the same people share one bible entry, one drawn look, one age, and one reference picture.
+
+Girls, girl, daughter, daughters, toddler, toddlers, child, children, kid, and kids are one cast when they appear in the same story. Boys and sons map the same way. Parent and parents stay the names the story used when the bible already drew them as different looks.
+
+When the story gives an age, that age stays on the mapped look. Girls already at three and four stay three and four when a later line says daughters.
+
+`story_cast` and `follow_story` write the mapped name onto the line. `_picture_context` matches the bible and the reference picture by that mapped name. `make_cast_anchors` draws every bible character.
+
+## Overlay placement
+
+The overlay sits in the top section of the 9:16 frame when that section clears the speaker's head. When the head sits high, the overlay moves to the lower section above the captions. It does not cover the speaker or the main characters.
+
+Preview (`LookEffect`), export (`paint_look_effect`), and Remotion (`ShortForm`) use that same top section. Captions stay on their spoken position. They do not jump onto the overlay.
 
 ## Where it is used
 
@@ -37,3 +68,7 @@ The scene editor keeps Characters, Action, Motion, and Words as the summary. Und
 - Rewrite the spoken line to make a better subject.
 - Draw a thing from a fixed prop list. A word counts when the line says it and it is not a feeling or a setup.
 - Give every line a wind-up, a travel path, and a new finish.
+- Send a shorter animation brief than the still prompt.
+- Animate a line without the Who, Does, Move, and When rows.
+- Draw daughters as a new person when the story already drew those girls at a given age.
+- Place the overlay on the speaker's face.

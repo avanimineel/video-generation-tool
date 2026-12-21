@@ -6,6 +6,25 @@ from typing import Dict, Iterable, List
 
 from app.services.project_manager import project_domain
 
+# Paper-cut overlay sits in the top section and leaves the speaker visible.
+PAPER_OVERLAY_TOP = 0.04
+PAPER_OVERLAY_HEIGHT = 0.22
+PAPER_OVERLAY_WIDTH = 0.88
+
+
+def paper_overlay_box(head_band=None) -> dict:
+    """Top section when it clears the head. A lower section when the head sits high."""
+    width = PAPER_OVERLAY_WIDTH
+    if not head_band:
+        return {"top": PAPER_OVERLAY_TOP, "height": PAPER_OVERLAY_HEIGHT, "width": width, "section": "top"}
+    head_top, head_bottom = float(head_band[0]), float(head_band[1])
+    if head_top >= 0.28:
+        height = max(0.16, min(PAPER_OVERLAY_HEIGHT, head_top - 0.08))
+        return {"top": PAPER_OVERLAY_TOP, "height": round(height, 3), "width": width, "section": "top"}
+    top = min(0.62, max(head_bottom + 0.03, 0.50))
+    height = max(0.16, 0.76 - top)
+    return {"top": round(top, 3), "height": round(height, 3), "width": width, "section": "lower"}
+
 # One reusable move. A punch or a word arrives on an ease-out, then holds.
 # Paper craft steps instead of sliding. 30 fps is the composition rate.
 MOTION_FPS = 30
@@ -751,12 +770,13 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
     width, height = image.size
     progress = _ease(elapsed)
     if parameters.get("media_path"):
-        card_w = max(8, int(width * 0.72))
-        card_h = max(8, int(height * 0.42))
+        box = paper_overlay_box()
+        card_w = max(8, int(width * float(parameters.get("overlay_width") or box["width"])))
+        card_h = max(8, int(height * float(parameters.get("overlay_height") or box["height"])))
         fitted = plate.copy()
         fitted.thumbnail((card_w, card_h), Image.Resampling.LANCZOS)
         left = (width - fitted.width) // 2
-        top = int(height * 0.28) + max(0, (card_h - fitted.height) // 2)
+        top = int(height * float(parameters.get("overlay_top") or box["top"])) + max(0, (card_h - fitted.height) // 2)
         plate = fitted
     else:
         plate = plate.resize((width, height), Image.Resampling.LANCZOS)

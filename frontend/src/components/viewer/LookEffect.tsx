@@ -9,9 +9,12 @@ interface LookEffectProps {
   media?: string;
   move?: string;
   clip?: string;
+  overlayTop?: number;
+  overlayHeight?: number;
+  overlayWidth?: number;
 }
 
-export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, media = '', move = '', clip = '' }) => {
+export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, time, start = 0, media = '', move = '', clip = '', overlayTop = 0.04, overlayHeight = 0.22, overlayWidth = 0.88 }) => {
   const [moveFailed, setMoveFailed] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const source = (!moveFailed && move) || media || clip;
@@ -23,10 +26,10 @@ export const LookEffect: React.FC<LookEffectProps> = ({ effect, width, height, t
   const box: React.CSSProperties = {
     position: 'absolute',
     inset: frame ? undefined : 0,
-    width: frame ? width * 0.72 : width,
-    height: frame ? height * 0.42 : height,
-    left: frame ? width * 0.14 : 0,
-    top: frame ? height * 0.28 : 0,
+    width: frame ? width * overlayWidth : width,
+    height: frame ? height * overlayHeight : height,
+    left: frame ? width * ((1 - overlayWidth) / 2) : 0,
+    top: frame ? height * overlayTop : 0,
     pointerEvents: 'none',
     zIndex: 16,
     overflow: 'hidden',

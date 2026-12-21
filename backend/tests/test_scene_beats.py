@@ -75,6 +75,54 @@ def test_the_still_prompt_names_each_person():
     assert "Do not write the spoken line on the picture." in prompt
 
 
+def test_the_animation_prompt_keeps_the_still_detail_and_the_rows():
+    from app.services.look_models import move_prompt, paper_prompt, paper_move_filter
+
+    context = {
+        "story": "A guest walks into a room.",
+        "spoken": "when you walk into a room, greet everyone in it",
+        "cast": "guest, room",
+        "bible": "guest: the same person in every scene of this story",
+        "on_line": "guest, slate: greet everyone in it. Move: Wave. When “greet everyone in it”.",
+    }
+    still = paper_prompt("guest", "wave", context)
+    move = move_prompt("guest", "wave", context)
+    assert len(move) > len(still)
+    assert still in move
+    assert "On this line. guest, slate:" in move
+    assert "Who, Does, Move, and When" in move
+    walked = paper_move_filter([{"move": "Walk across", "does": "walk into a room"}], 90)
+    waved = paper_move_filter([{"move": "Wave", "does": "greet everyone"}], 90)
+    held = paper_move_filter([{"move": "Hold", "does": "Hold"}], 90)
+    assert "on/90" in walked
+    assert "sin(on/3)" in waved
+    assert "min(zoom+0.0012,1.08)" in held
+
+
+def test_daughters_keep_the_girls_age_and_look():
+    from app.services.scene_beats import age_phrase, cast_aliases, character_bible, follow_story, map_cast_name, story_cast
+
+    story = "Parents teach the girls already at three and four. Later the daughters include a classmate."
+    scenes = [
+        {"show": True, "kind": "picture", "text": "we teach that to our girls already at three and four", "characters": "", "action": "", "motion": ""},
+        {"show": True, "kind": "picture", "text": "So every night our daughters include someone", "characters": "", "action": "", "motion": ""},
+    ]
+    mapping = cast_aliases(story, scenes)
+    assert map_cast_name("daughters", mapping) == "girls"
+    assert map_cast_name("daughter", mapping) == "girls"
+    assert "three and four" in age_phrase(story, scenes)
+    names = story_cast(story, scenes)
+    assert "girls" in names
+    assert "daughters" not in names
+    bible = character_bible(story, scenes, [{"name": "girls", "look": "girls: two small children about three and four"}])
+    girls = next(item for item in bible if item["name"] == "girls")
+    assert "three and four" in girls["visualDescription"]
+    follow_story(story, scenes)
+    assert "girls" in scenes[1]["characters"]
+    assert "daughters" not in scenes[1]["characters"]
+    assert scenes[1]["rows"][0]["who"] == "girls"
+
+
 def test_every_scene_keeps_the_story_people():
     from app.services.scene_beats import follow_story
     from app.services.look_models import paper_prompt
