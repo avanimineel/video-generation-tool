@@ -1,0 +1,16 @@
+---
+description: Shared details for the twelve story looks. Load on every session; deepen via skill story-looks.
+alwaysApply: true
+---
+
+# Story looks (always on)
+
+Before making a still, an animation, a cast picture, a stock review, or a look-training file, read `.agents/skills/story-looks/SKILL.md`.
+
+## Invariants
+
+- Choose look is the pipeline input. The twelve looks are paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. The story, mapped cast, and On this line rows stay the same. Only the drawing changes.
+- `look_brief` is the shared look card: drawing, palette, what to draw, what to avoid, and the move. The still prompt, the animation prompt, the cast picture, and the stock review all send that card.
+- Each picture is one scene in the selected look. A grid, a sprite sheet, or a contact sheet is not the look.
+- Paper cut is the look with reference pictures and a trained file. The other looks use the built-in card until a trained file replaces the drawing sentence. Weights are not written.
+- Kinetic captions keep the spoken line. Stock documentary finds a real picture. A generated look draws the story in its own style.

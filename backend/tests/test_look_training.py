@@ -137,6 +137,21 @@ def test_paper_cut_learns_from_the_spoken_line_when_the_model_has_no_look(monkey
     assert "seat" in prompt
 
 
+def test_a_trained_look_keeps_its_drawing_card(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    lines = ["offer your seat to the elder", "the elder walks in"]
+
+    def analyze(rows, _look):
+        return {index: _brief("elder") for index, _text in enumerate(rows)}
+
+    report = train_lines(lines, "flat_vector", analyze)
+    assert report["promoted"] is True
+    saved = (tmp_path / "look_models" / "flat_vector.json").read_text(encoding="utf-8")
+    assert "Flat vector illustration" in saved
+    assert "Look: Flat vector." in saved
+    assert "references" not in saved
+
+
 def test_an_unknown_look_is_refused():
     try:
         train_lines(["one two three", "four five six"], "not_a_look", lambda *_args: {})

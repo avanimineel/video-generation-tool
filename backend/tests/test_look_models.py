@@ -341,3 +341,23 @@ def test_each_look_prompt_keeps_the_story_and_changes_only_the_drawing():
     edited = move_prompt("guest", "wave", {**context, "look": "flat_vector", "prompt": "Edited still of the guest."})
     assert edited.startswith("Edited still of the guest.")
     assert "Who, Does, Move, and When" in edited
+
+
+def test_each_look_card_is_shared_by_the_still_and_the_move():
+    from app.services.look_models import LOOK_DETAILS, look_brief, look_prompt, move_prompt
+    from app.services.overlay_styles import LOOKS
+
+    assert [item["id"] for item in LOOKS] == list(LOOK_DETAILS)
+    flat = look_brief("flat_vector")
+    paper = look_brief("paper_cut")
+    assert "Look: Flat vector." in flat
+    assert "sprite sheet" in flat
+    assert "paper-craft photo" in flat
+    assert "Look: Paper cut." in paper
+    assert "Cream paper" in paper
+    still = look_prompt("book", "open", {"look": "flat_vector", "spoken": "this book opened my eyes"})
+    move = move_prompt("book", "open", {"look": "flat_vector", "spoken": "this book opened my eyes"})
+    assert flat in still
+    assert flat in move
+    assert "Keep the selected look for the whole move." in move
+    assert "Look: Paper cut." not in still

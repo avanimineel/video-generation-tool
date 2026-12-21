@@ -90,15 +90,148 @@ LOOK_STYLES = {
         "Soft watercolor painting with visible wash and paper grain. "
         "No letters, no numbers, no captions, no watermark."
     ),
+    "kinetic": (
+        "The spoken word moves, then holds. A number eases to 1.12x, then holds. "
+        "No generated story still."
+    ),
+}
+
+# Shared look card. The still, the animation, the cast picture, and a stock review all read this.
+LOOK_DETAILS = {
+    "paper_cut": {
+        "label": "Paper cut",
+        "source": "generate",
+        "palette": "Cream paper #F5F0E6, slate blue #3B6E9C, mustard #E5B83B, burnt orange #D97A36, ink #1E1E1E.",
+        "draw": "One cream paper scene of the named characters. Cut paper figures and objects with a soft shadow.",
+        "avoid": "No photoreal photo, no flat vector poster, no 3D clay, no sprite sheet, no contact sheet, no grid of variations.",
+        "motion": "The paper figures perform the On this line rows. The still itself is moved only when the video model misses.",
+    },
+    "flat_vector": {
+        "label": "Flat vector",
+        "source": "generate",
+        "palette": "Even flat colour, clean outlines, simple faces. No paper grain.",
+        "draw": "One flat vector scene. Clean shapes. A person has a head and a body. A book looks like a book.",
+        "avoid": "No paper texture, no paper-craft photo, no photoreal skin, no 3D shading, no sprite sheet, no contact sheet, no grid of the same object.",
+        "motion": "Keep the same flat shapes while the named characters perform the On this line rows.",
+    },
+    "kinetic": {
+        "label": "Kinetic captions",
+        "source": "type",
+        "palette": "The caption colour already on the video. The active word can highlight.",
+        "draw": "The spoken word. This look does not draw a story still.",
+        "avoid": "No generated picture, no stock photo, no paper board.",
+        "motion": "A word eases out over 8 frames, then holds. A number eases to 1.12x in 12 frames, then holds.",
+    },
+    "whiteboard": {
+        "label": "Whiteboard",
+        "source": "generate",
+        "palette": "White board, black marker line, a few colour accents.",
+        "draw": "One marker drawing of the named characters and the action on a clean white board.",
+        "avoid": "No photoreal photo, no paper cut, no filled vector poster, no sprite sheet, no contact sheet, no grid.",
+        "motion": "Keep the marker drawing while the named characters perform the On this line rows.",
+    },
+    "stock": {
+        "label": "Stock documentary",
+        "source": "stock",
+        "palette": "The real photograph or clip. No illustrated restyle.",
+        "draw": "A real photo or clip of the named characters and the action. Search Pexels, then Pixabay, then Wikimedia.",
+        "avoid": "No generated illustration, no cartoon, no paper cut, no sprite sheet.",
+        "motion": "Move the found picture from the On this line rows.",
+    },
+    "clay": {
+        "label": "3D clay",
+        "source": "generate",
+        "palette": "Soft clay colour, rounded forms, gentle studio light.",
+        "draw": "One clay scene of the named characters. Soft 3D forms, not a photograph.",
+        "avoid": "No flat vector, no paper cut, no photoreal human, no sprite sheet, no contact sheet, no grid.",
+        "motion": "Keep the same clay characters while they perform the On this line rows.",
+    },
+    "anime": {
+        "label": "Anime",
+        "source": "generate",
+        "palette": "Cel shade, clean line, flat colour.",
+        "draw": "One cel-shaded anime scene of the named characters and the action.",
+        "avoid": "No photoreal photo, no paper cut, no 3D clay, no sprite sheet, no contact sheet, no grid.",
+        "motion": "Keep the same anime characters while they perform the On this line rows.",
+    },
+    "comic": {
+        "label": "Comic",
+        "source": "generate",
+        "palette": "Bold ink outlines and flat colour.",
+        "draw": "One inked comic panel of the named characters and the action. No speech bubbles.",
+        "avoid": "No photoreal photo, no paper cut, no sprite sheet, no contact sheet, no grid, no letters.",
+        "motion": "Keep the same comic drawing while the named characters perform the On this line rows.",
+    },
+    "collage": {
+        "label": "Collage",
+        "source": "generate",
+        "palette": "Cut photos and paper scraps arranged as one scene.",
+        "draw": "One collage scene of the named characters. Photos and scraps belong to that scene.",
+        "avoid": "No single cartoon, no sprite sheet of unrelated scraps, no contact sheet, no grid of variations.",
+        "motion": "Keep the same collage while the named characters perform the On this line rows.",
+    },
+    "infographic": {
+        "label": "Infographic",
+        "source": "generate",
+        "palette": "Clean icons and a simple diagram of the story action.",
+        "draw": "One infographic scene of the named objects and the action. Icons stay recognizable.",
+        "avoid": "No photoreal photo, no paper-craft photo, no sprite sheet, no contact sheet, no extra captions.",
+        "motion": "Keep the same icons while the named objects perform the On this line rows.",
+    },
+    "cinematic": {
+        "label": "Cinematic",
+        "source": "generate",
+        "palette": "Film light and a shallow depth of field.",
+        "draw": "One photoreal cinematic scene of the named characters and the action.",
+        "avoid": "No cartoon, no paper cut, no flat vector, no sprite sheet, no contact sheet, no grid.",
+        "motion": "Keep the same cinematic scene while the named characters perform the On this line rows.",
+    },
+    "watercolor": {
+        "label": "Watercolor",
+        "source": "generate",
+        "palette": "Soft wash and visible paper grain.",
+        "draw": "One watercolor scene of the named characters and the action.",
+        "avoid": "No hard vector, no photoreal photo, no paper cutout, no sprite sheet, no contact sheet, no grid.",
+        "motion": "Keep the same watercolor painting while the named characters perform the On this line rows.",
+    },
 }
 
 
+def look_details(look_id: str) -> dict:
+    """The shared card for this look: drawing, palette, what to draw, what to avoid, and the move."""
+    look = str(look_id or "").strip() or "paper_cut"
+    card = dict(LOOK_DETAILS.get(look) or LOOK_DETAILS["flat_vector"])
+    card["id"] = look if look in LOOK_DETAILS else "flat_vector"
+    card["drawing"] = look_style(look if look in LOOK_DETAILS else "flat_vector")
+    return card
+
+
+def look_brief(look_id: str) -> str:
+    """One paragraph every picture step can send with the selected look."""
+    card = look_details(look_id)
+    return " ".join(
+        part
+        for part in (
+            f"Look: {card['label']}.",
+            card.get("drawing") or "",
+            f"Draw: {card.get('draw') or ''}",
+            f"Palette: {card.get('palette') or ''}",
+            f"Avoid: {card.get('avoid') or ''}",
+            f"Motion: {card.get('motion') or ''}",
+            "Draw one scene, not a grid, a sprite sheet, or a contact sheet.",
+        )
+        if part
+    )
+
+
 def look_style(look_id: str) -> str:
-    """The drawing sentence for this look. Paper cut can be replaced by a trained file."""
+    """The drawing sentence for this look. A trained file can replace the built-in sentence."""
     look = str(look_id or "").strip() or "paper_cut"
     if look == "paper_cut":
         return paper_style()
-    return LOOK_STYLES.get(look) or LOOK_STYLES["flat_vector"]
+    saved = _saved_look(look)
+    text = saved.get("style") if isinstance(saved, dict) else ""
+    return " ".join(str(text or "").split()) or LOOK_STYLES.get(look) or LOOK_STYLES["flat_vector"]
 
 
 def plan_model(plan: str) -> str:
@@ -131,10 +264,11 @@ def paper_style() -> str:
     return " ".join(str(text or "").split()) or PAPER_STYLE
 
 
-def _saved_look() -> dict:
+def _saved_look(look_id: str = "paper_cut") -> dict:
     try:
         from app.core.config import settings
-        path = settings.projects_dir / "look_models" / "paper_cut.json"
+        look = str(look_id or "paper_cut").strip() or "paper_cut"
+        path = settings.projects_dir / "look_models" / f"{look}.json"
         if path.is_file():
             import json
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -174,6 +308,7 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
             "Do not draw loose abstract scraps or empty geometric blocks."
         )
     parts.append(look_style(look))
+    parts.append(look_brief(look))
     if look == "paper_cut" and style_reference_paths():
         parts.append(
             "Use the cream paper, cut edges, and slate, mustard, and burnt orange of the reference images. "
@@ -236,9 +371,12 @@ def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
     context = context or {}
     still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
+    look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
     parts = [
         still,
+        look_brief(look),
         "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible.",
+        "Keep the selected look for the whole move.",
     ]
     if on_line:
         parts.append(f"On this line. {on_line}")
@@ -793,7 +931,7 @@ def _cursor_still(prompt: str, output_path: Path) -> tuple:
         def run():
             try:
                 holder["result"] = Agent.prompt(
-                    "Reply with one PNG as base64 only, no words. Cream paper cutout. " + prompt[:800],
+                    "Reply with one PNG as base64 only, no words. Draw the selected look from this prompt. " + prompt[:800],
                     options,
                 )
             except Exception as exc:
