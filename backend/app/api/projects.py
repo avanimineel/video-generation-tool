@@ -95,7 +95,9 @@ async def get_project(project_id: str):
     state = project_manager.get_project(project_id)
     if not state:
         raise HTTPException(status_code=404, detail="Project not found")
-    return state
+    from app.services.shortform_pipeline import fill_story_run
+
+    return fill_story_run(state)
 
 @router.put("/{project_id}")
 async def save_project(project_id: str, state: ProjectState):
@@ -210,7 +212,9 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     making = ((getattr(project, "ai_ingestion", None) or {}).get("compare") or {}).get("making") if project else 0
     if action == "retry" and making:
         _make_scenes_later(project_id)
-    return project
+    from app.services.shortform_pipeline import fill_story_run
+
+    return fill_story_run(project) if project else project
 
 
 _scene_jobs: set[str] = set()
@@ -283,6 +287,9 @@ def _make_scenes_later(project_id: str) -> None:
                 compare["making"] = 0
                 latest["compare"] = compare
                 current.ai_ingestion = latest
+                from app.services.shortform_pipeline import stamp_story_run
+
+                stamp_story_run(current)
                 current = _save_scene_progress(current, place=True)
             except Exception as exc:
                 print(f"Scene pictures for {project_id} could not be saved: {exc}")
@@ -375,6 +382,10 @@ async def compare_tracks(project_id: str, req: CompareRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     project_manager.save_project(state)
     project = project_manager.get_project(project_id)
+    from app.services.shortform_pipeline import fill_story_run
+
+    if project:
+        fill_story_run(project)
     return {"project": project, "compare": (project.ai_ingestion or {}).get("compare") or {}}
 
 

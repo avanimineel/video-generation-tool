@@ -134,6 +134,14 @@ def start(pid,force=False,model_size='small',mode=None,recaption=False,from_stag
                 payload['error_detail']={'type':'PipelineError','message':str(error)[:1500]}
                 payload.setdefault('error_cause', str(error)[:1500])
             _save(pid,**payload)
+            try:
+                current=project_manager.get_project(pid)
+                if current:
+                    from app.services.shortform_pipeline import stamp_story_run
+                    stamp_story_run(current)
+                    project_manager.save_project(current)
+            except Exception:
+                pass
             mark_stage(
                 pid,
                 finished_stage,
@@ -147,6 +155,14 @@ def start(pid,force=False,model_size='small',mode=None,recaption=False,from_stag
             _save(pid,status='failed',stage='auto_job_worker',error=safe_error(exc),
                   error_cause=safe_error(exc),
                   error_detail={'type':type(exc).__name__,'message':safe_error(exc),'stage':'auto_job_worker'})
+            try:
+                current=project_manager.get_project(pid)
+                if current:
+                    from app.services.shortform_pipeline import stamp_story_run
+                    stamp_story_run(current, status='failed')
+                    project_manager.save_project(current)
+            except Exception:
+                pass
             logger.exception(
                 'auto_produce_failed',
                 event='auto_produce_failed',

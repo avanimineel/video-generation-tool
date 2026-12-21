@@ -25,6 +25,9 @@ def test_a_look_is_one_package_and_a_finish_is_one_extra():
     assert "film" not in styles
     framed = package_styles("paper_cut", "streaming", "general")
     assert framed == ["paper_purple", "sfx", "streaming"]
+    from app.services.overlay_styles import look_label
+    assert look_label("flat_vector") == "Flat vector"
+    assert look_label("paper_cut") == "Paper cut"
     assert look_from_styles(["paper_purple", "film", "sfx"]) == "paper_cut"
     assert finish_from_styles(["paper_purple", "film", "sfx"], "paper_cut") == "film"
     assert look_from_styles(["film"]) == ""

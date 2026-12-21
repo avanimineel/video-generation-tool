@@ -64,6 +64,10 @@ interface StoryVersion {
   story: string;
   why: string;
   beats: StoryBeat[];
+  look?: string;
+  look_label?: string;
+  status?: string;
+  error?: string;
 }
 
 interface CompareDocument {
@@ -100,6 +104,75 @@ function versionsOf(saved: { versions?: StoryVersion[]; beats?: StoryBeat[]; act
     }];
   }
   return [];
+}
+
+const LOOK_LABELS: Record<string, string> = {
+  paper_cut: 'Paper cut',
+  flat_vector: 'Flat vector',
+  kinetic: 'Kinetic captions',
+  whiteboard: 'Whiteboard',
+  stock: 'Stock documentary',
+  clay: '3D clay',
+  anime: 'Anime',
+  comic: 'Comic',
+  collage: 'Collage',
+  infographic: 'Infographic',
+  cinematic: 'Cinematic',
+  watercolor: 'Watercolor',
+};
+
+function lookName(version: StoryVersion | undefined, project: ProjectState, activeId: string) {
+  if (version?.look_label) return version.look_label;
+  if (version?.look && LOOK_LABELS[version.look]) return LOOK_LABELS[version.look];
+  if (version?.id && version.id !== activeId) return '';
+  const styles = project.settings?.overlay_styles || [];
+  const primary: Record<string, string> = {
+    paper_purple: 'paper_cut',
+    flat_cartoon: 'flat_vector',
+    kinetic_captions: 'kinetic',
+    whiteboard_scene: 'whiteboard',
+    stock_scene: 'stock',
+    clay_scene: 'clay',
+    anime_scene: 'anime',
+    comic_scene: 'comic',
+    collage_scene: 'collage',
+    infographic_scene: 'infographic',
+    cinematic_scene: 'cinematic',
+    watercolor_scene: 'watercolor',
+  };
+  for (const style of styles) {
+    const id = primary[style];
+    if (id) return LOOK_LABELS[id];
+  }
+  const beats = ((project.ai_ingestion?.compare || {}) as CompareDocument).beats || [];
+  const fromBeat = beats.find((beat) => beat.online?.look)?.online?.look || '';
+  return LOOK_LABELS[fromBeat] || '';
+}
+
+function runLabel(status?: string, making = 0, active = false) {
+  if (active && making > 0) return 'Still running';
+  if (status === 'running') return 'Still running';
+  if (status === 'complete') return 'Finished';
+  if (status === 'gaps') return 'Finished with gaps';
+  if (status === 'needs_attention') return 'Needs attention';
+  if (status === 'failed') return 'Did not finish';
+  return '';
+}
+
+function storyRun(version: StoryVersion, project: ProjectState, activeId: string, making: number) {
+  if (version.id === activeId && making > 0) return { status: 'running', error: '' };
+  if (version.status) return { status: version.status, error: version.id === activeId && making > 0 ? '' : String(version.error || '') };
+  if (version.id !== activeId) return { status: '', error: '' };
+  const ai = project.ai_ingestion || {};
+  const reasons = ((ai.summary || {}).scorecard || {}).reasons || [];
+  const notes = (((ai.compare || {}) as CompareDocument).beats || [])
+    .filter((beat) => beat.online?.show && !beat.online?.media_url && !beat.online?.move_url && beat.online?.note)
+    .map((beat) => String(beat.online?.note || ''));
+  const error = [...(ai.errors || []), ...reasons, ...notes].map((item) => String(item || '').trim()).filter(Boolean).join(' ');
+  if (ai.status === 'needs_review' || ai.status === 'needs_attention' || error) return { status: 'needs_attention', error };
+  if (ai.status === 'completed_with_gaps') return { status: 'gaps', error };
+  if (ai.status === 'completed') return { status: 'complete', error: '' };
+  return { status: '', error };
 }
 
 function savedWhen(value?: string) {
@@ -584,11 +657,19 @@ export function CompareTracks({
             <div className="space-y-1.5">
               <p className="px-1 text-[11px] font-semibold text-neutral-500">Saved stories</p>
               {versions.length === 0 && <p className="px-1 py-2 text-xs text-neutral-500">The first reading is saved when both finish.</p>}
-              {versions.map((version) => (
+              {versions.map((version) => {
+                const look = lookName(version, project, activeId);
+                const report = storyRun(version, project, activeId, making);
+                const run = runLabel(report.status, making, version.id === activeId);
+                const error = report.error;
+                return (
                 <div key={version.id} className={`rounded-lg border px-2.5 py-2 ${version.id === selected?.id ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white'}`}>
                   <button type="button" onClick={() => chooseVersion(version)} className="w-full text-left">
                     <span className="block text-xs font-semibold text-neutral-900">{version.name || 'Story'}</span>
                     {version.saved_at && <span className="mt-0.5 block text-[10px] text-neutral-500">{savedWhen(version.saved_at)}</span>}
+                    {look && <span className="mt-0.5 block text-[10px] text-neutral-700">Look: {look}</span>}
+                    {run && run !== 'Still running' && <span className="mt-0.5 block text-[10px] font-semibold text-neutral-800">{run}</span>}
+                    {error && <span className="mt-0.5 block text-[10px] text-amber-950 select-text">{error}</span>}
                     {version.id === appliedId && <span className="mt-1 inline-block rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">On the video</span>}
                     {version.id === activeId && making > 0 && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Still running</span>}
                     {version.id === activeId && version.id !== appliedId && making === 0 && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
@@ -602,7 +683,8 @@ export function CompareTracks({
                     <button type="button" onClick={() => setConfirmStory(version.id)} className="mt-1.5 text-[10px] font-semibold text-neutral-600 underline">Delete</button>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </aside>
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -619,6 +701,11 @@ export function CompareTracks({
             {working === 'build' && <p className="text-xs text-neutral-600">Reading the talk and making each scene…</p>}
             {making > 0 && working !== 'retry' && (
               <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-800">{runningCopy}</p>
+            )}
+            {selected && making === 0 && storyRun(selected, project, activeId, making).error && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                <CopyableNotice text={storyRun(selected, project, activeId, making).error} />
+              </div>
             )}
             {!busy && !beats.length && working !== 'build' && (
               <div className="space-y-2">

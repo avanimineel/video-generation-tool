@@ -343,6 +343,12 @@ def default_look(domain: str | None) -> str:
     return "kinetic"
 
 
+def look_label(look_id: str) -> str:
+    """The Choose look name for this look id."""
+    look = _LOOK_BY_ID.get(str(look_id or "").strip())
+    return str((look or {}).get("label") or "")
+
+
 def look_from_styles(styles: Iterable[str] | None) -> str:
     chosen = set(normalize_styles(styles))
     for item in LOOKS:

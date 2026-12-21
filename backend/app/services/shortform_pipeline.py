@@ -561,6 +561,10 @@ def _versions_from(previous) -> list:
             "why": previous.get("why") or "",
             "beats": previous.get("beats") or [],
             "applied": bool(previous.get("applied")),
+            "look": previous.get("look") or "",
+            "look_label": previous.get("look_label") or "",
+            "status": previous.get("status") or "",
+            "error": previous.get("error") or "",
         }]
     return []
 
@@ -611,16 +615,22 @@ def _mirror_story(versions: list, active_id: str, applied_id: str) -> dict:
     }
 
 
-def keep_plan(previous, document: dict, name: str = "", applied: bool = False, always_new: bool = False) -> dict:
+def keep_plan(previous, document: dict, name: str = "", applied: bool = False, always_new: bool = False, look: str = "") -> dict:
     """Keep a named plan. The active plan is also the top-level story readers already use."""
     versions = _versions_from(previous)
     applied_id = _applied_id(previous, versions)
     label = _clip(name, 60)
+    look_id = str(look or document.get("look") or "")
+    from app.services.overlay_styles import look_label
+
     if not always_new and not label:
         for item in versions:
             if _same_story(item, document, item.get("name") or ""):
                 if applied:
                     applied_id = item["id"]
+                if look_id and not item.get("look"):
+                    item["look"] = look_id
+                    item["look_label"] = look_label(look_id)
                 return _mirror_story(versions, item["id"], applied_id)
     if not label:
         label = _next_story_name(versions)
@@ -629,6 +639,9 @@ def keep_plan(previous, document: dict, name: str = "", applied: bool = False, a
             if _same_story(item, document, label):
                 if applied:
                     applied_id = item["id"]
+                if look_id and not item.get("look"):
+                    item["look"] = look_id
+                    item["look_label"] = look_label(look_id)
                 return _mirror_story(versions, item["id"], applied_id)
     version_id = uuid.uuid4().hex[:12]
     versions.append({
@@ -640,6 +653,10 @@ def keep_plan(previous, document: dict, name: str = "", applied: bool = False, a
         "why": document.get("why") or "",
         "beats": document.get("beats") or [],
         "applied": False,
+        "look": look_id,
+        "look_label": look_label(look_id),
+        "status": "",
+        "error": "",
     })
     if applied:
         applied_id = version_id
@@ -650,6 +667,170 @@ def remember_storyline(state, document: dict) -> None:
     ingestion = dict(getattr(state, "ai_ingestion", None) or {})
     ingestion["storyline"] = document
     state.ai_ingestion = ingestion
+
+
+def _story_look(state) -> str:
+    """The look this video is using, or the look already stored on a scene."""
+    from app.services.compare_tracks import selected_look
+
+    look = selected_look(state)
+    if look:
+        return look
+    compare = ((getattr(state, "ai_ingestion", None) or {}).get("compare") or {})
+    for beat in compare.get("beats") or []:
+        found = str((beat.get("online") or {}).get("look") or "").strip()
+        if found:
+            return found
+    return ""
+
+
+def _plain_error(text: str) -> str:
+    """Keep the last-run error readable. A provider JSON body becomes its message."""
+    raw = " ".join(str(text or "").split())
+    if not raw:
+        return ""
+    message = ""
+    marker = '"message":'
+    if marker in raw:
+        after = raw.split(marker, 1)[1].lstrip()
+        if after.startswith('"'):
+            message = after.split('"', 2)[1]
+    if message:
+        prefix = raw.split("HTTP", 1)[0].strip(" :")
+        raw = f"{prefix}: {message}" if prefix else message
+        if " | " in str(text):
+            tail = " ".join(str(text).split(" | ", 1)[1].split())
+            if tail:
+                raw = f"{raw} {tail}"
+    return raw[:280]
+
+
+def last_story_run(state) -> dict:
+    """Look, whether the last run finished, and the error from that run."""
+    from app.services.overlay_styles import look_label
+
+    ingestion = dict(getattr(state, "ai_ingestion", None) or {})
+    compare = dict(ingestion.get("compare") or {})
+    making = int(compare.get("making") or 0)
+    look = _story_look(state)
+    job = {}
+    try:
+        from app.services.auto_jobs import status as job_status
+
+        job = job_status(str(getattr(state, "id", "") or ""))
+    except Exception:
+        job = {}
+    job_state = str(job.get("status") or "")
+    if making or job_state in {"queued", "running"}:
+        return {"look": look, "look_label": look_label(look), "status": "running", "error": ""}
+
+    errors = []
+    if job_state in {"failed", "interrupted"} and job.get("error"):
+        errors.append(str(job.get("error")))
+    for item in ingestion.get("errors") or []:
+        if item:
+            errors.append(str(item))
+    summary = ingestion.get("summary") if isinstance(ingestion.get("summary"), dict) else {}
+    reasons = ((summary.get("scorecard") or {}) if isinstance(summary.get("scorecard"), dict) else {}).get("reasons") or []
+    outcome = str(summary.get("outcome") or job.get("outcome") or "")
+    ai_status = str(ingestion.get("status") or "")
+    needs_attention = (
+        outcome == "needs_attention"
+        or ai_status in {"needs_review", "needs_attention"}
+        or job_state == "needs_attention"
+    )
+    if needs_attention:
+        errors.extend(str(reason) for reason in reasons if reason)
+        if job.get("error"):
+            errors.append(str(job.get("error")))
+        score_reasons = ((job.get("scorecard") or {}) if isinstance(job.get("scorecard"), dict) else {}).get("reasons") or []
+        errors.extend(str(reason) for reason in score_reasons if reason)
+    missed = []
+    for beat in compare.get("beats") or []:
+        online = beat.get("online") or {}
+        if not online.get("show"):
+            continue
+        if online.get("media_path") or online.get("move_path") or online.get("media_url") or online.get("move_url"):
+            continue
+        note = " ".join(str(online.get("note") or "").split())
+        if note and note not in missed:
+            missed.append(note)
+    errors.extend(missed[:3])
+    clean = []
+    seen = set()
+    for item in errors:
+        text = " ".join(str(item).split())
+        text = _plain_error(text)
+        if text and text not in seen:
+            seen.add(text)
+            clean.append(text)
+    error = " ".join(clean)[:500]
+    if job_state in {"failed", "interrupted"}:
+        status = "failed"
+    elif needs_attention or error:
+        status = "needs_attention"
+    elif ai_status == "completed_with_gaps" or outcome in {"complete_with_gaps", "completed_with_gaps"}:
+        status = "gaps"
+    else:
+        status = "complete"
+    return {"look": look, "look_label": look_label(look), "status": status, "error": error}
+
+
+def stamp_story_run(state, status: str = "") -> dict:
+    """Write the look, finish state, and last error onto the story now open."""
+    from app.services.overlay_styles import look_label
+
+    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if not isinstance(previous, dict) or not previous.get("versions"):
+        return previous if isinstance(previous, dict) else {}
+    versions = _versions_from(previous)
+    active = str(previous.get("active") or "")
+    report = last_story_run(state)
+    stamped = []
+    for item in versions:
+        row = dict(item)
+        if row.get("id") == active:
+            look = str(row.get("look") or report.get("look") or "")
+            row["look"] = look
+            row["look_label"] = look_label(look)
+            row["status"] = status or report.get("status") or ""
+            row["error"] = "" if row["status"] == "running" else str(report.get("error") or "")
+        stamped.append(row)
+    full = _mirror_story(stamped, active or stamped[0]["id"], _applied_id(previous, stamped))
+    remember_storyline(state, full)
+    return full
+
+
+def fill_story_run(state):
+    """Show look, finish state, and last error on saved stories, including older ones."""
+    from app.services.overlay_styles import look_label
+
+    ingestion = dict(getattr(state, "ai_ingestion", None) or {})
+    story = dict(ingestion.get("storyline") or {})
+    versions = [dict(item) for item in (story.get("versions") or []) if isinstance(item, dict)]
+    if not versions:
+        return state
+    report = last_story_run(state)
+    active = str(story.get("active") or "")
+    filled = []
+    for item in versions:
+        row = dict(item)
+        look = str(row.get("look") or "")
+        if not look and (row.get("id") == active or len(versions) == 1):
+            look = str(report.get("look") or "")
+        row["look"] = look
+        row["look_label"] = look_label(look) or str(row.get("look_label") or "")
+        if row.get("id") == active:
+            row["status"] = str(report.get("status") or row.get("status") or "")
+            row["error"] = "" if row["status"] == "running" else str(report.get("error") or row.get("error") or "")
+        else:
+            row["status"] = str(row.get("status") or "")
+            row["error"] = str(row.get("error") or "")
+        filled.append(row)
+    story["versions"] = filled
+    ingestion["storyline"] = story
+    state.ai_ingestion = ingestion
+    return state
 
 
 def carry_storyline(fresh: dict, previous) -> dict:
@@ -674,8 +855,11 @@ def store_story(state, story: str, why: str, beats: list, apply_pictures: bool =
     """Write a named plan onto the project. Pictures change only when the editor applies them."""
     document = storyline_document(picture_plan(state), story, why, beats)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    full = keep_plan(previous, document, name=name, applied=apply_pictures)
+    from app.services.compare_tracks import selected_look
+
+    full = keep_plan(previous, document, name=name, applied=apply_pictures, look=selected_look(state))
     remember_storyline(state, full)
+    stamp_story_run(state)
     count = 0
     if apply_pictures:
         graphics, count = place_storyline(list(getattr(state, "graphics", None) or []), full, state)
@@ -871,8 +1055,11 @@ def refresh_storyline(state, scenes: bool = True):
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    full = keep_plan(previous, document, applied=False, always_new=True)
+    from app.services.compare_tracks import selected_look
+
+    full = keep_plan(previous, document, applied=False, always_new=True, look=selected_look(state))
     remember_storyline(state, full)
+    stamp_story_run(state, status="running")
     from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, store_readings
     if planned.get("cast"):
         boards = dict(boards) if isinstance(boards, dict) else {}
@@ -952,8 +1139,11 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    full = keep_plan(previous, document, applied=False, always_new=True)
+    from app.services.compare_tracks import selected_look
+
+    full = keep_plan(previous, document, applied=False, always_new=True, look=selected_look(state))
     remember_storyline(state, full)
+    stamp_story_run(state, status="running")
     from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     produce_scenes(state)
