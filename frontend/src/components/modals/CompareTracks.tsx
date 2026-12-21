@@ -213,6 +213,12 @@ export function CompareTracks({
   const [seenActive, setSeenActive] = useState(activeId);
   const stored = (project.ai_ingestion?.compare || null) as CompareDocument | null;
   const beats = stored?.beats || [];
+  const making = Number(stored?.making || 0);
+  const pictured = beats.filter((beat) => beat.online?.show);
+  const ready = pictured.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
+  const runningCopy = pictured.length
+    ? `This new story is still running. ${ready.length} of ${pictured.length} pictures are ready.`
+    : 'This new story is still running.';
   const selected = versions.find((version) => version.id === selectedId) || versions.find((version) => version.id === activeId) || versions[0];
   const compareIsNewer = stamp(stored?.built_at) > stamp(selected?.saved_at);
   const [story, setStory] = useState((compareIsNewer && stored?.story_online) || selected?.story || stored?.story_online || '');
@@ -245,9 +251,8 @@ export function CompareTracks({
       watching.current = false;
       return;
     }
-    const making = Number(stored?.making || 0);
     if (making && !watching.current) {
-      setNote('Making the pictures…');
+      setNote(runningCopy);
       void watchScenes(project.id);
       return;
     }
@@ -463,7 +468,7 @@ export function CompareTracks({
           setNote('A new story is on this video. Each scene that has a picture is overlaid.');
           return;
         }
-        setNote(shown.length ? `Making the pictures… ${done.length} of ${shown.length}` : 'Making the pictures…');
+        setNote(shown.length ? `This new story is still running. ${done.length} of ${shown.length} pictures are ready.` : 'This new story is still running.');
       }
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The pictures are still being made.');
@@ -481,7 +486,7 @@ export function CompareTracks({
       onSaved({ ...updated, video_url: project.video_url });
       const making = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
       if (making) {
-        setNote('The story is saved. Making each picture…');
+        setNote('This new story is still running. Making each picture…');
         setWorking('');
         void watchScenes(updated.id);
       } else {
@@ -503,8 +508,8 @@ export function CompareTracks({
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">Each line shows the picture on this video. Edit changes who is in it and what they do.</p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" disabled={busy || working !== ''} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
-              {working === 'retry' ? 'Trying again…' : 'Try again'}
+            <button type="button" disabled={busy || working !== '' || making > 0} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
+              {working === 'retry' ? 'Trying again…' : making > 0 ? 'Still running…' : 'Try again'}
             </button>
             <button type="button" onClick={onClose} className="px-2 py-1 text-xs font-semibold rounded-md border border-neutral-200 hover:bg-neutral-50">Close</button>
           </div>
@@ -520,7 +525,8 @@ export function CompareTracks({
                     <span className="block text-xs font-semibold text-neutral-900">{version.name || 'Story'}</span>
                     {version.saved_at && <span className="mt-0.5 block text-[10px] text-neutral-500">{savedWhen(version.saved_at)}</span>}
                     {version.id === appliedId && <span className="mt-1 inline-block rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">On the video</span>}
-                    {version.id === activeId && version.id !== appliedId && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
+                    {version.id === activeId && making > 0 && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Still running</span>}
+                    {version.id === activeId && version.id !== appliedId && making === 0 && <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700">Opens with this video</span>}
                   </button>
                   {confirmStory === version.id ? (
                     <div className="mt-1.5 flex gap-1">
@@ -546,6 +552,9 @@ export function CompareTracks({
             )}
             {busy && <p className="text-xs text-neutral-600">Choose look is still reading this video.</p>}
             {working === 'build' && <p className="text-xs text-neutral-600">Reading the talk and making each scene…</p>}
+            {making > 0 && working !== 'retry' && (
+              <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-800">{runningCopy}</p>
+            )}
             {!busy && !beats.length && working !== 'build' && (
               <div className="space-y-2">
                 <p className="text-xs text-neutral-600">Both readings start with Choose look. This video does not have them yet.</p>
@@ -602,7 +611,7 @@ export function CompareTracks({
                   <div className="relative flex h-36 items-center justify-center overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
                     {media?.kind === 'move' && <video src={media.url} className="h-full w-full bg-white object-contain" muted playsInline controls />}
                     {media?.kind === 'picture' && <img src={media.url} alt="" className="h-full w-full bg-white object-contain" />}
-                    {!media && <p className="text-[11px] text-neutral-500">{drawingPicture || drawingMove ? 'Drawing…' : 'None yet'}</p>}
+                    {!media && <p className="text-[11px] text-neutral-500">{drawingPicture || drawingMove ? 'Drawing…' : making > 0 && online.show && !(online.media_url || online.move_url || online.note) ? 'This scene is still being made.' : 'None yet'}</p>}
                     {(drawingPicture || drawingMove) && (
                       <p className="absolute bottom-1 left-1 right-1 rounded bg-white/90 px-2 py-0.5 text-[10px] text-neutral-700">
                         {drawingPicture ? 'Asking for the graphic…' : 'Drawing the animation…'}

@@ -224,7 +224,9 @@ def make_cast_anchors(state, after=None) -> list:
     project_id = str(getattr(state, "id", "") or "preview")
     folder = settings.projects_dir / project_id / "assets"
     look = selected_look(state)
-    if look != "paper_cut":
+    from app.services.overlay_styles import look_source
+
+    if look_source(look) != "generate":
         _remember(state, document)
         return bible
     for item in bible:
@@ -264,6 +266,7 @@ def make_cast_anchors(state, after=None) -> list:
                 "cast": ", ".join(document.get("cast") or []),
                 "bible": item.get("visualDescription") or name,
                 "spoken": name,
+                "look": look,
             },
             include_move=False,
             seed=sum(name.encode()) % 10000 or 1,
@@ -824,10 +827,11 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if not online.get("subject"):
         online["subject"] = online.get("words") or ""
     online["show"] = True
-    picture_context = _picture_context(document, beat, online)
-    _keep_edited_line(state, index, online)
     look = selected_look(state)
     online["look"] = look
+    picture_context = _picture_context(document, beat, online)
+    picture_context["look"] = look
+    _keep_edited_line(state, index, online)
     if not look:
         online["note"] = "Choose a look for this video, then make the picture."
         beat["online"] = online
@@ -842,21 +846,49 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         beat["online"] = online
         _remember(state, document)
         return document
-    if look != "paper_cut":
+    from app.services.overlay_styles import look_source, picture_look
+    from app.services.look_models import look_prompt
+
+    if not picture_look(look):
         online["note"] = "Choose a look for this video, then make the picture."
         beat["online"] = online
         _remember(state, document)
         return document
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
-    made = generate_paper_cut(
-        online.get("subject") or online.get("words") or "",
-        online.get("action") or "",
-        dest,
-        picture_context,
-        include_move=False,
-        seed=index + 1,
-    )
+    made = None
+    if look_source(look) == "stock":
+        online["prompt"] = look_prompt(online.get("subject") or online.get("words") or "", online.get("action") or "", picture_context)
+        found = find_online_scene(
+            project_id,
+            scene_queries(online, beat.get("text") or ""),
+            "image",
+            scene_review_brief(online, beat.get("text") or ""),
+        )
+        if found.get("path"):
+            from pathlib import Path
+
+            dest.mkdir(parents=True, exist_ok=True)
+            source = Path(found["path"])
+            still = dest / f"still{source.suffix or '.jpg'}"
+            still.write_bytes(source.read_bytes())
+            made = {
+                "still": str(still),
+                "model": found.get("model") or "online",
+                "move": "",
+                "move_model": "",
+                "prompt": online.get("prompt") or "",
+                "note": found.get("note") or "",
+            }
+    else:
+        made = generate_paper_cut(
+            online.get("subject") or online.get("words") or "",
+            online.get("action") or "",
+            dest,
+            picture_context,
+            include_move=False,
+            seed=index + 1,
+        )
     if made and made.get("prompt"):
         online["prompt"] = made.get("prompt")
     if made and made.get("still") and picture_has_letters(made.get("still")):
@@ -907,14 +939,15 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         ]
         if _same_graphic(still, kept):
             still.unlink(missing_ok=True)
-            made = generate_paper_cut(
-                online.get("subject") or online.get("words") or "",
-                online.get("action") or "",
-                dest,
-                picture_context,
-                include_move=False,
-                seed=index + 101,
-            )
+            if look_source(look) != "stock":
+                made = generate_paper_cut(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    dest,
+                    picture_context,
+                    include_move=False,
+                    seed=index + 101,
+                )
             if made and made.get("still"):
                 still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
         if not still.is_file() or _same_graphic(still, kept):
@@ -1022,6 +1055,7 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "bible": bible_line(looks or document.get("cast_bible") or []),
         "anchors": anchors,
     }
+    context["look"] = str(online.get("look") or document.get("look") or "")
     online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
     return context
 
@@ -1187,26 +1221,31 @@ def make_move(state, index: int) -> dict:
         from app.services.remotion_render import render_line_move
 
         rendered = render_line_move(state, beat, online, dest / "move.mp4")
-    elif look == "paper_cut":
+    elif look:
         from app.services.look_models import animate, move_prompt
+        from app.services.overlay_styles import picture_look
 
-        context = _picture_context(document, beat, online)
-        prompt = move_prompt(online.get("subject") or "", online.get("action") or "", context)
-        online["animation_prompt"] = prompt
-        rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
-        if not rendered.get("path"):
-            from app.services.look_models import animate_paper_still
+        if not picture_look(look):
+            rendered = {"error": "Choose a look for this video, then make the animation."}
+        else:
+            context = _picture_context(document, beat, online)
+            context["look"] = look
+            prompt = move_prompt(online.get("subject") or "", online.get("action") or "", context)
+            online["animation_prompt"] = prompt
+            rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+            if not rendered.get("path"):
+                from app.services.look_models import animate_paper_still
 
-            paper = animate_paper_still(
-                online.get("media_path"),
-                dest / "move.mp4",
-                float(beat.get("end") or 0) - float(beat.get("start") or 0),
-                rows=online.get("rows") or [],
-            )
-            if paper.get("path"):
-                rendered = paper
-            else:
-                rendered = {"error": paper.get("error") or rendered.get("error") or "The move did not come back."}
+                paper = animate_paper_still(
+                    online.get("media_path"),
+                    dest / "move.mp4",
+                    float(beat.get("end") or 0) - float(beat.get("start") or 0),
+                    rows=online.get("rows") or [],
+                )
+                if paper.get("path"):
+                    rendered = paper
+                else:
+                    rendered = {"error": paper.get("error") or rendered.get("error") or "The move did not come back."}
     else:
         rendered = {"error": "Choose a look for this video, then make the animation."}
     if rendered.get("path"):
@@ -1270,12 +1309,13 @@ def _mark_story_applied(state) -> None:
 
 def drop_look_overlays(state) -> None:
     """Take the previous story pictures off the video. The next finished scene goes back on."""
-    from app.services.overlay_styles import _RETIRED
+    from app.services.overlay_styles import _RETIRED, look_overlay_ids
 
     kept = []
+    dropped = look_overlay_ids() | set(_RETIRED)
     for graphic in list(getattr(state, "graphics", None) or []):
         params = getattr(graphic, "parameters", None) or {}
-        if getattr(graphic, "template_id", "") == "look_effect" and params.get("effect") in {"paper_purple", *_RETIRED}:
+        if getattr(graphic, "template_id", "") == "look_effect" and params.get("effect") in dropped:
             continue
         kept.append(graphic)
     state.graphics = kept
@@ -1323,15 +1363,16 @@ def apply_choices(state) -> dict:
 
 def _place_ready(state, ready: list, document: dict):
     """Put an online file that already exists onto the timeline. Do not draw a board."""
-    from app.services.overlay_styles import _RETIRED, _hits, _occupied
+    from app.services.overlay_styles import _RETIRED, _hits, _occupied, look_overlay_ids, look_primary
     from app.services.shortform_pipeline import _graphic
 
     graphics = list(getattr(state, "graphics", None) or [])
+    dropped = look_overlay_ids() | set(_RETIRED)
     kept = [
         graphic for graphic in graphics
         if not (
             getattr(graphic, "template_id", "") == "look_effect"
-            and (getattr(graphic, "parameters", None) or {}).get("effect") in {"paper_purple", *_RETIRED}
+            and (getattr(graphic, "parameters", None) or {}).get("effect") in dropped
         )
     ]
     spans = _occupied(kept)
@@ -1372,7 +1413,7 @@ def _place_ready(state, ready: list, document: dict):
             beat.get("characters") or "picture",
             {
                 "editorial_generated": True,
-                "effect": "paper_purple",
+                "effect": look_primary(selected_look(state)) or "paper_purple",
                 "look_overlay": True,
                 "subject": beat.get("characters") or "",
                 "characters": beat.get("characters") or "",

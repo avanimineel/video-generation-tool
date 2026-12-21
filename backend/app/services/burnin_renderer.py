@@ -1823,7 +1823,7 @@ class BurnInRenderer:
                     if active_cap and not is_title_active and project.settings.caption_overlay:
                         paper_scene = any(
                             g.template_id == "look_effect"
-                            and (g.parameters or {}).get("effect") == "paper_purple"
+                            and ((g.parameters or {}).get("look_overlay") or (g.parameters or {}).get("effect") == "paper_purple")
                             and not (g.parameters or {}).get("badge")
                             for g in active_graphics
                         )
@@ -1904,7 +1904,7 @@ class BurnInRenderer:
                     if active_cap and not is_title_active and project.settings.caption_overlay:
                         paper_scene = any(
                             g.template_id == "look_effect"
-                            and (g.parameters or {}).get("effect") == "paper_purple"
+                            and ((g.parameters or {}).get("look_overlay") or (g.parameters or {}).get("effect") == "paper_purple")
                             and not (g.parameters or {}).get("badge")
                             for g in active_graphics
                         )

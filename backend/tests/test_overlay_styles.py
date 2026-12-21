@@ -77,13 +77,19 @@ def test_looks_stay_separate_and_follow_the_domain():
 
 
 def test_a_fixed_chart_is_not_offered_as_a_look():
-    from app.services.overlay_styles import finishes_for_domain, looks_for_domain
+    from app.services.overlay_styles import finishes_for_domain, look_from_styles, looks_for_domain, package_styles
     ids = {row["id"] for row in styles_for_domain("education")}
     for key in ("flat_vector", "scrapbook", "flat_infographic", "paper_craft"):
         assert key in ids
     offered = {row["id"] for row in looks_for_domain("education")}
-    assert offered == {"paper_cut", "kinetic"}
+    assert offered == {
+        "paper_cut", "flat_vector", "kinetic", "whiteboard", "stock", "clay",
+        "anime", "comic", "collage", "infographic", "cinematic", "watercolor",
+    }
     assert {row["club"] for row in looks_for_domain("education")} == {"picture", "type"}
+    assert look_from_styles(["flat_cartoon", "sfx"]) == "flat_vector"
+    assert look_from_styles(["stock_scene"]) == "stock"
+    assert "flat_vector" not in package_styles("flat_vector", "", "general")
     assert {row["motion"] for row in looks_for_domain("education")} == {"both"}
     finish_ids = {row["id"] for row in finishes_for_domain("education")}
     assert {"film", "camera", "streaming", "confetti", "storm", "glitch", "light_leak"} <= finish_ids

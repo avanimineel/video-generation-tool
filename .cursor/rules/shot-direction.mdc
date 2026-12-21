@@ -9,8 +9,9 @@ Before changing the story spine, paper-cut scenes, look overlays, the animation 
 
 ## Invariants
 
-- Speech sets the words and the times. The selected look decides the picture path. Paper cut draws a still, then animates that still. Kinetic captions keep the spoken line.
+- Speech sets the words and the times. Choose look is the pipeline input. The twelve looks are paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. Each picture look draws or finds the story line, then animates that still. Only the drawing style changes. Kinetic captions keep the spoken line.
 - **Sent for this look** is the still prompt. **Sent for the animation** is the move prompt for that same line. The animation prompt carries at least the same story, mapped cast, bible look, and **On this line** detail as the still. A shorter move brief is not enough.
 - **On this line** is Who, Does, Move, and When. Those rows create the animation: Veo, Krea, Remotion, and the paper-still fallback all read them. A generic zoom that ignores the rows is not the animation.
 - Story names that mean the same people share one bible look, one age, and one reference picture. Girls, daughter, daughters, toddlers, and children stay the same drawn age when the story gives that age. Every bible character gets a reference picture.
 - The overlay sits in the top section of the frame when that section clears the speaker's head. When the head sits high, the overlay moves to the lower section above the captions. It does not cover the speaker or the main characters. Preview, export, and Remotion keep the overlay off the speaker. Captions stay on their spoken position.
+- While Try again is still making pictures, Story and the main status line say this new story is still running.

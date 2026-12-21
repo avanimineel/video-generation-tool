@@ -5,7 +5,7 @@ description: Comprehensive operational runbook, API reference, architecture guid
 
 # DaVinci Resolve AI Editing Companion Skill
 
-Paper-cut shorts follow `.agents/skills/shot-direction/SKILL.md`: the animation prompt is at least as complete as the still prompt, On this line rows create the move, mapped names share one look and age, and the overlay sits in the top section off the speaker.
+Story looks follow `.agents/skills/shot-direction/SKILL.md`: Choose look offers twelve looks, each picture look draws or finds the story line then animates it, the animation prompt is at least as complete as the still prompt, On this line rows create the move, mapped names share one look and age, and the overlay sits in the top section off the speaker.
 
 The **DaVinci Resolve AI Editing Companion** is an intelligent assistant and automation workstation for video editors. It integrates multi-language audio transcription (Whisper), acoustic syllable peak alignment, automated Hindi/Hinglish-to-English translation, Twelve Labs v1.3 multimodal semantic video understanding, Gemini structured editorial planning, contextual multi-provider stock acquisition with vision reranking, non-destructive documentary quality preview benchmarks, human editorial feedback ledgering, and hardware-accelerated VideoToolbox burn-in rendering alongside deep DaVinci Resolve Python/Fusion timeline integration.
 

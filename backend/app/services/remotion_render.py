@@ -41,6 +41,7 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
     spoken = " ".join(str(beat.get("text") or "").split())
     card = online.get("motion_card") if isinstance(online.get("motion_card"), dict) else {}
     domain = getattr(getattr(state, "settings", None), "domain_profile", None)
+    from app.services.overlay_styles import look_primary
     from app.services.shortform_pipeline import style_pack
 
     composition = {
@@ -57,7 +58,7 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
             "template": "kinetic_typography" if look == "kinetic" else "look_effect",
             "from": 0,
             "durationInFrames": frames,
-            "effect": "paper_purple" if look == "paper_cut" else look,
+            "effect": look_primary(look) or look,
             "title": str(online.get("words") or spoken) if look == "kinetic" else "",
             "easing": "ease_out",
             "blend": "",

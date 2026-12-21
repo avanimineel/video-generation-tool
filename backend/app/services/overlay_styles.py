@@ -171,6 +171,16 @@ OVERLAYS: List[Dict[str, object]] = [
         "detail": "Animated paper boards from the spoken line: a title card, a cover, a typed line, one paper mark, a gauge, two bars, or a pill.",
         "recommended": ("general", "education", "business", "medical", "finance", "fitness"),
     },
+    {"id": "flat_cartoon", "label": "Flat vector", "detail": "Clean cartoon shapes drawn from the story line.", "recommended": ("general", "medical", "education", "business")},
+    {"id": "whiteboard_scene", "label": "Whiteboard", "detail": "Marker drawings on a white board, from the story line.", "recommended": ("education", "business", "general")},
+    {"id": "stock_scene", "label": "Stock documentary", "detail": "A real photo or clip that matches the story line.", "recommended": ("general", "finance", "real_estate", "sports")},
+    {"id": "clay_scene", "label": "3D clay", "detail": "Soft clay characters drawn from the story line.", "recommended": ("general", "education", "fitness")},
+    {"id": "anime_scene", "label": "Anime", "detail": "Cel-shaded characters drawn from the story line.", "recommended": ("general", "education")},
+    {"id": "comic_scene", "label": "Comic", "detail": "Inked comic panels drawn from the story line.", "recommended": ("general", "sports", "education")},
+    {"id": "collage_scene", "label": "Collage", "detail": "Cut photos and paper scraps arranged from the story line.", "recommended": ("general", "education", "real_estate")},
+    {"id": "infographic_scene", "label": "Infographic", "detail": "Icons and labeled diagrams drawn from the story line.", "recommended": ("finance", "business", "education", "medical")},
+    {"id": "cinematic_scene", "label": "Cinematic", "detail": "Photoreal scenes with film light, drawn from the story line.", "recommended": ("general", "business", "real_estate")},
+    {"id": "watercolor_scene", "label": "Watercolor", "detail": "Soft painted scenes drawn from the story line.", "recommended": ("general", "education")},
 ]
 
 LOOK_ORDER = (
@@ -233,27 +243,48 @@ def recommended_ids(domain: str | None) -> List[str]:
     return [row["id"] for row in styles_for_domain(domain) if row["recommended"]]
 
 
-# Two looks. Each one moves, then holds. A fixed chart is not a look.
+# Twelve looks. Each picture look draws the story line, then moves. Kinetic captions keep the spoken words.
 LOOKS: List[Dict[str, object]] = [
-    {
-        "id": "paper_cut",
-        "label": "Paper cut",
-        "detail": "The spoken line eases on as paper, then holds. The words stay what was said.",
-        "primary": "paper_purple",
-        "styles": ["paper_purple", "sfx"],
-        "club": "picture",
-        "motion": "both",
-    },
-    {
-        "id": "kinetic",
-        "label": "Kinetic captions",
-        "detail": "The spoken word eases out over 8 frames, then holds. A number eases to 1.12x in 12 frames and holds.",
-        "primary": "kinetic_captions",
-        "styles": ["kinetic_captions", "punch_in", "sfx"],
-        "club": "type",
-        "motion": "both",
-    },
+    {"id": "paper_cut", "label": "Paper cut", "detail": "The story line eases on as paper, then holds. The words stay what was said.", "primary": "paper_purple", "styles": ["paper_purple", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "flat_vector", "label": "Flat vector", "detail": "The story line is drawn as clean cartoon shapes, then moved.", "primary": "flat_cartoon", "styles": ["flat_cartoon", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "kinetic", "label": "Kinetic captions", "detail": "The spoken word eases out over 8 frames, then holds. A number eases to 1.12x in 12 frames and holds.", "primary": "kinetic_captions", "styles": ["kinetic_captions", "punch_in", "sfx"], "club": "type", "motion": "both", "source": "type"},
+    {"id": "whiteboard", "label": "Whiteboard", "detail": "The story line is drawn as marker pictures on a white board, then moved.", "primary": "whiteboard_scene", "styles": ["whiteboard_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "stock", "label": "Stock documentary", "detail": "The story line finds a real photo or clip, Pexels then Pixabay then Wikimedia, then moves it.", "primary": "stock_scene", "styles": ["stock_scene", "sfx"], "club": "picture", "motion": "both", "source": "stock"},
+    {"id": "clay", "label": "3D clay", "detail": "The story line is drawn as soft clay characters, then moved.", "primary": "clay_scene", "styles": ["clay_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "anime", "label": "Anime", "detail": "The story line is drawn as cel-shaded characters, then moved.", "primary": "anime_scene", "styles": ["anime_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "comic", "label": "Comic", "detail": "The story line is drawn as inked comic panels, then moved.", "primary": "comic_scene", "styles": ["comic_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "collage", "label": "Collage", "detail": "The story line is arranged as cut photos and paper scraps, then moved.", "primary": "collage_scene", "styles": ["collage_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "infographic", "label": "Infographic", "detail": "The story line is drawn as icons and labeled diagrams, then moved.", "primary": "infographic_scene", "styles": ["infographic_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "cinematic", "label": "Cinematic", "detail": "The story line is drawn as a photoreal scene with film light, then moved.", "primary": "cinematic_scene", "styles": ["cinematic_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "watercolor", "label": "Watercolor", "detail": "The story line is painted as a soft watercolor scene, then moved.", "primary": "watercolor_scene", "styles": ["watercolor_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
 ]
+
+
+def look_source(look_id: str) -> str:
+    """generate, stock, or type. An unknown look has none."""
+    look = _LOOK_BY_ID.get(str(look_id or "").strip())
+    return str((look or {}).get("source") or "")
+
+
+def picture_look(look_id: str) -> bool:
+    """A picture look draws or finds a still for the story line."""
+    return look_source(look_id) in {"generate", "stock"}
+
+
+def look_primary(look_id: str) -> str:
+    """The overlay id stored when this look is chosen."""
+    look = _LOOK_BY_ID.get(str(look_id or "").strip())
+    return str((look or {}).get("primary") or "")
+
+
+def look_overlay_ids() -> set:
+    """Picture-look overlay ids. A retry takes these off before the new scenes go on."""
+    return {str(item["primary"]) for item in LOOKS if str(item.get("source") or "") in {"generate", "stock"}}
+
+
+def generated_look_primaries() -> set:
+    """Looks that draw the story line. Illustration stock stays off those videos."""
+    return {str(item["primary"]) for item in LOOKS if str(item.get("source") or "") == "generate"}
 
 # One finish. A frame is a still. A hit is one short move. Neither is repeated on every caption.
 FINISHES: List[Dict[str, object]] = [
@@ -284,6 +315,7 @@ def looks_for_domain(domain: str | None) -> List[dict]:
             "fits": primary in recommended,
             "club": item.get("club") or "picture",
             "motion": item.get("motion") or "both",
+            "source": item.get("source") or "generate",
         })
     return rows
 
@@ -441,7 +473,7 @@ def constrain_decisions(decisions, chosen: List[str], choice_made: bool):
     gated = set().union(*GATED_STRATEGIES.values())
     for decision in decisions:
         strategy = getattr(decision, "strategy", "")
-        picture_looks = {"paper_purple"}
+        picture_looks = generated_look_primaries()
         if picture_looks.intersection(chosen) and strategy in ("BROLL_VIDEO", "STOCK_IMAGE"):
             role = str(getattr(decision, "visual_role", "") or "illustration")
             if role not in ("identity", "evidence"):

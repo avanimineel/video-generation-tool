@@ -673,3 +673,59 @@ def test_daughters_use_the_girls_reference_picture(tmp_path):
     assert str(anchor) in context["anchors"]
     assert "three and four" in context["bible"]
     assert "girls" in (online.get("animation_prompt") or "")
+
+
+def test_a_flat_vector_look_draws_the_story_line(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    seen = []
+
+    def drawn(subject, action, dest, context=None, include_move=True, seed=0):
+        seen.append(dict(context or {}))
+        return _paper_file(subject, action, dest, context, include_move, seed)
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", drawn)
+    monkeypatch.setattr("app.services.look_models.animate", _animate_file)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("flat")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    build_compare(state)
+    made = make_picture(state, 0, {"subject": "room", "action": "walk", "words": "greet", "motion": "rise"})
+    online = made["beats"][0]["online"]
+    assert online["look"] == "flat_vector"
+    assert seen
+    assert seen[-1].get("look") == "flat_vector"
+    assert online["media_path"]
+    picture = [item for item in state.graphics if item.template_id == "look_effect"]
+    assert picture
+    assert picture[0].parameters["effect"] == "flat_cartoon"
+
+
+def test_a_stock_look_searches_the_story_line(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    calls = []
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *args, **kwargs: calls.append(args))
+
+    def found(project_id, queries, kind, brief):
+        from pathlib import Path
+
+        path = tmp_path / "stock.jpg"
+        Image.new("RGB", (16, 16), (20, 40, 60)).save(path)
+        return {"path": str(path), "model": "pexels", "note": ""}
+
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", found)
+    from app.services.compare_tracks import build_compare, make_picture
+
+    state = _state("stock")
+    state.settings.overlay_styles = ["stock_scene", "sfx"]
+    build_compare(state)
+    made = make_picture(state, 0, {"subject": "room", "action": "walk", "words": "greet", "motion": "rise"})
+    online = made["beats"][0]["online"]
+    assert calls == []
+    assert online["look"] == "stock"
+    assert "stock" in (online.get("prompt") or "")
+    assert online["media_path"]
+    picture = [item for item in state.graphics if item.template_id == "look_effect"]
+    assert picture[0].parameters["effect"] == "stock_scene"
