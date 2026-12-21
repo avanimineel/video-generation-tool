@@ -234,7 +234,7 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
 def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
     """The animation prompt carries the same scene as the still, then every On this line row."""
     context = context or {}
-    still = look_prompt(subject, action, context)
+    still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
     parts = [
         still,
@@ -277,7 +277,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     look = str((context or {}).get("look") or "paper_cut")
-    prompt = look_prompt(subject, action, {**(context or {}), "look": look})
+    prompt = " ".join(str((context or {}).get("prompt") or "").split()) or look_prompt(subject, action, {**(context or {}), "look": look})
     references = []
     extras = style_reference_paths() if look == "paper_cut" else []
     for path in list((context or {}).get("anchors") or []) + extras:

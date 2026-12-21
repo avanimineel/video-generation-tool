@@ -758,8 +758,8 @@ def test_merge_and_divide_keep_the_spoken_words_and_the_captions(monkeypatch):
 
     divided = divide_scene(state, 0, 10)
     assert len(divided["beats"]) == 2
-    assert divided["beats"][0]["text"] == "when you walk into a room, greet everyone in it get"
-    assert divided["beats"][1]["text"] == "up and offer your seat"
+    assert divided["beats"][0]["text"] == "when you walk into a room, greet everyone in it"
+    assert divided["beats"][1]["text"] == "get up and offer your seat"
     assert divided["beats"][0]["end"] == divided["beats"][1]["start"]
     assert [(caption.text, caption.start, caption.end) for caption in state.captions] == captions
     assert [beat["text"] for beat in state.ai_ingestion["storyline"]["beats"]] == [beat["text"] for beat in divided["beats"]]
@@ -782,3 +782,39 @@ def test_the_last_scene_cannot_merge_and_one_word_cannot_divide(monkeypatch):
         raise AssertionError("one word divided")
     except ValueError as exc:
         assert "two spoken words" in str(exc)
+
+
+def test_an_edited_prompt_is_kept_for_the_next_picture(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    seen = []
+
+    def paper(subject, action, dest, context=None, include_move=True, seed=0):
+        seen.append((context or {}).get("prompt") or "")
+        return _paper_file(subject, action, dest, context, include_move=include_move, seed=seed)
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", paper)
+    from app.services.compare_tracks import build_compare, make_move, make_picture, save_prompts
+
+    state = _state("edited-prompt")
+    build_compare(state)
+    look = "Edited still of the guest walking into the room, with the same story and cast."
+    move = look + " Animate this still. Keep every character. Who, Does, Move, and When stay on this line."
+    save_prompts(state, 0, look, move)
+    online = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert online["prompt"] == look
+    assert online["animation_prompt"] == move
+    assert online["prompt_edited"] is True
+    make_picture(state, 0)
+    assert seen[-1] == look
+    moved = []
+    monkeypatch.setattr("app.services.look_models.animate", lambda prompt, *_args, **_kwargs: moved.append(prompt) or {"error": "skip"})
+    monkeypatch.setattr("app.services.look_models.animate_paper_still", lambda *_args, **_kwargs: {"path": str(tmp_path / "move.mp4"), "model": "paper"})
+    (tmp_path / "move.mp4").write_bytes(b"paper-move-from-the-still-padding")
+    make_move(state, 0)
+    assert moved[-1] == move
+    try:
+        save_prompts(state, 0, look, "too short")
+        raise AssertionError("a shorter animation prompt was saved")
+    except ValueError as exc:
+        assert "same detail" in str(exc)
