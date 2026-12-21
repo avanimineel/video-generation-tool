@@ -5,7 +5,10 @@ from app.services.overlay_styles import FINISHES, LOOKS
 def test_each_look_and_finish_names_its_model_and_clip():
     looks = [item["id"] for item in LOOKS]
     finishes = [item["id"] for item in FINISHES]
-    assert looks == ["paper_cut", "kinetic"]
+    assert looks == [
+        "paper_cut", "flat_vector", "kinetic", "whiteboard", "stock", "clay",
+        "anime", "comic", "collage", "infographic", "cinematic", "watercolor",
+    ]
     for finish in finishes:
         story = assignment("paper_cut", finish, "story")
         caption = assignment("paper_cut", finish, "caption")
@@ -20,6 +23,12 @@ def test_each_look_and_finish_names_its_model_and_clip():
         assert kinetic["still"] == ""
         assert kinetic["move"] == ""
         assert kinetic["finish"].endswith(f"{finish}.png")
+        drawn = assignment("flat_vector", finish, "story")
+        assert drawn["still"] == STILL_MODELS[0]
+        assert drawn["move"] == MOVE_MODELS[0]
+        stock = assignment("stock", finish, "story")
+        assert stock["still"] == ""
+        assert stock["move"] == MOVE_MODELS[0]
 
 
 def test_the_next_gemini_key_is_used_when_the_first_is_over_its_limit(monkeypatch, tmp_path):
@@ -302,3 +311,30 @@ def test_the_backup_still_loses_the_corner_mark(tmp_path):
     cleaned = Image.open(path)
     assert cleaned.size[1] < 120
     assert cleaned.size[0] == 80
+
+
+def test_each_look_prompt_keeps_the_story_and_changes_only_the_drawing():
+    from app.services.look_models import LOOK_STYLES, look_prompt, move_prompt
+
+    context = {
+        "story": "A guest walks into a room.",
+        "spoken": "when you walk into a room, greet everyone in it",
+        "cast": "guest, room",
+        "bible": "guest: the same person in every scene of this story",
+        "on_line": "guest, slate: greet everyone in it. Move: Wave. When “greet everyone in it”.",
+    }
+    paper = look_prompt("guest", "wave", {**context, "look": "paper_cut"})
+    flat = look_prompt("guest", "wave", {**context, "look": "flat_vector"})
+    clay = look_prompt("guest", "wave", {**context, "look": "clay"})
+    assert "A paper-cut scene of guest." in paper
+    assert "A flat vector scene of guest." in flat
+    assert LOOK_STYLES["flat_vector"] in flat
+    assert LOOK_STYLES["clay"] in clay
+    assert "Cream paper cutout" not in flat
+    for prompt in (paper, flat, clay):
+        assert "A guest walks into a room." in prompt
+        assert "These characters are in this story: guest, room." in prompt
+        assert "On this line. guest, slate:" in prompt
+    move = move_prompt("guest", "wave", {**context, "look": "flat_vector"})
+    assert flat in move
+    assert "Who, Does, Move, and When" in move

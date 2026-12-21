@@ -21,9 +21,9 @@ Speech sets the words and the time. The story and the overlay read the same deci
 | `anticipation` | A few frames of wind-up, only on a hook or a number. |
 | `arc` | The path curves, only when the line says something travels or opens. |
 
-Paper cut sends the subject and the action to the image model, then the video model. A finish is one clip for the video. Kinetic captions keep the spoken line. The ease is the shared move: a punch settles in 12 frames, a word in 8.
+Choose look is the pipeline input. The twelve looks are paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. Each picture look draws or finds the story line, then moves it. Only the drawing style changes. Kinetic captions keep the spoken line. A finish is one clip for the video. The ease is the shared move: a punch settles in 12 frames, a word in 8.
 
-The scene editor keeps Characters, Action, Motion, and Words as the summary. Under them, one row per character: who, does, move, when, and a paper ink from the look. Characters are the people, animals, flowers, books, and other named things in the story. A generic role such as person walking in, and an abstract word such as five or lost, is not a character. The story also writes a character bible: one name and one drawn look per character, then one reference picture. The still prompt asks the image model to draw those named characters from that bible and the action on that line. The video model animates that still. When the selected look is paper cut, a paper still stays on the line. The search looks online for a picture, Pexels then Pixabay then Wikimedia, only when no paper still came back. If the video model misses, the paper still itself is moved from the rows on that line. A stock clip is not the paper-cut animation. Kinetic captions keep the spoken line and do not take that paper path. Try again takes the previous story pictures off the video, then places the pictures from this story. A placed overlay is a graphic, an animation, or both. Empty rows leave the line on the speaker. The first reading, Try again, and Start with this look write those rows, make the still and the animation for every line that has a scene, and place those pictures on the video. Each scene uses the characters of that story who act on its own spoken line. The same characters continue when the next line continues them. A word from another line does not become this scene's cast. When the cloud plan does not return, the spoken lines still name those characters. A line on the speaker is left alone.
+The scene editor keeps Characters, Action, Motion, and Words as the summary. Under them, one row per character: who, does, move, when, and a paper ink from the look. Characters are the people, animals, flowers, books, and other named things in the story. A generic role such as person walking in, and an abstract word such as five or lost, is not a character. The story also writes a character bible: one name and one drawn look per character, then one reference picture. The still prompt asks the image model to draw those named characters from that bible and the action on that line, in the selected look. The video model animates that still. A generated look keeps its still on the line. Stock documentary searches Pexels then Pixabay then Wikimedia with the story brief. A generated look uses that search only when no still came back. If the video model misses, the still itself is moved from the rows on that line. Kinetic captions keep the spoken line and do not take that picture path. Try again takes the previous story pictures off the video, then places the pictures from this story. A placed overlay is a graphic, an animation, or both. Empty rows leave the line on the speaker. The first reading, Try again, and Start with this look write those rows, make the still and the animation for every line that has a scene, and place those pictures on the video. Each scene uses the characters of that story who act on its own spoken line. The same characters continue when the next line continues them. A word from another line does not become this scene's cast. When the cloud plan does not return, the spoken lines still name those characters. A line on the speaker is left alone.
 
 ## Still prompt and animation prompt
 
@@ -31,13 +31,13 @@ The scene editor keeps Characters, Action, Motion, and Words as the summary. Und
 
 The animation prompt carries at least the same story, before, spoken, after, mapped cast, bible look, subject, action, and **On this line** detail as the still. It then tells the video model to keep those characters and to perform every Who, Does, Move, and When. A move brief that is only the four row fields is shorter than the look and is not sent as the animation.
 
-`paper_prompt` writes the still. `move_prompt` writes the animation from that same context. The compare stores `prompt` for the look and `animation_prompt` for the move.
+`look_prompt` writes the still for the selected look. `paper_prompt` is the paper-cut still. `move_prompt` writes the animation from that same context. The compare stores `prompt` for the look and `animation_prompt` for the move.
 
 ## On this line creates the animation
 
 **On this line** is one row per character: Who, Does, Move, When.
 
-Those rows create the animation. Veo and Krea read them inside `move_prompt`. Remotion reads them on the kinetic path. When the video model misses, `animate_paper_still` moves the paper still from those same Move values: walk across, wave, rise, drift out, or hold. A generic zoom that ignores the rows is not the animation.
+Those rows create the animation. Veo and Krea read them inside `move_prompt`. Remotion reads them on the kinetic path. When the video model misses, `animate_paper_still` moves the still from those same Move values: walk across, wave, rise, drift out, or hold. A generic zoom that ignores the rows is not the animation.
 
 ## Mapped cast
 
@@ -59,7 +59,8 @@ Preview (`LookEffect`), export (`paint_look_effect`), and Remotion (`ShortForm`)
 
 - `build_story` writes the decision onto every line before any overlay runs.
 - Paper cut reads `tactile-explainer`. The plan model names the subject and the action. The image model makes the picture.
-- Paper cut is the picture look. The subject and the action go to the image model, then the video model. Kinetic captions are the type: the spoken word moves, then holds.
+- Every picture look uses the same story, mapped cast, still, and animation. The selected look only changes the drawing sentence. Kinetic captions are the type: the spoken word moves, then holds.
+- Stock documentary finds a real picture for the story line. It does not invent a generated still first.
 - A fixed chart (`flat_vector`, `scrapbook`, `flat_infographic`, `paper_craft`) is not placed.
 - A frame (film, camera, live frame) is one still clip. A hit (confetti, storm, glitch, light leak) is one short clip. Neither is repeated on every line.
 

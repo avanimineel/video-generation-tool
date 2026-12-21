@@ -761,7 +761,8 @@ def place_storyline(graphics, document: dict, state=None):
         if getattr(graphic, "template_id", "") != "look_effect":
             return False
         effect = (getattr(graphic, "parameters", None) or {}).get("effect")
-        return effect == "paper_purple" or effect in _RETIRED
+        from app.services.overlay_styles import look_overlay_ids
+        return effect in look_overlay_ids() or effect in _RETIRED
 
     kept = [graphic for graphic in (graphics or []) if not _same_chart(graphic)]
     spans = _occupied(kept)
@@ -790,7 +791,11 @@ def place_storyline(graphics, document: dict, state=None):
         project_id = str(getattr(state, "id", "") or "preview")
         from app.core.config import settings
         dest = settings.projects_dir / project_id / "assets" / f"paper_{index}"
-        made = generate_paper_cut(subject, action, dest)
+        from app.services.compare_tracks import selected_look
+        from app.services.overlay_styles import look_primary
+
+        look = selected_look(state) if state is not None else "paper_cut"
+        made = generate_paper_cut(subject, action, dest, {"look": look or "paper_cut", "spoken": beat.get("text") or ""})
         if not made or not made.get("still"):
             continue
         from app.services.compare_tracks import _publish_pair
@@ -804,7 +809,7 @@ def place_storyline(graphics, document: dict, state=None):
             subject or "picture",
             {
                 "editorial_generated": True,
-                "effect": "paper_purple",
+                "effect": look_primary(look) or "paper_purple",
                 "look_overlay": True,
                 "subject": subject or "picture",
                 "characters": beat.get("characters") or "",
@@ -891,7 +896,8 @@ def _drop_painted(graphics):
             continue
         params = getattr(graphic, "parameters", None) or {}
         effect = params.get("effect")
-        if effect in _RETIRED or (effect == "paper_purple" and not params.get("media_path")):
+        from app.services.overlay_styles import look_overlay_ids
+        if effect in _RETIRED or (effect in look_overlay_ids() and not params.get("media_path")):
             continue
         kept.append(graphic)
     return kept
@@ -899,7 +905,9 @@ def _drop_painted(graphics):
 
 def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None):
     """Save both readings, then make a still and an animation for each scene."""
-    if not _allowed(chosen, choice_made, "paper_purple"):
+    from app.services.overlay_styles import look_from_styles
+
+    if not choice_made or not look_from_styles(chosen):
         return list(graphics or []), {"status": "off", "scenes": 0, "badges": 0, "cast_scenes": 0}
     from app.services.tactile_explainer import boards_from_model, spoken_sentence, story_plan
     plan = picture_plan(state)

@@ -22,7 +22,8 @@ Welcome to the **DaVinci Resolve AI Editing Companion** project directory.
    * **Caption transcription (required context):** Read `.agents/skills/caption-transcription/SKILL.md` and the always-on rule `.cursor/rules/caption-transcription.mdc` before changing Whisper, translation, NLLB, Join sentences, Redo captions, or Save mapping. Hindi uses Gemini when a key exists; NLLB is the fallback. The same video reuses its saved captions. An accepted line is also stored for a later training run. Model weights are not changed inside the caption pass.
 
 4. **Shot Direction, Cast, and Overlay**:
-   * Read `.agents/skills/shot-direction/SKILL.md` and `.cursor/rules/shot-direction.mdc` before changing paper-cut stills, animation, the character bible, or overlay placement.
+   * Read `.agents/skills/shot-direction/SKILL.md` and `.cursor/rules/shot-direction.mdc` before changing look stills, animation, the character bible, or overlay placement.
+   * Choose look offers twelve looks: paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. Each picture look uses the same story, mapped cast, still, and animation. Only the drawing style changes.
    * The animation prompt carries at least the same story, mapped cast, and On this line detail as the still prompt. Who, Does, Move, and When create the animation.
    * Names that mean the same people share one look and one age. Daughters keep the girls' drawn age when the story gave it.
    * The overlay sits in the top section when that clears the speaker's head, otherwise in the lower section above the captions. It does not cover the speaker.

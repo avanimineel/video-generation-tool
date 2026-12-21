@@ -103,7 +103,7 @@ export const OverlayChooser: React.FC<OverlayChooserProps> = ({
           <div>
             <h2 className="text-base font-semibold">Choose the look</h2>
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">
-              One look for this {domainName} video. It moves, then holds. A finish is one still frame or one short move.
+              One look for this {domainName} video. The story line is drawn in that look, then moved. A finish is one still frame or one short move.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded-md text-neutral-500 hover:bg-neutral-100" aria-label="Close">

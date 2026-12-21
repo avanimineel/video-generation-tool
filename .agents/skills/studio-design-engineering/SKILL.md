@@ -36,13 +36,13 @@ Read this skill before a step below. Implement one step when asked. Leave the la
 | Same edit, many shapes | 9:16, 1:1, and 16:9 read one timeline. The face stays in frame. SRT is another shape of the same words. |
 | Versions, not overwrites | Save story and Try again each keep a named plan. The first reading, Try again, and Start with this look make a still and an animation for each scene, then place those pictures on the video. Save story keeps the plan and leaves the pictures already on the video. |
 | Stock order | Pexels, then Pixabay, then Wikimedia. Wikimedia stays the fallback. |
-| Picture from a model | Paper cut asks `gemini-3.1-flash-image`, then Flux, then `veo-3.1-generate-preview`. The still prompt and the animation prompt share the story, mapped cast, bible age, and On this line rows. The animation prompt is at least as complete as the still. Those rows create the move. The overlay sits in the top section and leaves the speaker visible. The caption keeps the spoken words. A missed still leaves the speaker. A finish is one clip. Kinetic captions keep the spoken line. |
+| Picture from a model | A generated look asks `gemini-3.1-flash-image`, then Flux, then `veo-3.1-generate-preview`. Stock documentary searches Pexels, then Pixabay, then Wikimedia. The still prompt and the animation prompt share the story, mapped cast, bible age, and On this line rows. The animation prompt is at least as complete as the still. Those rows create the move. The overlay sits in the top section and leaves the speaker visible. The caption keeps the spoken words. A missed still leaves the speaker. A finish is one clip. Kinetic captions keep the spoken line. Choose look offers twelve looks. Only the drawing style changes. |
 
 ## Where this lands
 
 - Captions: `CaptionReview`, caption styles, and the burn-in compositor.
 - Story: `StoryReview` and `ai_ingestion.storyline`.
-- Looks: `overlay_styles.py`, `look_models.py`, and `LookEffect.tsx`. Paper cut is a still from Gemini, then a move from Veo. The move prompt, the mapped bible, and the top-section overlay follow `shot-direction`. Kinetic captions keep the spoken line. A finish is one clip. A fixed chart is not placed. Placement already refuses a second picture on the same seconds.
+- Looks: `overlay_styles.py`, `look_models.py`, and `LookEffect.tsx`. Choose look is the home. Twelve looks feed the pipeline. A generated look is a still from Gemini, then a move from Veo. Stock documentary finds a real picture, then moves it. The move prompt, the mapped bible, and the top-section overlay follow `shot-direction`. Kinetic captions keep the spoken line. A finish is one clip. A fixed chart is not placed. Placement already refuses a second picture on the same seconds.
 - Picture search: `contextual-stock-pipeline`.
 - Shot choice: `shot-direction`.
 - Export: the burn-in renderer. Apple VideoToolbox when the machine has it.

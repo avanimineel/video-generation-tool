@@ -1,8 +1,10 @@
-"""Models for a paper-cut picture. A finish is a clip. Kinetic captions keep the spoken line.
+"""Models for a story picture. A finish is a clip. Kinetic captions keep the spoken line.
 
-Story asks Gemini for the whole talk. Caption asks Qwen about one line. The picture is a still
-from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The animation is a
-move from Veo, then Krea, then a paper move drawn from the still. A stock photo is used only when no paper still came back.
+Story asks Gemini for the whole talk. Caption asks Qwen about one line. A generated look
+is a still from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The
+animation is a move from Veo, then Krea, then a still move drawn from the On this line rows.
+A stock documentary look searches Pexels, then Pixabay, then Wikimedia. A generated look
+uses that search only when no still came back.
 """
 from __future__ import annotations
 
@@ -45,6 +47,58 @@ PAPER_STYLE = (
     "Cream paper cutout on a cream ground, slate blue, mustard, and burnt orange. "
     "Cut paper figures and objects with a soft shadow. No letters, no numbers, no captions, no watermark."
 )
+
+LOOK_STYLES = {
+    "paper_cut": PAPER_STYLE,
+    "flat_vector": (
+        "Flat vector illustration with clean shapes, even colour, and simple faces. "
+        "No paper texture, no photoreal skin, no letters, no numbers, no captions, no watermark."
+    ),
+    "whiteboard": (
+        "Whiteboard marker drawing on a clean white board, black line with a few colour accents. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "stock": (
+        "A real photograph or documentary still of the named characters and the action. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "clay": (
+        "Soft 3D clay characters with rounded forms and gentle studio light. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "anime": (
+        "Cel-shaded anime characters with clean line and flat colour. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "comic": (
+        "Inked comic panel with bold outlines and flat colour. "
+        "No speech bubbles, no letters, no numbers, no captions, no watermark."
+    ),
+    "collage": (
+        "Cut-paper collage of photos and paper scraps arranged as the story scene. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "infographic": (
+        "Clean infographic scene with icons and labeled diagrams of the story action. "
+        "No extra words beyond the named objects. No captions, no watermark."
+    ),
+    "cinematic": (
+        "Photoreal cinematic scene with film light and a shallow depth of field. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+    "watercolor": (
+        "Soft watercolor painting with visible wash and paper grain. "
+        "No letters, no numbers, no captions, no watermark."
+    ),
+}
+
+
+def look_style(look_id: str) -> str:
+    """The drawing sentence for this look. Paper cut can be replaced by a trained file."""
+    look = str(look_id or "").strip() or "paper_cut"
+    if look == "paper_cut":
+        return paper_style()
+    return LOOK_STYLES.get(look) or LOOK_STYLES["flat_vector"]
 
 
 def plan_model(plan: str) -> str:
@@ -99,24 +153,33 @@ def context_examples(limit: int = 3) -> list:
 
 
 def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The named characters first, then the paper-cut look and this line in this story."""
+    """The paper-cut still. Other looks use look_prompt with the same story fields."""
+    context = dict(context or {})
+    context.setdefault("look", "paper_cut")
+    return look_prompt(subject, action, context)
+
+
+def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """The named characters first, then the selected look and this line in this story."""
     context = context or {}
+    look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
     thing = " ".join(str(subject or "").split())
     parts = []
+    scene = "paper-cut" if look == "paper_cut" else look.replace("_", " ")
     if thing:
         parts.append(
-            f"A paper-cut scene of {thing}. "
+            f"A {scene} scene of {thing}. "
             "Draw recognizable characters: a person has a head and a body, an animal looks like that animal, "
             "a flower looks like a flower, a book looks like a book. "
-            "Do not draw loose abstract paper scraps or empty geometric blocks."
+            "Do not draw loose abstract scraps or empty geometric blocks."
         )
-    parts.append(paper_style())
-    if style_reference_paths():
+    parts.append(look_style(look))
+    if look == "paper_cut" and style_reference_paths():
         parts.append(
             "Use the cream paper, cut edges, and slate, mustard, and burnt orange of the reference images. "
             "Do not copy their abstract shapes."
         )
-    others = context_examples(3)
+    others = context_examples(3) if look == "paper_cut" else []
     if others:
         parts.append("These examples are other talks. Do not reuse their subject when this story is different.")
         for example in others:
@@ -132,7 +195,7 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     else:
         try:
             from app.services.look_training import examples_for
-            for example in examples_for("paper_cut", 2):
+            for example in examples_for(look, 2):
                 card = example.get("card") or {}
                 spoken = " ".join(example.get("lines") or [])
                 if spoken and card.get("subject"):
@@ -171,7 +234,7 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
 def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
     """The animation prompt carries the same scene as the still, then every On this line row."""
     context = context or {}
-    still = paper_prompt(subject, action, context)
+    still = look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
     parts = [
         still,
@@ -188,11 +251,15 @@ def assignment(look: str, finish: str, plan: str) -> dict:
     """The models and the clip for one look and one finish."""
     from app.services.overlay_styles import finish_file
 
-    picture = str(look or "") == "paper_cut"
+    from app.services.overlay_styles import look_source, picture_look
+
+    source = look_source(look)
+    picture = picture_look(look)
+    drawn = source == "generate"
     return {
         "plan": plan_model(plan),
-        "still": STILL_MODELS[0] if picture else "",
-        "still_fallback": list(STILL_MODELS[1:]) + [CLOUDFLARE_STILL_MODEL, KREA_STILL_MODEL, FLUX_MODEL] if picture else [],
+        "still": STILL_MODELS[0] if drawn else "",
+        "still_fallback": list(STILL_MODELS[1:]) + [CLOUDFLARE_STILL_MODEL, KREA_STILL_MODEL, FLUX_MODEL] if drawn else [],
         "move": MOVE_MODELS[0] if picture else "",
         "move_fallback": list(MOVE_MODELS[1:]) + [KREA_MOVE_MODEL] if picture else [],
         "finish": finish_file(finish),
@@ -209,9 +276,11 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
         return None
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    prompt = paper_prompt(subject, action, context)
+    look = str((context or {}).get("look") or "paper_cut")
+    prompt = look_prompt(subject, action, {**(context or {}), "look": look})
     references = []
-    for path in list((context or {}).get("anchors") or []) + style_reference_paths():
+    extras = style_reference_paths() if look == "paper_cut" else []
+    for path in list((context or {}).get("anchors") or []) + extras:
         if path and path not in references:
             references.append(path)
     still, still_note = _still(prompt, dest, references, seed=seed)
@@ -592,7 +661,7 @@ def paper_move_filter(rows, frames: int) -> str:
 
 
 def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2, rows=None) -> dict:
-    """Move the paper still itself from the On this line rows. The overlay keeps the paper-cut picture."""
+    """Move the still itself from the On this line rows. The overlay keeps the selected look."""
     if _under_test():
         return {"error": "The paper move is not drawn during a test."}
     import subprocess

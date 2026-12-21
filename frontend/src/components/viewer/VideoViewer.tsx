@@ -421,7 +421,7 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
       </div>
 
       {(() => {
-        const paperScene = graphics.find(graphic => currentTime >= graphic.start && currentTime < graphic.end && graphic.template_id === 'look_effect' && graphic.parameters?.effect === 'paper_purple' && !graphic.parameters?.badge);
+        const paperScene = graphics.find(graphic => currentTime >= graphic.start && currentTime < graphic.end && graphic.template_id === 'look_effect' && (graphic.parameters?.look_overlay || graphic.parameters?.effect === 'paper_purple') && !graphic.parameters?.badge);
         if (!paperScene) return null;
         const card = paperScene.parameters.scene_card || {};
         const brief = {

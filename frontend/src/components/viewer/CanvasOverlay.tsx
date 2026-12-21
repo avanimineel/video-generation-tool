@@ -1998,7 +1998,7 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
         // Check if a graphic / split-screen is active at this moment
         const activeGraphic = graphics.find(g => currentTime >= g.start && currentTime <= g.end);
         const paperScene = graphics.some(g => {
-          if (!(currentTime >= g.start && currentTime < g.end && g.template_id === 'look_effect' && g.parameters?.effect === 'paper_purple' && !g.parameters?.badge)) return false;
+          if (!(currentTime >= g.start && currentTime < g.end && g.template_id === 'look_effect' && (g.parameters?.look_overlay || g.parameters?.effect === 'paper_purple') && !g.parameters?.badge)) return false;
           const kind = String(g.parameters?.board?.kind || 'mark');
           return g.parameters?.board?.full !== false && !['card', 'cover', 'pill'].includes(kind);
         });
