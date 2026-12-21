@@ -201,9 +201,25 @@ def story_prompt(lines: list) -> str:
         "motion is how that picture moves. "
         "why is one sentence for this order. "
         "reason is one sentence for that line. Do not invent a new person for a line that continues someone already in the story. "
-        'Reply with JSON only: {"story":"","why":"","boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}\n\n'
+        "cast is one row per named character. name is copied from the lines. look is how that character is drawn in every scene. "
+        'Reply with JSON only: {"story":"","why":"","cast":[{"name":"","look":""}],"boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}\n\n'
         "Lines:\n" + "\n".join(rows)
     )
+
+
+def planned_cast(raw) -> list:
+    """Keep a drawn look only for a character the plan already named."""
+    rows = []
+    if not isinstance(raw, list):
+        return rows
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = " ".join(str(item.get("name") or "").split())[:40]
+        look = " ".join(str(item.get("look") or item.get("visualDescription") or "").split())[:180]
+        if name:
+            rows.append({"name": name, "look": look})
+    return rows
 
 
 def _brief(value, limit: int = 400) -> str:
@@ -247,13 +263,15 @@ def story_plan(lines: list) -> dict:
     story = _brief(data.get("story"))
     why = _brief(data.get("why"))
     boards = parse_boards(json.dumps(data), lines) if data else {}
+    cast = planned_cast(data.get("cast"))
     if story and boards:
-        return {"story": story, "why": why, "boards": boards}
+        return {"story": story, "why": why, "boards": boards, "cast": cast}
     local = local_story_plan(lines)
     return {
         "story": story or local["story"],
         "why": why or local["why"],
         "boards": boards or local["boards"],
+        "cast": cast,
     }
 
 

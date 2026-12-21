@@ -162,6 +162,17 @@ def test_a_finish_clip_is_placed_and_a_chart_is_not_drawn():
     assert bare.getpixel((40, 60)) == (8, 8, 8)
 
 
+def test_a_paper_still_keeps_its_shape_on_the_card(tmp_path):
+    from PIL import Image
+
+    still = tmp_path / "paper.jpg"
+    Image.new("RGB", (40, 80), (200, 40, 40)).save(still)
+    canvas = Image.new("RGB", (100, 200), (8, 8, 8))
+    paint_look_effect(canvas, "paper_purple", 1.0, {"scene_start": 0, "media_path": str(still)})
+    assert canvas.getpixel((18, 90)) == (8, 8, 8)
+    assert canvas.getpixel((50, 90))[0] > 150
+
+
 def test_a_move_arrives_on_an_ease_out_and_then_holds():
     assert motion_seconds(PUNCH_FRAMES) == 0.4
     assert ease_out(1) == 1

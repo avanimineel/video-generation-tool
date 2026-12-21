@@ -299,6 +299,22 @@ export const App: React.FC = () => {
     return ()=>{active=false;clearInterval(timer)};
   },[isAutoProducing,project?.id]);
 
+  // Keep the main screen on this Retry while its pictures are still being made.
+  useEffect(() => {
+    const making = Number(project?.ai_ingestion?.compare?.making || 0);
+    if (!making || !project?.id) return;
+    const id = project.id;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const saved = await api.getProject(id);
+        if (!active || !saved) return;
+        setProject((prev) => prev?.id === id ? { ...saved, video_url: api.getSourceVideoUrl(id) } : prev);
+      } catch { /* Keep the last visible count during a transient disconnect. */ }
+    }, 4000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [project?.id, project?.ai_ingestion?.compare?.making]);
+
   // 2B. Editorial Feedback Stats & Visual Reasoning Log Sync
   useEffect(() => {
     if (project?.id) {
@@ -1205,11 +1221,21 @@ export const App: React.FC = () => {
         const addedVisuals = project.graphics.filter(g => !g.parameters?.retention_camera && !['caption_cover','authored_title'].includes(g.template_id)).length;
         const cameraBeats = project.graphics.filter(g => g.parameters?.retention_camera).length;
         const captionsOnly = project.ai_ingestion?.summary?.outcome === 'captions_only' || project.ai_ingestion?.auto_produce_mode === 'captions_only';
-        const needsAttention = !captionsOnly && Boolean(project.ai_ingestion?.errors?.length || project.ai_ingestion?.status === 'needs_review');
+        const making = Number(project.ai_ingestion?.compare?.making || 0);
+        const story = project.ai_ingestion?.storyline || {};
+        const storyApplied = Boolean(story.applied && story.applied === story.active);
+        const pictured = ((project.ai_ingestion?.compare?.beats || []) as { online?: { show?: boolean } }[]).filter((beat) => beat.online?.show).length;
+        const lookOverlays = project.graphics.filter(g => g.parameters?.look_overlay || g.parameters?.effect === 'paper_purple').length;
+        const retryMissed = !making && pictured > 0 && lookOverlays === 0 && Boolean(story.active);
+        const needsAttention = !captionsOnly && !making && (retryMissed || (!storyApplied && Boolean(project.ai_ingestion?.errors?.length || project.ai_ingestion?.status === 'needs_review')));
         const hasGaps = project.ai_ingestion?.status === 'completed_with_gaps';
         const statusFacts = `Video prepared · ${project.captions.length} captions · ${englishLines} English subtitle lines · ${addedVisuals} added visuals${cameraBeats ? ` · ${cameraBeats} camera beats` : ''}`;
         const actionCopy = captionsOnly
           ? 'Captions are ready. Open them to read, edit, and save a timeline mapping.'
+          : making
+          ? 'Making the pictures for this story.'
+          : retryMissed
+          ? 'This story has no pictures on the video yet.'
           : needsAttention
           ? 'Automatic editing needs attention.'
           : hasGaps

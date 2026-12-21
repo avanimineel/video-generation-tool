@@ -753,9 +753,11 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
     if parameters.get("media_path"):
         card_w = max(8, int(width * 0.72))
         card_h = max(8, int(height * 0.42))
-        plate = plate.resize((card_w, card_h), Image.Resampling.LANCZOS)
-        left = (width - card_w) // 2
-        top = int(height * 0.28)
+        fitted = plate.copy()
+        fitted.thumbnail((card_w, card_h), Image.Resampling.LANCZOS)
+        left = (width - fitted.width) // 2
+        top = int(height * 0.28) + max(0, (card_h - fitted.height) // 2)
+        plate = fitted
     else:
         plate = plate.resize((width, height), Image.Resampling.LANCZOS)
         left = top = 0

@@ -2,7 +2,7 @@
 
 Story asks Gemini for the whole talk. Caption asks Qwen about one line. The picture is a still
 from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The animation is a
-move from Veo, then Krea. A missed still or move searches online for a matching picture or clip.
+move from Veo, then Krea, then a paper move drawn from the still. A stock photo is used only when no paper still came back.
 """
 from __future__ import annotations
 
@@ -154,6 +154,9 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
     cast = " ".join(str(context.get("cast") or "").split())
     if cast:
         parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
+    bible = " ".join(str(context.get("bible") or "").split())
+    if bible:
+        parts.append(f"Draw each character the same way in every scene. {bible}")
     if thing:
         parts.append(f"Subject: {thing}.")
     if move:
@@ -191,7 +194,10 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     prompt = paper_prompt(subject, action, context)
-    references = style_reference_paths()
+    references = []
+    for path in list((context or {}).get("anchors") or []) + style_reference_paths():
+        if path and path not in references:
+            references.append(path)
     still, still_note = _still(prompt, dest, references, seed=seed)
     if not still:
         return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
@@ -241,12 +247,13 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
     except Exception:
         return None, "The online picture service is not available."
     contents = []
-    for ref in list(references or [])[:3]:
+    for ref in list(references or [])[:4]:
         file = Path(ref)
         if not file.is_file():
             continue
+        mime = "image/jpeg" if file.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
         try:
-            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type="image/png"))
+            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type=mime))
         except Exception:
             continue
     contents.append(prompt)
@@ -538,13 +545,41 @@ def animate(prompt: str, still_path, output_path: Path) -> dict:
     """Veo on the saved Gemini keys, then Krea animating the still. Cloudflare makes pictures only."""
     if _under_test():
         return {"error": "The move is not asked during a test."}
-    made = _veo_move(prompt, output_path)
+    made = _veo_move(prompt, output_path, still_path)
     if made.get("path"):
         return made
     krea = _krea_move(prompt, still_path, output_path)
     if krea.get("path"):
         return krea
     return {"error": " ".join(part for part in (made.get("error"), krea.get("error")) if part)}
+
+
+def animate_paper_still(still_path, output_path: Path, seconds: float = 3.2) -> dict:
+    """Move the paper still itself. The overlay keeps the paper-cut picture."""
+    if _under_test():
+        return {"error": "The paper move is not drawn during a test."}
+    import subprocess
+
+    still = Path(still_path) if still_path else None
+    output_path = Path(output_path)
+    if not still or not still.is_file():
+        return {"error": "The paper still is not on disk, so this line keeps the graphic."}
+    span = max(1.2, min(float(seconds or 3.2), 4.0))
+    frames = max(36, int(round(span * 30)))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        "ffmpeg", "-y", "-loop", "1", "-i", str(still),
+        "-vf",
+        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,format=yuv420p",
+        "-frames:v", str(frames), "-an", str(output_path),
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except Exception:
+        return {"error": "The paper move took too long, so this line keeps the graphic."}
+    if completed.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 1000:
+        return {"error": "The paper move did not write, so this line keeps the graphic."}
+    return {"path": str(output_path), "model": "paper"}
 
 
 def _flux_wait(response) -> float:
@@ -598,7 +633,30 @@ def _flux_still(prompt: str, output_path: Path, seed: int = 0) -> tuple:
         return None, "The backup picture did not come back."
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(response.content)
+    _strip_backup_mark(output_path)
     return {"path": str(output_path), "model": FLUX_MODEL}, ""
+
+
+def _strip_backup_mark(path: Path) -> None:
+    """The free backup prints a corner mark. Cut that strip so the still can stay on the line."""
+    try:
+        from PIL import Image
+    except Exception:
+        return
+    try:
+        image = Image.open(path)
+        width, height = image.size
+        cut = max(28, int(height * 0.05))
+        if width < 32 or height - cut < 32:
+            return
+        cropped = image.crop((0, 0, width, height - cut))
+        suffix = path.suffix.lower()
+        if suffix in {".jpg", ".jpeg"}:
+            cropped.convert("RGB").save(path, quality=92)
+        else:
+            cropped.save(path)
+    except Exception:
+        return
 
 
 def _cursor_key() -> str:
@@ -665,7 +723,7 @@ def _png_from_text(text: str) -> bytes | None:
     return None
 
 
-def _veo_move(prompt: str, output_path: Path) -> dict:
+def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
     keys = _google_keys()
     if not keys:
         return {"error": "No picture key is set, so this line keeps the graphic."}
@@ -675,15 +733,23 @@ def _veo_move(prompt: str, output_path: Path) -> dict:
         from google.genai import types
     except Exception:
         return {"error": "The move service is not available, so this line keeps the graphic."}
+    image = None
+    still = Path(still_path) if still_path else None
+    if still and still.is_file():
+        try:
+            image = types.Image.from_file(location=str(still))
+        except Exception:
+            image = None
     limited = False
     missing = False
     for api_key in keys:
         client = genai.Client(api_key=api_key)
         for model in MOVE_MODELS:
             try:
+                source = types.GenerateVideosSource(prompt=prompt, image=image) if image else types.GenerateVideosSource(prompt=prompt)
                 operation = client.models.generate_videos(
                     model=model,
-                    source=types.GenerateVideosSource(prompt=prompt),
+                    source=source,
                     config=types.GenerateVideosConfig(number_of_videos=1, duration_seconds=4),
                 )
                 polls = 0

@@ -665,6 +665,8 @@ def carry_storyline(fresh: dict, previous) -> dict:
     previous_compare = previous.get("compare") if isinstance(previous, dict) else None
     if previous_compare and not fresh.get("compare"):
         fresh["compare"] = previous_compare
+    if isinstance(previous_compare, dict) and previous_compare.get("making"):
+        fresh["compare"] = previous_compare
     return fresh
 
 
@@ -775,6 +777,9 @@ def place_storyline(graphics, document: dict, state=None):
         end = min(float(beat.get("end") or start), start + 3.2)
         if end - start < 0.8:
             end = start + 1.2
+        later = next((float(row.get("start") or 0) for row in (document.get("beats") or []) if float(row.get("start") or 0) > float(beat.get("start") or 0) and row.get("kind") != "speaker" and row.get("show") is not False), None)
+        if later is not None:
+            end = min(end, later)
         if start >= float(beat.get("end") or end) - 0.2:
             continue
         if _hits(start, end, spans):
@@ -863,9 +868,13 @@ def refresh_storyline(state, scenes: bool = True):
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
     full = keep_plan(previous, document, applied=False, always_new=True)
     remember_storyline(state, full)
-    from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
+    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, store_readings
+    if planned.get("cast"):
+        boards = dict(boards) if isinstance(boards, dict) else {}
+        boards["_cast"] = planned.get("cast")
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     if scenes:
+        make_cast_anchors(state)
         produce_scenes(state)
         place_made_scenes(state)
     return full

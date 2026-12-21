@@ -914,6 +914,36 @@ export const GraphicsTabInspector: React.FC<GraphicsTabInspectorProps> = ({
                   </button>
                 </div>
 
+                {selectedGraphic.parameters?.look_overlay && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold text-neutral-700">
+                      {selectedGraphic.parameters?.overlay_kind === 'graphic_and_animation'
+                        ? 'Graphic and animation'
+                        : selectedGraphic.parameters?.overlay_kind === 'animation' || selectedGraphic.parameters?.move_url
+                          ? 'Animation'
+                          : 'Graphic'}
+                    </p>
+                    <div className="flex gap-2">
+                      {(selectedGraphic.parameters?.media_url || selectedGraphic.media_url) && (
+                        <img
+                          src={String(selectedGraphic.parameters?.media_url || selectedGraphic.media_url)}
+                          alt=""
+                          className="h-24 w-auto rounded border border-neutral-200 bg-white object-contain"
+                        />
+                      )}
+                      {selectedGraphic.parameters?.move_url && (
+                        <video
+                          src={String(selectedGraphic.parameters.move_url)}
+                          className="h-24 w-auto rounded border border-neutral-200 bg-white"
+                          muted
+                          playsInline
+                          controls
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] text-neutral-500 mb-0.5 block">Start Time (s)</label>
@@ -2266,7 +2296,7 @@ export const GraphicsTabInspector: React.FC<GraphicsTabInspectorProps> = ({
                     <div>
                       <div className="font-semibold text-xs text-neutral-900">#{idx + 1} {g.title}</div>
                       <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
-                        {g.start.toFixed(1)}s - {g.end.toFixed(1)}s ({g.template_id})
+                        {g.start.toFixed(1)}s - {g.end.toFixed(1)}s ({g.parameters?.overlay_kind === 'graphic_and_animation' ? 'Graphic and animation' : g.parameters?.overlay_kind === 'animation' ? 'Animation' : g.parameters?.look_overlay ? 'Graphic' : g.template_id})
                       </div>
                     </div>
                     <button
