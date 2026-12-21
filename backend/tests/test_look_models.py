@@ -353,8 +353,18 @@ def test_each_look_card_is_shared_by_the_still_and_the_move():
     assert "Look: Flat vector." in flat
     assert "sprite sheet" in flat
     assert "paper-craft photo" in flat
+    assert "#2F6FED" in flat
+    assert "Turnaround:" in flat
+    assert "Reject:" in flat
     assert "Look: Paper cut." in paper
     assert "Cream paper" in paper
+    assert "#F5F0E6" in paper
+    for look_id, card in LOOK_DETAILS.items():
+        brief = look_brief(look_id)
+        assert card["palette"] in brief
+        assert card["turnaround"] in brief
+        assert card["reject"] in brief
+        assert card["references"]
     still = look_prompt("book", "open", {"look": "flat_vector", "spoken": "this book opened my eyes"})
     move = move_prompt("book", "open", {"look": "flat_vector", "spoken": "this book opened my eyes"})
     assert flat in still

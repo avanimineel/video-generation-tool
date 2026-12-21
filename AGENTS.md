@@ -23,7 +23,7 @@ Welcome to the **DaVinci Resolve AI Editing Companion** project directory.
 
 4. **Shot Direction, Cast, and Overlay**:
    * Read `.agents/skills/shot-direction/SKILL.md`, `.agents/skills/story-looks/SKILL.md`, `.cursor/rules/shot-direction.mdc`, and `.cursor/rules/story-looks.mdc` before changing look stills, animation, the character bible, or overlay placement.
-   * Choose look offers twelve looks: paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. Each picture look uses the same story, mapped cast, still, and animation. Only the drawing style changes. The still, the animation, the cast picture, and the stock review all send `look_brief` for the selected look.
+   * Choose look offers twelve looks: paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. Each picture look uses the same story, mapped cast, still, and animation. Only the drawing style changes. The still, the animation, the cast picture, and the stock review all send `look_brief` for the selected look: locked palette, turnaround, light, camera, reject check, and motion.
    * The animation prompt carries at least the same story, mapped cast, and On this line detail as the still prompt. Who, Does, Move, and When create the animation.
    * Names that mean the same people share one look and one age. Daughters keep the girls' drawn age when the story gave it.
    * The overlay sits in the top section when that clears the speaker's head, otherwise in the lower section above the captions. It does not cover the speaker.
