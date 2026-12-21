@@ -393,6 +393,35 @@ def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
     assert "greet" in online["prompt"]
 
 
+def test_a_kinetic_look_does_not_draw_a_paper_move(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    paper_calls = []
+    monkeypatch.setattr("app.services.look_models.animate_paper_still", lambda *args, **kwargs: paper_calls.append(args) or {"path": "paper.mp4", "model": "paper"})
+    monkeypatch.setattr("app.services.look_models.animate", lambda *args, **kwargs: paper_calls.append(args) or {"error": "paper"})
+
+    def drawn(_state, _beat, _online, output):
+        from pathlib import Path
+
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"kinetic-move-bytes-padding-32xxxx")
+        return {"path": str(output), "model": "remotion"}
+
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", drawn)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("kinetic-move")
+    state.settings.overlay_styles = ["kinetic_captions"]
+    build_compare(state)
+    make_picture(state, 0, {"subject": "room", "action": "walk", "words": "greet", "motion": "rise"})
+    moved = make_move(state, 0)
+    online = moved["beats"][0]["online"]
+    assert paper_calls == []
+    assert online["look"] == "kinetic"
+    assert online["move_model"] == "remotion"
+    assert online["move_url"].endswith("compare_0.mp4")
+
+
 def test_a_first_reading_and_a_retry_make_each_scene(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     plans = _plans()

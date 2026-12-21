@@ -834,6 +834,11 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         beat["online"] = online
         _remember(state, document)
         return document
+    if look != "paper_cut":
+        online["note"] = "Choose a look for this video, then make the picture."
+        beat["online"] = online
+        _remember(state, document)
+        return document
     project_id = str(getattr(state, "id", "") or "preview")
     dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
     made = generate_paper_cut(
@@ -1131,7 +1136,7 @@ def _motion_card(document: dict, beat: dict, online: dict, story: str) -> dict:
 
 
 def make_move(state, index: int) -> dict:
-    """Animate this line from its brief. The video model goes first, then a paper move of the still."""
+    """Animate this line from its brief. The selected look decides the move."""
     document = _document(state)
     beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
     if beat is None:
@@ -1161,7 +1166,7 @@ def make_move(state, index: int) -> dict:
         from app.services.remotion_render import render_line_move
 
         rendered = render_line_move(state, beat, online, dest / "move.mp4")
-    else:
+    elif look == "paper_cut":
         from app.services.look_models import animate, paper_prompt
 
         context = _picture_context(document, beat, online)
@@ -1180,6 +1185,8 @@ def make_move(state, index: int) -> dict:
                 rendered = paper
             else:
                 rendered = {"error": paper.get("error") or rendered.get("error") or "The move did not come back."}
+    else:
+        rendered = {"error": "Choose a look for this video, then make the animation."}
     if rendered.get("path"):
         if online.get("media_path"):
             _still = {"still": online["media_path"], "move": rendered["path"]}
