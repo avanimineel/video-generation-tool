@@ -1230,10 +1230,11 @@ export const App: React.FC = () => {
         const needsAttention = !captionsOnly && !making && (retryMissed || (!storyApplied && Boolean(project.ai_ingestion?.errors?.length || project.ai_ingestion?.status === 'needs_review')));
         const hasGaps = project.ai_ingestion?.status === 'completed_with_gaps';
         const statusFacts = `Video prepared · ${project.captions.length} captions · ${englishLines} English subtitle lines · ${addedVisuals} added visuals${cameraBeats ? ` · ${cameraBeats} camera beats` : ''}`;
+        const readyPictures = ((project.ai_ingestion?.compare?.beats || []) as { online?: { show?: boolean; media_url?: string; move_url?: string; note?: string } }[]).filter((beat) => beat.online?.show && (beat.online?.media_url || beat.online?.move_url || beat.online?.note)).length;
         const actionCopy = captionsOnly
           ? 'Captions are ready. Open them to read, edit, and save a timeline mapping.'
           : making
-          ? 'Making the pictures for this story.'
+          ? (pictured ? `This new story is still running. ${readyPictures} of ${pictured} pictures are ready.` : 'This new story is still running.')
           : retryMissed
           ? 'This story has no pictures on the video yet.'
           : needsAttention
