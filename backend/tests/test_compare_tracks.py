@@ -519,6 +519,12 @@ def test_the_review_brief_names_the_action_on_the_line():
     assert "waving hello" in brief
     assert "when you walk into a room, greet everyone in it" in brief
     assert "story names" in brief
+    looked = scene_review_brief(
+        {"look": "flat_vector", "rows": [{"who": "guest", "does": "greet everyone", "move": "Wave"}]},
+        "when you walk into a room, greet everyone in it",
+    )
+    assert "Look: Flat vector." in looked
+    assert "selected look" in looked
 
 
 def test_scene_search_starts_with_the_spoken_line():

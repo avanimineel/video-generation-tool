@@ -164,9 +164,10 @@ def train_lines(lines: list, look_id: str, analyze=None) -> dict:
             previous = {}
         if isinstance(previous, dict) and previous.get("examples"):
             payload["examples"] = previous["examples"]
+    from app.services.look_models import look_brief, look_style, style_reference_paths
+    payload["style"] = look_style(look_id)
+    payload["brief"] = look_brief(look_id)
     if look_id == "paper_cut":
-        from app.services.look_models import PAPER_STYLE, style_reference_paths
-        payload["style"] = PAPER_STYLE
         payload["references"] = [str(item) for item in style_reference_paths()]
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return _report(

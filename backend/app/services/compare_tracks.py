@@ -898,10 +898,17 @@ def scene_review_brief(online: dict, spoken: str) -> str:
         parts.append(f"{does or move}. {search}".strip())
     action = "; ".join(parts)
     spoken = " ".join(str(spoken or "").split())
+    look = str(online.get("look") or "").strip()
+    look_line = ""
+    if look:
+        from app.services.look_models import look_brief
+        look_line = look_brief(look)
     return " ".join(part for part in (
         f"Show this action: {action}." if action else "",
         f"Spoken line: {spoken}." if spoken else "",
+        look_line,
         "Approve when the action is visible. The people do not need the story names.",
+        "Approve only when the picture is in the selected look." if look else "",
     ) if part)
 
 
