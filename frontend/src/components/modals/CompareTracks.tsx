@@ -198,6 +198,8 @@ export function CompareTracks({
   const [note, setNote] = useState('');
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [confirmStory, setConfirmStory] = useState('');
+  const [confirmMerge, setConfirmMerge] = useState<number | null>(null);
+  const [dividing, setDividing] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [sceneSaved, setSceneSaved] = useState<number | null>(null);
   const beatsRef = useRef<StoryBeat[]>([]);
@@ -241,6 +243,8 @@ export function CompareTracks({
     setStoryBeats(next?.beats || []);
     setEditing(null);
     setConfirmRetry(false);
+    setConfirmMerge(null);
+    setDividing(null);
   }
 
   const marked = beats.some((beat) => beat.choice?.story || beat.choice?.picture || beat.choice?.move);
@@ -477,6 +481,36 @@ export function CompareTracks({
     }
   }
 
+  async function mergeScene(index: number) {
+    setWorking(`merge-${index}`);
+    setNote('');
+    try {
+      const result = await api.compareTracks(project.id, { action: 'merge', index });
+      onSaved(result.project);
+      setConfirmMerge(null);
+      setNote('These two scenes are now one. The spoken words stayed.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'These scenes could not be merged.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function divideScene(index: number, atWord: number) {
+    setWorking(`divide-${index}`);
+    setNote('');
+    try {
+      const result = await api.compareTracks(project.id, { action: 'divide', index, at_word: atWord });
+      onSaved(result.project);
+      setDividing(null);
+      setNote('This scene is now two. The spoken words stayed.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'This scene could not be divided.');
+    } finally {
+      setWorking('');
+    }
+  }
+
   async function retry() {
     setConfirmRetry(false);
     setWorking('retry');
@@ -602,12 +636,63 @@ export function CompareTracks({
                     <button type="button" onClick={() => onSeek(beat.start)} className="shrink-0 rounded bg-neutral-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-neutral-800 hover:bg-neutral-200">
                       {Number(beat.start).toFixed(2)}s
                     </button>
-                    <p className="text-xs text-neutral-900 flex-1">{beat.text}</p>
+                    {dividing === beat.index ? (
+                      <p className="text-xs text-neutral-900 flex-1">
+                        {beat.text.split(/\s+/).filter(Boolean).map((word, wordIndex) => (
+                          <button
+                            key={`${beat.index}-${wordIndex}-${word}`}
+                            type="button"
+                            disabled={wordIndex === 0 || working !== '' || making > 0}
+                            onClick={() => { void divideScene(beat.index, wordIndex); }}
+                            className="mr-1 mb-1 rounded border border-neutral-300 bg-white px-1 py-0.5 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-40"
+                          >
+                            {word}
+                          </button>
+                        ))}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-neutral-900 flex-1">{beat.text}</p>
+                    )}
                     <button type="button" onClick={() => setEditing(openRow ? null : beat.index)} className="shrink-0 rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">
                       {openRow ? 'Close' : 'Edit'}
                     </button>
                   </div>
                   <p className="text-[11px] text-neutral-500">{beat.before ? `Before: ${beat.before}` : 'Start of the talk'}{beat.after ? ` · After: ${beat.after}` : ''}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {confirmMerge === beat.index ? (
+                      <>
+                        <p className="text-[11px] text-neutral-700">Merge with the next scene. This picture stays, and both lines stay spoken.</p>
+                        <button type="button" disabled={working !== '' || making > 0} onClick={() => { void mergeScene(beat.index); }} className="rounded-md bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-50">
+                          {working === `merge-${beat.index}` ? 'Merging…' : 'Merge with next'}
+                        </button>
+                        <button type="button" onClick={() => setConfirmMerge(null)} className="rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">Cancel</button>
+                      </>
+                    ) : dividing === beat.index ? (
+                      <>
+                        <p className="text-[11px] text-neutral-700">Pick the word where the second scene starts.</p>
+                        <button type="button" onClick={() => setDividing(null)} className="rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">Cancel</button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={working !== '' || making > 0 || !beat.after}
+                          onClick={() => { setConfirmMerge(beat.index); setDividing(null); }}
+                          className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Merge with next
+                        </button>
+                        <button
+                          type="button"
+                          disabled={working !== '' || making > 0 || beat.text.split(/\s+/).filter(Boolean).length < 2}
+                          onClick={() => { setDividing(beat.index); setConfirmMerge(null); }}
+                          className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Divide
+                        </button>
+                      </>
+                    )}
+                  </div>
                   <div className="relative flex h-36 items-center justify-center overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
                     {media?.kind === 'move' && <video src={media.url} className="h-full w-full bg-white object-contain" muted playsInline controls />}
                     {media?.kind === 'picture' && <img src={media.url} alt="" className="h-full w-full bg-white object-contain" />}

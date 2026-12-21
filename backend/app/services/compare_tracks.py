@@ -532,6 +532,221 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
     return document
 
 
+def _beat_position(beats: list, index: int) -> int | None:
+    for position, beat in enumerate(beats or []):
+        try:
+            if int(beat.get("index", -1)) == int(index):
+                return position
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _has_picture(reading: dict | None) -> bool:
+    reading = reading or {}
+    return bool(reading.get("media_path") or reading.get("move_path") or reading.get("media_url") or reading.get("move_url"))
+
+
+def _copy_reading(reading: dict | None) -> dict:
+    return dict(reading or {})
+
+
+def _clear_picture(reading: dict) -> dict:
+    cleared = dict(reading)
+    for key in ("media_path", "media_url", "move_path", "move_url", "still_model", "move_model", "prompt", "animation_prompt", "note", "motion_card", "cloud_story"):
+        if key == "motion_card":
+            cleared[key] = {}
+        else:
+            cleared[key] = ""
+    return cleared
+
+
+def _relink_beats(beats: list) -> list:
+    linked = []
+    for index, beat in enumerate(beats):
+        row = dict(beat)
+        row["index"] = index
+        row["before"] = beats[index - 1].get("text") or "" if index else ""
+        row["after"] = beats[index + 1].get("text") or "" if index + 1 < len(beats) else ""
+        linked.append(row)
+    return linked
+
+
+def _story_beats_from_compare(beats: list) -> list:
+    rows = []
+    for beat in beats:
+        online = beat.get("online") or {}
+        show = bool(online.get("show"))
+        rows.append({
+            "index": beat.get("index"),
+            "start": beat.get("start"),
+            "end": beat.get("end"),
+            "text": beat.get("text") or "",
+            "show": show,
+            "kind": "picture" if show else "speaker",
+            "characters": online.get("subject") or "",
+            "action": online.get("action") or "",
+            "motion": online.get("motion") or "",
+            "label": online.get("words") or "",
+            "reason": online.get("reason") or "",
+            "rows": online.get("rows") if isinstance(online.get("rows"), list) else [],
+        })
+    return rows
+
+
+def _write_active_scene_beats(state, beats: list) -> None:
+    """Keep the open story on the same scene spans. Captions stay as spoken."""
+    from app.services.shortform_pipeline import remember_storyline
+
+    storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if not isinstance(storyline, dict):
+        return
+    story_beats = _story_beats_from_compare(beats)
+    active = str(storyline.get("active") or "")
+    versions = []
+    for version in storyline.get("versions") or []:
+        if not isinstance(version, dict):
+            continue
+        row = dict(version)
+        if not active or row.get("id") == active:
+            row["beats"] = story_beats
+        versions.append(row)
+    updated = dict(storyline)
+    updated["beats"] = story_beats
+    if versions:
+        updated["versions"] = versions
+    remember_storyline(state, updated)
+
+
+def _word_value(word, name: str):
+    if isinstance(word, dict):
+        return word.get(name)
+    return getattr(word, name, None)
+
+
+def _span_words(state, start: float, end: float) -> list:
+    found = []
+    for caption in getattr(state, "captions", None) or []:
+        for word in getattr(caption, "words", None) or []:
+            try:
+                word_start = float(_word_value(word, "start") or 0)
+                word_end = float(_word_value(word, "end") or word_start)
+            except (TypeError, ValueError):
+                continue
+            if word_end > start and word_start < end:
+                found.append(word)
+    return found
+
+
+def _split_time(state, beat: dict, at_word: int, words: list) -> float:
+    start = float(beat.get("start") or 0)
+    end = float(beat.get("end") or start)
+    timed = _span_words(state, start, end)
+    cut = None
+    if len(timed) == len(words) and 0 < at_word < len(timed):
+        try:
+            cut = float(_word_value(timed[at_word], "start") or 0)
+        except (TypeError, ValueError):
+            cut = None
+    if cut is None:
+        cut = start + (end - start) * (at_word / max(len(words), 1))
+    if cut <= start + 0.05:
+        cut = start + 0.05
+    if cut >= end - 0.05:
+        cut = end - 0.05
+    return round(cut, 2)
+
+
+def _refuse_while_making(document: dict) -> None:
+    if document.get("making"):
+        raise ValueError("Pictures for this story are still being made.")
+
+
+def merge_scenes(state, index: int) -> dict:
+    """Join this scene with the next one. The spoken words stay, and the captions stay."""
+    document = _document(state)
+    _refuse_while_making(document)
+    beats = list(document.get("beats") or [])
+    position = _beat_position(beats, index)
+    if position is None:
+        raise ValueError("That scene is not on this story.")
+    if position + 1 >= len(beats):
+        raise ValueError("There is no next scene to merge.")
+    left = dict(beats[position])
+    right = dict(beats[position + 1])
+    left_online = _copy_reading(left.get("online"))
+    right_online = _copy_reading(right.get("online"))
+    kept_online = left_online if _has_picture(left_online) or not _has_picture(right_online) else right_online
+    kept_local = _copy_reading(left.get("local") if _has_picture(left.get("local")) or not _has_picture(right.get("local")) else right.get("local"))
+    show = bool(left_online.get("show") or right_online.get("show"))
+    if show and not kept_online.get("show"):
+        kept_online["show"] = True
+        if not (kept_online.get("rows") or kept_online.get("subject") or kept_online.get("action") or kept_online.get("words")):
+            source = left_online if left_online.get("show") else right_online
+            for key in ("subject", "action", "motion", "words", "rows", "reason"):
+                if source.get(key):
+                    kept_online[key] = source.get(key)
+    kept_online["show"] = show
+    merged = {
+        "index": position,
+        "start": left.get("start"),
+        "end": right.get("end"),
+        "text": " ".join(part for part in (left.get("text") or "", right.get("text") or "") if part).strip(),
+        "before": left.get("before") or "",
+        "after": right.get("after") or "",
+        "local": kept_local,
+        "online": kept_online,
+        "choice": dict(left.get("choice") or right.get("choice") or {}),
+    }
+    beats[position:position + 2] = [merged]
+    document["beats"] = _relink_beats(beats)
+    document["built_at"] = datetime.now(timezone.utc).isoformat()
+    _remember(state, document)
+    _write_active_scene_beats(state, document["beats"])
+    place_made_scenes(state)
+    return _document(state)
+
+
+def divide_scene(state, index: int, at_word: int) -> dict:
+    """Split this scene at a spoken word. The words stay, and the captions stay."""
+    document = _document(state)
+    _refuse_while_making(document)
+    beats = list(document.get("beats") or [])
+    position = _beat_position(beats, index)
+    if position is None:
+        raise ValueError("That scene is not on this story.")
+    beat = dict(beats[position])
+    words = str(beat.get("text") or "").split()
+    if len(words) < 2:
+        raise ValueError("This scene needs two spoken words before it can be divided.")
+    try:
+        cut_at = int(at_word)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Pick a word after the first word.") from exc
+    if cut_at < 1 or cut_at >= len(words):
+        raise ValueError("Pick a word after the first word.")
+    cut = _split_time(state, beat, cut_at, words)
+    first = dict(beat)
+    second = dict(beat)
+    first["end"] = cut
+    first["text"] = " ".join(words[:cut_at])
+    second["start"] = cut
+    second["text"] = " ".join(words[cut_at:])
+    second["local"] = _clear_picture(_copy_reading(beat.get("local")))
+    second_online = _clear_picture(_copy_reading(beat.get("online")))
+    if second_online.get("show"):
+        second_online["reason"] = "Divided from the scene before it."
+    second["online"] = second_online
+    second["choice"] = {"story": "", "picture": "", "move": ""}
+    beats[position:position + 1] = [first, second]
+    document["beats"] = _relink_beats(beats)
+    document["built_at"] = datetime.now(timezone.utc).isoformat()
+    _remember(state, document)
+    _write_active_scene_beats(state, document["beats"])
+    place_made_scenes(state)
+    return _document(state)
+
+
 def _keep_edited_line(state, index: int, online: dict) -> None:
     """Keep the typed characters on the open story so the next open still offers a picture."""
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")

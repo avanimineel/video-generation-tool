@@ -729,3 +729,56 @@ def test_a_stock_look_searches_the_story_line(monkeypatch, tmp_path):
     assert online["media_path"]
     picture = [item for item in state.graphics if item.template_id == "look_effect"]
     assert picture[0].parameters["effect"] == "stock_scene"
+
+
+def test_merge_and_divide_keep_the_spoken_words_and_the_captions(monkeypatch):
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import divide_scene, merge_scenes, store_readings
+
+    state = _state("merge-divide")
+    store_readings(
+        state,
+        "A guest walks into a room.",
+        "The visit comes first.",
+        {
+            0: {"show": True, "characters": "room", "action": "walk", "kind": "picture", "reason": "The line names a room."},
+            1: {"show": True, "characters": "seat", "action": "offer", "kind": "picture", "reason": "The line names a seat."},
+        },
+        save_version=True,
+    )
+    captions = [(caption.text, caption.start, caption.end) for caption in state.captions]
+    merged = merge_scenes(state, 0)
+    assert len(merged["beats"]) == 1
+    assert merged["beats"][0]["text"] == "when you walk into a room, greet everyone in it get up and offer your seat"
+    assert merged["beats"][0]["start"] == 0.2
+    assert merged["beats"][0]["end"] == 5.2
+    assert [(caption.text, caption.start, caption.end) for caption in state.captions] == captions
+    assert len(state.ai_ingestion["storyline"]["beats"]) == 1
+    assert state.ai_ingestion["storyline"]["beats"][0]["text"] == merged["beats"][0]["text"]
+
+    divided = divide_scene(state, 0, 10)
+    assert len(divided["beats"]) == 2
+    assert divided["beats"][0]["text"] == "when you walk into a room, greet everyone in it get"
+    assert divided["beats"][1]["text"] == "up and offer your seat"
+    assert divided["beats"][0]["end"] == divided["beats"][1]["start"]
+    assert [(caption.text, caption.start, caption.end) for caption in state.captions] == captions
+    assert [beat["text"] for beat in state.ai_ingestion["storyline"]["beats"]] == [beat["text"] for beat in divided["beats"]]
+
+
+def test_the_last_scene_cannot_merge_and_one_word_cannot_divide(monkeypatch):
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import divide_scene, merge_scenes, store_readings
+
+    state = _state("merge-limits")
+    store_readings(state, "A guest walks into a room.", "The visit comes first.", {}, save_version=True)
+    try:
+        merge_scenes(state, 1)
+        raise AssertionError("the last scene merged")
+    except ValueError as exc:
+        assert "next scene" in str(exc)
+    state.ai_ingestion["compare"]["beats"][0]["text"] = "Hello"
+    try:
+        divide_scene(state, 0, 1)
+        raise AssertionError("one word divided")
+    except ValueError as exc:
+        assert "two spoken words" in str(exc)
