@@ -449,3 +449,58 @@ def test_creator_preset_is_reused_for_the_same_domain(tmp_path):
     assert saved["styles"] == ["punch_in", "kinetic_captions"]
     assert saved["punch_scale"] == 1.12
     assert load_creator_preset("medical", tmp_path) == {}
+
+
+def test_a_saved_story_keeps_the_look_and_the_last_run():
+    from app.services.shortform_pipeline import fill_story_run, store_story
+
+    state = SimpleNamespace(
+        id="story-look",
+        graphics=[],
+        settings=SimpleNamespace(
+            picture_plan="story",
+            overlay_choice_made=True,
+            overlay_styles=["flat_cartoon", "sfx"],
+        ),
+        ai_ingestion={
+            "status": "needs_review",
+            "errors": [],
+            "summary": {
+                "outcome": "needs_attention",
+                "scorecard": {"reasons": ["No planned visual reached the timeline."]},
+            },
+            "compare": {
+                "making": 0,
+                "beats": [{
+                    "index": 1,
+                    "online": {
+                        "show": True,
+                        "look": "flat_vector",
+                        "media_path": "/tmp/still.jpg",
+                        "move_path": "/tmp/move.mp4",
+                        "note": "The move is on this line.",
+                    },
+                }],
+            },
+        },
+    )
+    document, _count = store_story(state, "Two books.", "The titles stay.", [
+        {"start": 0.2, "end": 1.2, "text": "Hello there", "show": False, "reason": "A greeting stays on the speaker."},
+    ], False)
+    assert document["versions"][0]["look"] == "flat_vector"
+    assert document["versions"][0]["look_label"] == "Flat vector"
+    filled = fill_story_run(state)
+    version = filled.ai_ingestion["storyline"]["versions"][0]
+    assert version["look_label"] == "Flat vector"
+    assert version["status"] == "needs_attention"
+    assert "No planned visual reached the timeline." in version["error"]
+
+
+def test_a_provider_error_keeps_the_readable_message():
+    from app.services.shortform_pipeline import _plain_error
+
+    raw = 'AI providers unavailable: gemini-3-flash-preview HTTP 400: {\n  "error": {\n    "message": "API key not valid. Please pass a valid API key."\n  }\n}\n | cursor: Cursor model composer-2.5 timed out after 90s'
+    plain = _plain_error(raw)
+    assert "API key not valid" in plain
+    assert "timed out after 90s" in plain
+    assert "INVALID_ARGUMENT" not in plain

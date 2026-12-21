@@ -15,4 +15,5 @@ Before changing the story spine, paper-cut scenes, look overlays, the animation 
 - Story names that mean the same people share one bible look, one age, and one reference picture. Girls, daughter, daughters, toddlers, and children stay the same drawn age when the story gives that age. Every bible character gets a reference picture.
 - The overlay sits in the top section of the frame when that section clears the speaker's head. When the head sits high, the overlay moves to the lower section above the captions. It does not cover the speaker or the main characters. Preview, export, and Remotion keep the overlay off the speaker. Captions stay on their spoken position.
 - While Try again is still making pictures, Story and the main status line say this new story is still running.
+- Each saved story on Story shows the look it used, whether that run finished, and the last error when the run needs attention or did not finish.
 - On Story, Merge with next joins this scene with the following scene, and Divide splits this scene at a spoken word. The spoken words stay. The captions stay.
