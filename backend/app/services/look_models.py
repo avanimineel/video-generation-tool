@@ -506,6 +506,11 @@ def _limit(exc: Exception) -> bool:
     return "429" in text or "RESOURCE_EXHAUSTED" in text
 
 
+def _invalid_key(exc: Exception) -> bool:
+    text = str(exc)
+    return "API_KEY_INVALID" in text or "API key not valid" in text or "401" in text or "403" in text
+
+
 def _missing(exc: Exception) -> bool:
     text = str(exc)
     return "404" in text or "NOT_FOUND" in text or "not found" in text.lower()
@@ -559,7 +564,7 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                     ),
                 )
             except Exception as exc:
-                if _limit(exc):
+                if _limit(exc) or _invalid_key(exc):
                     limited = True
                     break
                 continue
@@ -1077,7 +1082,7 @@ def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
                 output_path.write_bytes(raw)
                 return {"path": str(output_path), "model": model}
             except Exception as exc:
-                if _limit(exc):
+                if _limit(exc) or _invalid_key(exc):
                     limited = True
                     break
                 if _missing(exc):

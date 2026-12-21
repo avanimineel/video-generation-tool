@@ -113,8 +113,25 @@ def stored_studio_keys():
         'krea_api_key': get_provider_key('KREA_API_KEY'),
     }
 
+def _dotenv_values():
+    """Keys written in .env. A saved credential can hide these from os.environ."""
+    values = {}
+    real_backend = Path(__file__).resolve().parent.parent.parent
+    if os.getenv('COMPANION_TEST_MODE') == '1' and BASE_DIR.resolve() == real_backend.resolve():
+        return values
+    for candidate in (BASE_DIR.parent / '.env', BASE_DIR / '.env'):
+        if not candidate.exists():
+            continue
+        for line in candidate.read_text().splitlines():
+            line = line.strip().removeprefix('export ')
+            if line and not line.startswith('#') and '=' in line:
+                key, value = line.split('=', 1)
+                values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
 def provider_keys(name='GEMINI_API_KEY'):
-    """Picture keys in the order they are tried. A later key is used when an earlier one is over its limit."""
+    """Picture keys in the order they are tried. A later key is used when an earlier one is invalid or over its limit."""
     reload_env()
     found = []
 
@@ -130,6 +147,13 @@ def provider_keys(name='GEMINI_API_KEY'):
             add(key)
         for index in range(2, 9):
             add(os.getenv(f'GEMINI_API_KEY_{index}'))
+        file_values = _dotenv_values()
+        add(file_values.get('GEMINI_API_KEY'))
+        add(file_values.get('GOOGLE_API_KEY'))
+        for key in split_keys(file_values.get('GEMINI_API_KEYS')):
+            add(key)
+        for index in range(2, 9):
+            add(file_values.get(f'GEMINI_API_KEY_{index}'))
         return found
     add(os.getenv(name))
     return found

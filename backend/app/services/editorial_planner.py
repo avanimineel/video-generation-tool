@@ -268,8 +268,11 @@ def cursor_json(prompt, schema=None, timeout=120, image_parts=None, model=None):
 
 
 def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=None):
-    key=configured_key('GEMINI_API_KEY')
-    if not key:raise ValueError('GEMINI_API_KEY is missing or is a test placeholder.')
+    from app.core.config import provider_keys
+
+    keys = provider_keys('GEMINI_API_KEY')
+    if not keys:
+        raise ValueError('GEMINI_API_KEY is missing or is a test placeholder.')
     config={'responseMimeType':'application/json','temperature':.2}
     if schema:config['responseJsonSchema']=schema
     models = list(dict.fromkeys([
@@ -283,53 +286,59 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
     requests_made=0
     quota_hit=False
     # 502/503/504 and a spent rate limit mean Gemini cannot plan this call.
-    # Walk the model list first. If every model is unavailable, use Cursor.
+    # Walk the saved keys, then the model list. If every key is unavailable, use Cursor.
     outage=False
-    stop=False
-    for model in models:
-        for attempt in range(2):
-            if max_requests is not None and requests_made >= max_requests:
-                raise ValueError('Visual review request budget exhausted: ' + ' | '.join(errors))
-            requests_made += 1
-            try:
-                response=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':key},json={'contents':[{'parts':[{'text':prompt}]+(image_parts or [])}],'generationConfig':config},timeout=(10,timeout))
-                if response.status_code!=200:
-                    err_msg = f'{model} HTTP {response.status_code}: {safe_error(response.text)}'
-                    if gemini_daily_quota(response.status_code, response.text):
-                        errors.append(err_msg)
-                        quota_hit=True
-                        break
-                    invalid_key = response.status_code in (401, 403) or (
-                        response.status_code == 400 and (
-                            'API_KEY_INVALID' in response.text or 'API key not valid' in response.text
+    for key in keys:
+        stop=False
+        for model in models:
+            for attempt in range(2):
+                if max_requests is not None and requests_made >= max_requests:
+                    raise ValueError('Visual review request budget exhausted: ' + ' | '.join(errors))
+                requests_made += 1
+                try:
+                    response=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':key},json={'contents':[{'parts':[{'text':prompt}]+(image_parts or [])}],'generationConfig':config},timeout=(10,timeout))
+                    if response.status_code!=200:
+                        err_msg = f'{model} HTTP {response.status_code}: {safe_error(response.text)}'
+                        if gemini_daily_quota(response.status_code, response.text):
+                            errors.append(err_msg)
+                            quota_hit=True
+                            stop=True
+                            break
+                        invalid_key = response.status_code in (401, 403) or (
+                            response.status_code == 400 and (
+                                'API_KEY_INVALID' in response.text or 'API key not valid' in response.text
+                            )
                         )
-                    )
-                    if invalid_key:
+                        if invalid_key:
+                            errors.append(err_msg)
+                            outage = True
+                            stop = True
+                            break
+                        if response.status_code in (429, 503, 504) and attempt == 0:
+                            time.sleep(1.5)
+                            continue
                         errors.append(err_msg)
-                        outage = True
-                        stop = True
-                        break
-                    if response.status_code in (429, 503, 504) and attempt == 0:
-                        time.sleep(1.5)
+                        if response.status_code in (429, 500, 502, 503, 504):
+                            outage = True
+                        if response.status_code in (404,429,500,502,503,504):break
+                        raise ValueError(errors[-1])
+                    data=response.json()
+                    parts=data.get('candidates',[{}])[0].get('content',{}).get('parts',[])
+                    result=json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
+                    return result
+                except (requests.Timeout,requests.ConnectionError) as exc:
+                    if attempt == 0:
+                        time.sleep(1.0)
                         continue
-                    errors.append(err_msg)
-                    if response.status_code in (429, 500, 502, 503, 504):
-                        outage = True
-                    if response.status_code in (404,429,500,502,503,504):break
-                    raise ValueError(errors[-1])
-                data=response.json()
-                parts=data.get('candidates',[{}])[0].get('content',{}).get('parts',[])
-                result=json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
-                return result
-            except (requests.Timeout,requests.ConnectionError) as exc:
-                if attempt == 0:
-                    time.sleep(1.0)
-                    continue
-                errors.append(model+': '+safe_error(exc))
+                    errors.append(model+': '+safe_error(exc))
+                    break
+            if quota_hit or stop:
                 break
-        if quota_hit or stop:
-            break
-    if quota_hit or outage:
+        if quota_hit:
+            quota_hit=False
+            outage=True
+            continue
+    if outage:
         try:
             return cursor_json(prompt, schema, timeout=max(int(timeout or 75), 90), image_parts=image_parts)
         except Exception as exc:

@@ -70,6 +70,44 @@ def test_the_next_gemini_key_is_used_when_the_first_is_over_its_limit(monkeypatc
     assert (tmp_path / "still.png").read_bytes() == b"png-bytes"
 
 
+def test_an_invalid_picture_key_tries_the_next_saved_key(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    calls = []
+
+    class FakeModels:
+        def __init__(self, api_key):
+            self.api_key = api_key
+
+        def generate_content(self, **kwargs):
+            calls.append(self.api_key)
+            if self.api_key == "bad-key":
+                raise RuntimeError("400 API_KEY_INVALID API key not valid")
+
+            class Inline:
+                data = b"png-bytes"
+
+            class Part:
+                inline_data = Inline()
+
+            class Response:
+                parts = [Part()]
+
+            return Response()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels(api_key)
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["bad-key", "fresh-key"])
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    made, note = look_models._gemini_still("a door", tmp_path / "still.png")
+    assert calls == ["bad-key", "fresh-key"]
+    assert made["model"] == "gemini-3.1-flash-image"
+    assert note == ""
+
+
 def test_one_limited_key_does_not_claim_another_was_tried(monkeypatch, tmp_path):
     from app.services import look_models
     import google.genai as genai

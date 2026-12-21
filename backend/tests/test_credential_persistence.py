@@ -123,6 +123,13 @@ def test_picture_keys_are_tried_in_order(vault):
     assert config.provider_keys() == ['first-real-secret', 'alias-real-secret', 'second-real-secret']
 
 
+def test_a_saved_gemini_key_does_not_hide_the_env_key(vault):
+    config.save_env_key('GEMINI_API_KEY', 'saved-invalid-secret')
+    config.BASE_DIR.mkdir()
+    (config.BASE_DIR / '.env').write_text('GEMINI_API_KEY=env-working-secret\n', encoding='utf-8')
+    assert config.provider_keys() == ['saved-invalid-secret', 'env-working-secret']
+
+
 def test_google_alias_and_provider_share_lookup(vault):
     from app.services.media_providers.google_ai import GoogleAIProvider
     config.save_env_key('GOOGLE_API_KEY','alias-real-secret')
