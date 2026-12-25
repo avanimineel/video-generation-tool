@@ -151,6 +151,7 @@ class StorylineRequest(BaseModel):
     beats: list = []
     name: str = ""
     version_id: str = ""
+    guidance: str = ""
 
 
 @router.post("/{project_id}/storyline")
@@ -171,7 +172,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
             compare = (state.ai_ingestion or {}).get("compare") or {}
             if compare.get("making") and _scene_job_running(project_id):
                 raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
-            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
+            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False, guidance=str(req.guidance or "").strip()))
             from app.services.compare_tracks import drop_look_overlays
 
             drop_look_overlays(state)

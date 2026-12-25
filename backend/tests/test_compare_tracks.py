@@ -824,3 +824,79 @@ def test_an_edited_prompt_is_kept_for_the_next_picture(monkeypatch, tmp_path):
         raise AssertionError("a shorter animation prompt was saved")
     except ValueError as exc:
         assert "same detail" in str(exc)
+
+
+def test_cast_anchors_regenerate_when_look_changes(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    seen_looks = []
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        look = (context or {}).get("look") or ""
+        seen_looks.append(look)
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.png"
+        out.write_bytes(f"img-{look}-{subject}".encode())
+        return {"still": str(out), "model": "gemini-3.1-flash-image", "move": "", "move_model": "", "prompt": f"prompt-{look}"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    from app.services.compare_tracks import make_cast_anchors
+
+    state = _state("anchor-look-switch")
+    state.ai_ingestion = {
+        "compare": {
+            "story_online": "A guest waves.",
+            "cast": ["guest"],
+            "cast_bible": [{"characterId": "guest", "name": "guest", "visualDescription": "friendly guest"}],
+            "beats": [{"index": 0, "text": "guest waves"}],
+        }
+    }
+    state.settings.overlay_styles = ["paper_purple", "sfx"]
+    first = make_cast_anchors(state)
+    assert first[0]["anchorLook"] == "paper_cut"
+    assert "cast_paper_cut_guest" in first[0]["anchorImagePath"]
+
+    # Switching look to flat_vector must generate a new look-scoped anchor rather than reusing paper_cut
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    second = make_cast_anchors(state)
+    assert second[0]["anchorLook"] == "flat_vector"
+    assert "cast_flat_vector_guest" in second[0]["anchorImagePath"]
+    assert seen_looks == ["paper_cut", "flat_vector"]
+
+
+def test_retry_story_versions_use_distinct_asset_stems_and_vision_reject_retries_once(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    gen_prompts = []
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        from PIL import Image
+
+        gen_prompts.append((context or {}).get("prompt") or "")
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.png"
+        Image.new("RGB", (32, 32), (20 * len(gen_prompts) % 255, 80, 140)).save(out)
+        return {"still": str(out), "model": "gemini-3.1-flash-image", "move": "", "move_model": "", "prompt": (context or {}).get("prompt") or f"draw {subject}"}
+
+    checks = []
+
+    def fake_reject(path, look=""):
+        checks.append(look)
+        return "multi-panel grid or contact sheet" if len(checks) == 1 else ""
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    monkeypatch.setattr("app.services.compare_tracks.picture_reject_reason", fake_reject)
+    from app.services.compare_tracks import make_picture, store_readings
+    from app.services.shortform_pipeline import store_story
+
+    state = _state("version-assets")
+    store_story(state, "Story one", "Why one", [{"index": 0, "start": 0.2, "end": 1.2, "text": "Open the door", "show": True, "characters": "door", "action": "open"}], False)
+    store_story(state, "Story two", "Why two", [{"index": 0, "start": 0.2, "end": 1.2, "text": "Open the door", "show": True, "characters": "door", "action": "open"}], False)
+    store_readings(state, "Story two", "Why two", {0: {"show": True, "characters": "door", "action": "open", "motion": "Swing open", "label": "door"}}, save_version=False)
+
+    doc = make_picture(state, 0)
+    online = doc["beats"][0]["online"]
+    assert len(checks) == 2
+    assert "Strictly avoid: multi-panel grid or contact sheet." in gen_prompts[1]
+    assert online["media_url"].endswith("compare_0.png")
+    assert online["media_url"] != "/api/media/version-assets/asset/compare_0.png"

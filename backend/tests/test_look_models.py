@@ -409,3 +409,30 @@ def test_each_look_card_is_shared_by_the_still_and_the_move():
     assert flat in move
     assert "Keep the selected look for the whole move." in move
     assert "Look: Paper cut." not in still
+
+
+def test_prompts_are_front_loaded_deduplicated_and_krea_preserves_motion_rows():
+    from app.services.look_models import compact_move_prompt, look_brief, look_prompt, move_prompt
+
+    context = {
+        "look": "flat_vector",
+        "story": "A guest walks into a room and greets everyone.",
+        "spoken": "when you walk into a room, greet everyone in it",
+        "cast": "guest, room",
+        "bible": "guest: tall flat vector character wearing a blue jacket",
+        "on_line": "guest, blue: greet everyone in it. Move: Wave. When “greet everyone in it”.",
+    }
+    still = look_prompt("guest", "wave", context)
+    brief = look_brief("flat_vector")
+    assert still.count(brief) == 1
+    assert still.index("Subject: guest.") < still.index(brief)
+    assert still.index("On this line.") < still.index(brief)
+
+    move = move_prompt("guest", "wave", context)
+    assert move.count(brief) == 1
+
+    padded = ("filler detail " * 140) + " Animate this still. On this line. guest, blue: greet everyone. Move: Wave."
+    compacted = compact_move_prompt(padded, 1500)
+    assert len(compacted) <= 1500
+    assert "Animate this still." in compacted
+    assert "Move: Wave." in compacted

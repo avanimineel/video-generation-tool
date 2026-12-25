@@ -359,10 +359,14 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
 
 
 def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The named characters first, then the selected look and this line in this story."""
+    """Front-load the scene, cast, and On this line rows, then the single shared look card."""
     context = context or {}
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
     thing = " ".join(str(subject or "").split())
+    move = " ".join(str(action or "").split())
+    cast = " ".join(str(context.get("cast") or "").split())
+    bible = " ".join(str(context.get("bible") or "").split())
+    on_line = " ".join(str(context.get("on_line") or "").split())
     parts = []
     scene = "paper-cut" if look == "paper_cut" else look.replace("_", " ")
     if thing:
@@ -372,7 +376,24 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
             "a flower looks like a flower, a book looks like a book. "
             "Do not draw loose abstract scraps or empty geometric blocks."
         )
-    parts.append(look_style(look))
+    if thing:
+        parts.append(f"Subject: {thing}.")
+    if move:
+        parts.append(f"Action: {move}.")
+    if on_line:
+        parts.append(f"On this line. {on_line} Move only these characters through these actions.")
+    if context.get("story") or context.get("spoken"):
+        parts.append(
+            "This talk. "
+            f"Story: {context.get('story') or ''}. "
+            f"Before: {context.get('before') or ''}. "
+            f"Spoken: {context.get('spoken') or ''}. "
+            f"After: {context.get('after') or ''}."
+        )
+    if cast:
+        parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
+    if bible:
+        parts.append(f"Draw each character the same way in every scene. {bible}")
     parts.append(look_brief(look))
     if look == "paper_cut" and style_reference_paths():
         parts.append(
@@ -405,49 +426,45 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
                     )
         except Exception:
             pass
-    if context.get("story") or context.get("spoken"):
-        parts.append(
-            "This talk. "
-            f"Story: {context.get('story') or ''}. "
-            f"Before: {context.get('before') or ''}. "
-            f"Spoken: {context.get('spoken') or ''}. "
-            f"After: {context.get('after') or ''}."
-        )
-    move = " ".join(str(action or "").split())
-    cast = " ".join(str(context.get("cast") or "").split())
-    if cast:
-        parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
-    bible = " ".join(str(context.get("bible") or "").split())
-    if bible:
-        parts.append(f"Draw each character the same way in every scene. {bible}")
-    if thing:
-        parts.append(f"Subject: {thing}.")
-    if move:
-        parts.append(f"Action: {move}.")
-    on_line = " ".join(str(context.get("on_line") or "").split())
-    if on_line:
-        parts.append(f"On this line. {on_line} Move only these characters through these actions.")
     parts.append("No letters, no numbers, no captions. Do not write the spoken line on the picture.")
     return " ".join(parts)
 
 
 def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The animation prompt carries the same scene as the still, then every On this line row."""
+    """The animation prompt carries the same scene as the still without duplicating the look card."""
     context = context or {}
     still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
-    parts = [
-        still,
-        look_brief(look),
+    brief = look_brief(look)
+    parts = [still]
+    if brief not in still:
+        parts.append(brief)
+    parts.extend([
         "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible.",
         "Keep the selected look for the whole move.",
-    ]
+    ])
     if on_line:
         parts.append(f"On this line. {on_line}")
         parts.append("Each named character performs that Who, Does, Move, and When. Do not replace those actions with a generic zoom.")
     parts.append("The animation uses the same story, mapped cast, and line detail as the still.")
     return " ".join(parts)
+
+
+def compact_move_prompt(prompt: str, limit: int = 1500) -> str:
+    """Keep scene lead, On this line motion rows, and animate directive inside provider prompt limits."""
+    text = " ".join(str(prompt or "").split())
+    if len(text) <= limit:
+        return text
+    marker = "Animate this still."
+    if marker in text:
+        head, tail = text.split(marker, 1)
+        tail = marker + tail
+        if len(tail) >= limit - 120:
+            return (head[:120].rstrip() + " " + tail)[:limit]
+        keep_head = max(0, limit - len(tail) - 1)
+        return (head[:keep_head].rstrip() + " " + tail).strip()[:limit]
+    return text[:limit]
 
 
 def assignment(look: str, finish: str, plan: str) -> dict:
@@ -739,7 +756,7 @@ def _krea_move(prompt: str, still_path, output_path: Path) -> dict:
         f"/generate/video/{KREA_MOVE_MODEL}",
         {
             "start_image": image_url,
-            "prompt": prompt[:1500],
+            "prompt": compact_move_prompt(prompt, 1500),
             "duration": 5,
             "aspect_ratio": "9:16",
         },

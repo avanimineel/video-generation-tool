@@ -78,18 +78,21 @@ def _local_cards(lines: list) -> tuple[str, str, dict]:
     return story, why, briefs_from_speech([line["text"] for line in lines])
 
 
-def _online_cards(lines: list) -> tuple[str, str, dict]:
+def _online_cards(lines: list, look: str = "") -> tuple[str, str, dict]:
     from app.services.tactile_explainer import story_plan
 
     try:
-        planned = story_plan([{"text": line["text"]} for line in lines])
+        try:
+            planned = story_plan([{"text": line["text"]} for line in lines], look=look)
+        except TypeError:
+            planned = story_plan([{"text": line["text"]} for line in lines])
     except Exception as exc:
         return "", "", {"_note": str(exc)}
     if not isinstance(planned, dict):
         planned = {}
     boards = planned.get("boards") or {}
     cards = _cards(boards)
-    note = " ".join(str(boards.get("_note") or "").split()) if isinstance(boards, dict) else ""
+    note = " ".join(str((boards.get("_note") if isinstance(boards, dict) else "") or planned.get("note") or "").split())
     if note:
         cards["_note"] = note
     if planned.get("cast"):
@@ -191,7 +194,7 @@ def _save_online_version(state, document: dict) -> None:
 
 def build_compare(state) -> dict:
     """Run both readings, make each scene, and put the finished pictures on the video."""
-    _story, _why, cards = _online_cards(_lines(state))
+    _story, _why, cards = _online_cards(_lines(state), look=selected_look(state))
     store_readings(state, _story, _why, cards, save_version=True)
     make_cast_anchors(state)
     produce_scenes(state)
@@ -229,19 +232,24 @@ def make_cast_anchors(state, after=None) -> list:
     if look_source(look) != "generate":
         _remember(state, document)
         return bible
+    safe_look = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(look or "paper_cut")).strip("_") or "paper_cut"
     for item in bible:
         if not isinstance(item, dict):
-            continue
-        saved = Path(str(item.get("anchorImagePath") or ""))
-        if saved.is_file():
-            from app.services.look_models import _strip_backup_mark
-
-            _strip_backup_mark(saved)
             continue
         name = " ".join(str(item.get("name") or "").split())
         if not name:
             continue
-        dest = folder / f"cast_{item.get('characterId') or name.replace(' ', '_')}"
+        char_slug = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(item.get("characterId") or name.replace(" ", "_"))).strip("_") or "character"
+        dest = folder / f"cast_{safe_look}_{char_slug}"
+        saved = Path(str(item.get("anchorImagePath") or ""))
+        saved_look = str(item.get("anchorLook") or "")
+        look_matches = (saved_look == safe_look) or (not saved_look and saved.name.startswith(f"cast_{safe_look}_"))
+        if saved.is_file() and look_matches:
+            from app.services.look_models import _strip_backup_mark
+
+            _strip_backup_mark(saved)
+            item["anchorLook"] = safe_look
+            continue
         existing = next((folder / f"{dest.name}{suffix}" for suffix in (".jpg", ".jpeg", ".png") if (folder / f"{dest.name}{suffix}").is_file()), None)
         if existing:
             from app.services.look_models import _strip_backup_mark
@@ -249,6 +257,7 @@ def make_cast_anchors(state, after=None) -> list:
             _strip_backup_mark(existing)
             item["anchorImagePath"] = str(existing)
             item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{existing.name}"
+            item["anchorLook"] = safe_look
             document["cast_bible"] = bible
             _remember(state, document)
             if after:
@@ -269,7 +278,7 @@ def make_cast_anchors(state, after=None) -> list:
                 "look": look,
             },
             include_move=False,
-            seed=sum(name.encode()) % 10000 or 1,
+            seed=sum(f"{safe_look}:{name}".encode()) % 10000 or 1,
         )
         still = Path(str((made or {}).get("still") or ""))
         if not still.is_file():
@@ -280,6 +289,7 @@ def make_cast_anchors(state, after=None) -> list:
             anchor.write_bytes(still.read_bytes())
         item["anchorImagePath"] = str(anchor)
         item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{anchor.name}"
+        item["anchorLook"] = safe_look
         document["cast_bible"] = bible
         _remember(state, document)
         if after:
@@ -912,29 +922,76 @@ def scene_review_brief(online: dict, spoken: str) -> str:
     ) if part)
 
 
-def picture_has_letters(path: str) -> bool:
-    """A still with written words is not the picture for this line."""
+def _asset_stem(state, index: int) -> str:
+    """Keep Story 1 on compare_{index}; scope later Try Again versions so prior story files stay intact."""
+    storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if isinstance(storyline, dict):
+        versions = storyline.get("versions") if isinstance(storyline.get("versions"), list) else []
+        active = str(storyline.get("active") or "").strip()
+        first_id = str((versions[0] or {}).get("id") or "").strip() if versions and isinstance(versions[0], dict) else ""
+        if active and len(versions) > 1 and active != first_id:
+            safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in active).strip("_")
+            if safe:
+                return f"{safe}_compare_{index}"
+    return f"compare_{index}"
+
+
+def picture_reject_reason(path: str, look: str = "") -> str:
+    """Reject a still that has letters, a grid/contact sheet, or violates the selected look."""
     if _under_test() or not path:
-        return False
+        return ""
     from pathlib import Path
 
     file = Path(path)
     if not file.is_file():
-        return False
+        return ""
+    reject_rule = ""
+    look_label = ""
+    if look:
+        try:
+            from app.services.look_models import look_details
+            card = look_details(look)
+            look_label = str(card.get("label") or look)
+            reject_rule = str(card.get("reject") or "")
+        except Exception:
+            pass
     try:
         import base64
         from app.services.editorial_planner import gemini_json
 
         raw = file.read_bytes()
+        prompt = (
+            "Inspect this image as a strict visual quality gate. "
+            "Return JSON: {\"letters\": false, \"grid\": false, \"wrong_look\": false, \"reason\": \"\"}. "
+            "Set letters true if any text, letters, numbers, captions, or watermarks are visible. "
+            "Set grid true if it is a multi-panel grid, sprite sheet, contact sheet, or collage of variations instead of one single scene. "
+            + (f"Selected look is {look_label}. {reject_rule} Set wrong_look true if the image violates this look." if look_label else "")
+        )
         data = gemini_json(
-            "Look at this picture. Return JSON with letters true when any letter, number, or caption is visible, otherwise false.",
+            prompt,
             timeout=25,
             image_parts=[{"inlineData": {"data": base64.b64encode(raw).decode(), "mimeType": "image/png" if file.suffix.lower() == ".png" else "image/jpeg"}}],
             max_requests=2,
         )
-        return bool(isinstance(data, dict) and data.get("letters") is True)
+        if not isinstance(data, dict):
+            return ""
+        reasons = []
+        if data.get("letters") is True:
+            reasons.append("visible letters or text")
+        if data.get("grid") is True:
+            reasons.append("multi-panel grid or contact sheet")
+        if data.get("wrong_look") is True:
+            reasons.append(str(data.get("reason") or f"does not match {look_label} look").strip())
+        return "; ".join(reasons)
     except Exception:
+        return ""
+
+
+def picture_has_letters(path: str) -> bool:
+    """A still with written words is not the picture for this line."""
+    if _under_test() or not path:
         return False
+    return "letters" in picture_reject_reason(path)
 
 
 def _clip_frame(item: dict) -> str:
@@ -1107,7 +1164,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         _remember(state, document)
         return document
     project_id = str(getattr(state, "id", "") or "preview")
-    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    stem = _asset_stem(state, index)
+    dest = settings.projects_dir / project_id / "assets" / stem
     made = None
     if look_source(look) == "stock":
         if not (online.get("prompt_edited") and online.get("prompt")):
@@ -1144,10 +1202,37 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         )
     if made and made.get("prompt") and not online.get("prompt_edited"):
         online["prompt"] = made.get("prompt")
-    if made and made.get("still") and picture_has_letters(made.get("still")):
-        made = {**(made or {}), "still": "", "model": ""}
+    reject_reason = ""
+    if made and made.get("still"):
+        reject_reason = picture_reject_reason(made.get("still"), look)
+        if not reject_reason and picture_has_letters(made.get("still")):
+            reject_reason = "visible letters or text"
+    if reject_reason and look_source(look) != "stock":
+        tightened = dict(picture_context)
+        base_prompt = (made or {}).get("prompt") or online.get("prompt") or ""
+        if base_prompt:
+            tightened["prompt"] = (
+                f"Single clean full-bleed scene only. Strictly avoid: {reject_reason}. " + base_prompt
+            )
+        retried = generate_paper_cut(
+            online.get("subject") or online.get("words") or "",
+            online.get("action") or "",
+            dest,
+            tightened,
+            include_move=False,
+            seed=index + 51,
+        )
+        if retried and retried.get("still"):
+            retry_reject = picture_reject_reason(retried.get("still"), look)
+            if not retry_reject and picture_has_letters(retried.get("still")):
+                retry_reject = "visible letters or text"
+            if not retry_reject:
+                made = retried
+                reject_reason = ""
+    if reject_reason:
+        made = {**(made or {}), "still": "", "model": "", "error": f"Rejected generated picture ({reject_reason})."}
     backup = made if made and made.get("still") and made.get("model") == "flux" else None
-    if backup and backup.get("still") and not picture_has_letters(backup.get("still")):
+    if backup and backup.get("still"):
         made = backup
     elif not made or not made.get("still"):
         found = find_online_scene(
@@ -1184,7 +1269,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["still_model"] = ""
             online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
-        still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
+        still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
         kept = [
             (row.get("online") or {}).get("media_path")
             for row in document.get("beats") or []
@@ -1202,7 +1287,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                     seed=index + 101,
                 )
             if made and made.get("still"):
-                still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
+                still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
         if not still.is_file() or _same_graphic(still, kept):
             if still.is_file():
                 still.unlink(missing_ok=True)
@@ -1472,7 +1557,8 @@ def make_move(state, index: int) -> dict:
     from app.core.config import settings
 
     project_id = str(getattr(state, "id", "") or "preview")
-    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    stem = _asset_stem(state, index)
+    dest = settings.projects_dir / project_id / "assets" / stem
     rendered = {}
     if look == "kinetic":
         from app.services.remotion_render import render_line_move
@@ -1508,11 +1594,11 @@ def make_move(state, index: int) -> dict:
     if rendered.get("path"):
         if online.get("media_path"):
             _still = {"still": online["media_path"], "move": rendered["path"]}
-            _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+            _flat, move, move_url = _publish_pair(_still, dest.parent, stem, project_id)
         else:
             from pathlib import Path
 
-            flat_move = dest.parent / f"compare_{index}.mp4"
+            flat_move = dest.parent / f"{stem}.mp4"
             flat_move.write_bytes(Path(rendered["path"]).read_bytes())
             move = str(flat_move)
             move_url = f"/api/media/{project_id}/asset/{flat_move.name}"

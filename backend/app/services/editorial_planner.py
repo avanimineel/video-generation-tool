@@ -267,13 +267,13 @@ def cursor_json(prompt, schema=None, timeout=120, image_parts=None, model=None):
     return json_from_model_text(getattr(result, 'result', ''))
 
 
-def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=None):
+def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=None, temperature=0.2):
     from app.core.config import provider_keys
 
     keys = provider_keys('GEMINI_API_KEY')
     if not keys:
         raise ValueError('GEMINI_API_KEY is missing or is a test placeholder.')
-    config={'responseMimeType':'application/json','temperature':.2}
+    config={'responseMimeType':'application/json','temperature':float(temperature)}
     if schema:config['responseJsonSchema']=schema
     models = list(dict.fromkeys([
         os.getenv('EDITORIAL_MODEL', 'gemini-3-flash-preview'),

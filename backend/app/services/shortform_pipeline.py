@@ -1038,14 +1038,39 @@ def _caption_lines(state) -> list:
     return rows
 
 
-def refresh_storyline(state, scenes: bool = True):
-    """Ask the selected model for another story, then make each scene. The previous plan stays. Finished pictures go on the video."""
-    from app.services.tactile_explainer import boards_from_model, story_plan
+def _active_story_version(previous) -> dict | None:
+    versions = _versions_from(previous)
+    if not versions:
+        return None
+    active_id = str(previous.get("active") or "") if isinstance(previous, dict) else ""
+    return next((item for item in versions if item.get("id") == active_id), versions[-1])
+
+
+def refresh_storyline(state, scenes: bool = True, guidance: str = ""):
+    """Ask the selected model for a better story using the selected look and prior critique, then make each scene."""
+    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, selected_look, store_readings
+    from app.services.tactile_explainer import boards_from_model, critique_story, story_plan
 
     plan = picture_plan(state)
     lines = _caption_lines(state)
+    ingestion = getattr(state, "ai_ingestion", None) if isinstance(getattr(state, "ai_ingestion", None), dict) else {}
+    previous = ingestion.get("storyline")
+    compare_doc = ingestion.get("compare") if isinstance(ingestion.get("compare"), dict) else None
+    look = selected_look(state)
+    prev_version = _active_story_version(previous)
+    critique = critique_story(prev_version, compare_doc, look=look) if prev_version or compare_doc else {"summary": ""}
     if plan == "story":
-        planned = story_plan(lines)
+        try:
+            planned = story_plan(
+                lines,
+                look=look,
+                previous=prev_version,
+                critique=critique.get("summary") or "",
+                guidance=str(guidance or "").strip(),
+                retry=True,
+            )
+        except TypeError:
+            planned = story_plan(lines)
     else:
         planned = {
             "story": "",
@@ -1054,16 +1079,15 @@ def refresh_storyline(state, scenes: bool = True):
         }
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
-    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    from app.services.compare_tracks import selected_look
-
-    full = keep_plan(previous, document, applied=False, always_new=True, look=selected_look(state))
+    full = keep_plan(previous, document, applied=False, always_new=True, look=look)
     remember_storyline(state, full)
     stamp_story_run(state, status="running")
-    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, store_readings
-    if planned.get("cast"):
+    if planned.get("cast") or planned.get("note"):
         boards = dict(boards) if isinstance(boards, dict) else {}
-        boards["_cast"] = planned.get("cast")
+        if planned.get("cast"):
+            boards["_cast"] = planned.get("cast")
+        if planned.get("note"):
+            boards["_note"] = planned.get("note")
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     if scenes:
         make_cast_anchors(state)
