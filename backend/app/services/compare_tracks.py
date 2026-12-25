@@ -211,7 +211,7 @@ def scenes_ready(state) -> bool:
     return False
 
 
-def make_cast_anchors(state, after=None) -> list:
+def make_cast_anchors(state, after=None, should_cancel=None) -> list:
     """Draw one reference picture per story character. Later scenes reuse those pictures."""
     from pathlib import Path
 
@@ -234,6 +234,8 @@ def make_cast_anchors(state, after=None) -> list:
         return bible
     safe_look = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(look or "paper_cut")).strip("_") or "paper_cut"
     for item in bible:
+        if should_cancel and should_cancel():
+            break
         if not isinstance(item, dict):
             continue
         name = " ".join(str(item.get("name") or "").split())
@@ -302,38 +304,39 @@ def make_cast_anchors(state, after=None) -> list:
     return bible
 
 
-def produce_scenes(state, after=None) -> int:
+def produce_scenes(state, after=None, should_cancel=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
-    make_cast_anchors(state, after=after)
-    document = _document(state)
-    indexes = []
-    for beat in document.get("beats") or []:
-        online = beat.get("online") or {}
-        if not online.get("show"):
-            continue
-        if online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"):
-            continue
-        if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
-            continue
-        try:
-            indexes.append(int(beat.get("index", -1)))
-        except (TypeError, ValueError):
-            continue
-    made = 0
-    from app.services.look_models import begin_picture_run
+    from app.services.look_models import begin_picture_run, end_picture_run
 
     begin_picture_run()
     try:
-        return _produce_indexes(state, indexes, after)
+        make_cast_anchors(state, after=after, should_cancel=should_cancel)
+        if should_cancel and should_cancel():
+            return 0
+        document = _document(state)
+        indexes = []
+        for beat in document.get("beats") or []:
+            online = beat.get("online") or {}
+            if not online.get("show"):
+                continue
+            if online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"):
+                continue
+            if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
+                continue
+            try:
+                indexes.append(int(beat.get("index", -1)))
+            except (TypeError, ValueError):
+                continue
+        return _produce_indexes(state, indexes, after, should_cancel=should_cancel)
     finally:
-        from app.services.look_models import end_picture_run
-
         end_picture_run()
 
 
-def _produce_indexes(state, indexes, after=None) -> int:
+def _produce_indexes(state, indexes, after=None, should_cancel=None) -> int:
     made = 0
     for index in indexes:
+        if should_cancel and should_cancel():
+            break
         try:
             make_picture(state, index)
             latest = _document(state)
@@ -344,6 +347,8 @@ def _produce_indexes(state, indexes, after=None) -> int:
                     after()
                 except Exception:
                     pass
+            if should_cancel and should_cancel():
+                break
             if online.get("media_path") or online.get("look") == "kinetic":
                 make_move(state, index)
                 made += 1

@@ -577,3 +577,34 @@ def test_story_plan_surfaces_provider_error_instead_of_swallowing(monkeypatch):
     planned = story_plan([{"text": "Open the door"}], look="comic", retry=True)
     assert "AI providers unavailable: quota exhausted" in str(planned.get("note") or "")
     assert all(isinstance(v, dict) for v in (planned.get("boards") or {}).values())
+
+
+def test_stale_making_recovers_after_restart_and_deduplicates_scene_errors(monkeypatch):
+    from app.api.projects import _recover_stale_making
+    from app.services.shortform_pipeline import last_story_run
+
+    monkeypatch.setattr("app.api.projects._scene_job_running", lambda _pid: False)
+    monkeypatch.setattr("app.services.auto_jobs.active", lambda _pid: False)
+    monkeypatch.setattr("app.api.projects.project_manager.save_project", lambda _state: None)
+
+    state = SimpleNamespace(
+        id="stuck-project",
+        settings=SimpleNamespace(overlay_choice_made=True, overlay_styles=["flat_cartoon", "sfx"]),
+        ai_ingestion={
+            "storyline": {"active": "s3", "versions": [{"id": "s3", "name": "Story 3", "status": "running", "beats": []}]},
+            "compare": {
+                "making": 14,
+                "beats": [
+                    {"index": 0, "online": {"show": True, "note": "The online picture service is over its limit. Krea is over its limit."}},
+                    {"index": 1, "online": {"show": True, "note": "The online picture service is over its limit. Cloudflare is over its limit."}},
+                ],
+            },
+        },
+    )
+
+    recovered = _recover_stale_making(state)
+    assert recovered is True
+    assert state.ai_ingestion["compare"]["making"] == 0
+    report = last_story_run(state)
+    assert report["status"] == "needs_attention"
+    assert report["error"].count("The online picture service is over its limit.") == 1

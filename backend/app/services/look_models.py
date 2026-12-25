@@ -9,25 +9,39 @@ uses that search only when no still came back.
 from __future__ import annotations
 
 import base64
+import contextvars
 import os
 import time
 from pathlib import Path
 
+_RUN_STATE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("look_models_run_state", default=None)
 _CURSOR_MISSED = False
 _PICTURE_RUN = False
 
 
+def _run_state() -> dict | None:
+    return _RUN_STATE.get()
+
+
 def begin_picture_run() -> None:
-    """A new picture run may try Cursor again."""
+    """Start an isolated per-run provider circuit breaker for this worker context."""
     global _CURSOR_MISSED, _PICTURE_RUN
     _CURSOR_MISSED = False
     _PICTURE_RUN = True
+    _RUN_STATE.set({
+        "cursor_missed": False,
+        "gemini_image_error": "",
+        "cloudflare_error": "",
+        "krea_error": "",
+        "veo_error": "",
+    })
 
 
 def end_picture_run() -> None:
-    """After the run, a later picture may try Cursor again."""
+    """Clear the per-run provider circuit breaker after the run finishes."""
     global _PICTURE_RUN
     _PICTURE_RUN = False
+    _RUN_STATE.set(None)
 
 STORY_MODELS = (
     "gemini-3-flash-preview",
@@ -548,6 +562,9 @@ def _write_still(output_path: Path, raw) -> dict:
 
 
 def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
+    run = _run_state()
+    if run and run.get("gemini_image_error"):
+        return None, str(run["gemini_image_error"])
     keys = _google_keys()
     if not keys:
         return None, "No picture key is set."
@@ -568,6 +585,7 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
             continue
     contents.append(prompt)
     limited = False
+    invalid = False
     for api_key in keys:
         client = genai.Client(api_key=api_key)
         for model in STILL_MODELS:
@@ -581,8 +599,11 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                     ),
                 )
             except Exception as exc:
-                if _limit(exc) or _invalid_key(exc):
+                if _limit(exc):
                     limited = True
+                    break
+                if _invalid_key(exc):
+                    invalid = True
                     break
                 continue
             for part in getattr(response, "parts", None) or []:
@@ -593,7 +614,15 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                 made["model"] = model
                 return made, ""
     global _CURSOR_MISSED
-    if _PICTURE_RUN and _CURSOR_MISSED:
+    if run is not None:
+        if run.get("cursor_missed"):
+            cursor, cursor_note = None, "Cursor did not return a picture earlier in this run."
+        else:
+            cursor, cursor_note = _cursor_still(prompt, output_path)
+            if not cursor:
+                run["cursor_missed"] = True
+                _CURSOR_MISSED = True
+    elif _PICTURE_RUN and _CURSOR_MISSED:
         cursor, cursor_note = None, "Cursor did not return a picture earlier in this run."
     else:
         cursor, cursor_note = _cursor_still(prompt, output_path)
@@ -605,9 +634,14 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
         lead = "The online picture service is over its limit. The next saved key was tried."
     elif limited:
         lead = "The online picture service is over its limit."
+    elif invalid:
+        lead = "The saved Gemini picture key was rejected."
     else:
         lead = "The online picture service did not return a graphic."
-    return None, " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
+    note = " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
+    if run is not None and (limited or invalid):
+        run["gemini_image_error"] = lead
+    return None, note
 
 
 def _provider_key(name: str) -> str:
@@ -666,6 +700,9 @@ def _reference_png(path, size: int = 512) -> bytes | None:
 
 
 def _cloudflare_still(prompt: str, output_path: Path, references=None) -> tuple:
+    run = _run_state()
+    if run and run.get("cloudflare_error"):
+        return None, str(run["cloudflare_error"])
     account = _provider_key("CLOUDFLARE_ACCOUNT_ID")
     token = _provider_key("CLOUDFLARE_API_TOKEN")
     if not account or not token or "/" in account:
@@ -686,9 +723,15 @@ def _cloudflare_still(prompt: str, output_path: Path, references=None) -> tuple:
     except Exception:
         return None, "Cloudflare took too long."
     if response.status_code in {401, 403}:
-        return None, "The Cloudflare token was not accepted."
+        msg = "The Cloudflare token was not accepted."
+        if run is not None:
+            run["cloudflare_error"] = msg
+        return None, msg
     if response.status_code == 429:
-        return None, "Cloudflare is over its limit."
+        msg = "Cloudflare is over its limit."
+        if run is not None:
+            run["cloudflare_error"] = msg
+        return None, msg
     raw = _cloudflare_bytes(response)
     if not raw or len(raw) < 32:
         return None, "Cloudflare did not return a picture."
@@ -722,6 +765,9 @@ def _krea_headers(key: str) -> dict:
 
 
 def _krea_still(prompt: str, output_path: Path) -> tuple:
+    run = _run_state()
+    if run and run.get("krea_error"):
+        return None, str(run["krea_error"])
     key = _provider_key("KREA_API_KEY")
     if not key:
         return None, "No Krea key is saved."
@@ -742,6 +788,9 @@ def _krea_still(prompt: str, output_path: Path) -> tuple:
 
 
 def _krea_move(prompt: str, still_path, output_path: Path) -> dict:
+    run = _run_state()
+    if run and run.get("krea_error"):
+        return {"error": str(run["krea_error"])}
     key = _provider_key("KREA_API_KEY")
     if not key:
         return {"error": "No Krea key is saved, so this line keeps the graphic."}
@@ -786,9 +835,17 @@ def _krea_upload(key: str, path: Path) -> tuple:
     except Exception:
         return "", "Krea took too long to take the picture."
     if response.status_code in {401, 403}:
-        return "", "The Krea key was not accepted."
+        msg = "The Krea key was not accepted."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     if response.status_code == 402:
-        return "", "The Krea account is over its limit."
+        msg = "The Krea account is over its limit."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     try:
         url = response.json().get("image_url") or ""
     except Exception:
@@ -811,9 +868,17 @@ def _krea_job(key: str, path: str, payload: dict, wait: int) -> tuple:
     except Exception:
         return "", "Krea took too long."
     if response.status_code in {401, 403}:
-        return "", "The Krea key was not accepted."
+        msg = "The Krea key was not accepted."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     if response.status_code == 402:
-        return "", "The Krea account is over its limit."
+        msg = "The Krea account is over its limit."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     try:
         job_id = response.json().get("job_id") or ""
     except Exception:
@@ -1055,6 +1120,9 @@ def _png_from_text(text: str) -> bytes | None:
 
 
 def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
+    run = _run_state()
+    if run and run.get("veo_error"):
+        return {"error": str(run["veo_error"])}
     keys = _google_keys()
     if not keys:
         return {"error": "No picture key is set, so this line keeps the graphic."}
@@ -1107,9 +1175,18 @@ def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
                     continue
                 continue
     if limited and missing:
-        return {"error": "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."}
+        msg = "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     if limited:
-        return {"error": "The move service is over its limit on every saved key, so this line keeps the graphic."}
+        msg = "The move service is over its limit on every saved key, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     if missing:
-        return {"error": "The move model is not available on the saved keys, so this line keeps the graphic."}
+        msg = "The move model is not available on the saved keys, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     return {"error": "The move did not come back, so this line keeps the graphic."}

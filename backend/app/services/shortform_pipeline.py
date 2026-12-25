@@ -759,11 +759,21 @@ def last_story_run(state) -> dict:
     clean = []
     seen = set()
     for item in errors:
-        text = " ".join(str(item).split())
-        text = _plain_error(text)
-        if text and text not in seen:
-            seen.add(text)
-            clean.append(text)
+        text = _plain_error(" ".join(str(item).split()))
+        if not text:
+            continue
+        # Deduplicate repeated sentence clauses across scenes (e.g. identical provider limit notices).
+        clauses = []
+        for sentence in text.split(". "):
+            part = sentence.strip().rstrip(".")
+            if not part:
+                continue
+            key = part.lower()
+            if key not in seen:
+                seen.add(key)
+                clauses.append(part + ".")
+        if clauses:
+            clean.append(" ".join(clauses))
     error = " ".join(clean)[:500]
     if job_state in {"failed", "interrupted"}:
         status = "failed"

@@ -296,6 +296,12 @@ export function CompareTracks({
   const making = Number(stored?.making || 0);
   const pictured = beats.filter((beat) => beat.online?.show);
   const ready = pictured.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
+  const unfinishedScenes = pictured.filter((beat) => {
+    const online = beat.online || {};
+    const hasBrief = Boolean((online.rows && online.rows.length) || online.subject || online.action || online.words);
+    const done = Boolean(online.move_url && (online.media_url || online.look === 'kinetic'));
+    return hasBrief && !done;
+  }).length;
   const runningCopy = pictured.length
     ? `This new story is still running. ${ready.length} of ${pictured.length} pictures are ready.`
     : 'This new story is still running.';
@@ -647,6 +653,41 @@ export function CompareTracks({
     }
   }
 
+  async function retryFailed() {
+    setWorking('retry_failed');
+    setNote('Retrying unfinished scenes…');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'retry_failed' });
+      onSaved({ ...updated, video_url: project.video_url });
+      const nextMaking = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
+      if (nextMaking) {
+        setNote(`Retrying ${nextMaking} unfinished scene${nextMaking === 1 ? '' : 's'}…`);
+        setWorking('');
+        void watchScenes(updated.id);
+      } else {
+        setNote('Every scene on this story is already finished.');
+      }
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Unfinished scenes could not be retried.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function cancelRetry() {
+    watching.current = false;
+    setWorking('cancel');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'cancel' });
+      onSaved({ ...updated, video_url: project.video_url });
+      setNote('Stopped making remaining scenes. Scenes already made stay on this story.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Could not stop the running story.');
+    } finally {
+      setWorking('');
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white border border-neutral-200 rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col text-neutral-900 select-text">
@@ -656,6 +697,16 @@ export function CompareTracks({
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">Each line shows the picture on this video. Edit changes who is in it and what they do.</p>
           </div>
           <div className="flex items-center gap-2">
+            {making > 0 && (
+              <button type="button" disabled={working === 'cancel'} onClick={() => { void cancelRetry(); }} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100 disabled:opacity-50">
+                {working === 'cancel' ? 'Stopping…' : 'Stop'}
+              </button>
+            )}
+            {making === 0 && unfinishedScenes > 0 && selected?.id === activeId && (
+              <button type="button" disabled={busy || working !== ''} onClick={() => { void retryFailed(); }} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-neutral-50 hover:bg-neutral-100 disabled:opacity-50">
+                {working === 'retry_failed' ? 'Starting…' : `Retry failed scenes (${unfinishedScenes})`}
+              </button>
+            )}
             <button type="button" disabled={busy || working !== '' || making > 0} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
               {working === 'retry' ? 'Trying again…' : making > 0 ? 'Still running…' : 'Try again'}
             </button>

@@ -436,3 +436,53 @@ def test_prompts_are_front_loaded_deduplicated_and_krea_preserves_motion_rows():
     assert len(compacted) <= 1500
     assert "Animate this still." in compacted
     assert "Move: Wave." in compacted
+
+
+def test_per_run_circuit_breaker_skips_exhausted_providers_after_first_scene(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    counts = {"gemini": 0, "cloudflare": 0, "krea": 0}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            counts["gemini"] += 1
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    def fake_post(url, **kwargs):
+        if "cloudflare.com" in url:
+            counts["cloudflare"] += 1
+            return _Response(429, {"errors": [{"message": "limit"}]})
+        if "krea.ai" in url:
+            counts["krea"] += 1
+            return _Response(402, {"message": "API balance empty"})
+        raise AssertionError(url)
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["spent-key"])
+    monkeypatch.setattr(look_models, "_provider_key", lambda name: "a1b2c3d4e5f6789012345678abcdef01" if "ACCOUNT" in name else "valid-token-value")
+    monkeypatch.setattr(look_models, "_cursor_still", lambda *a, **k: (None, "Cursor did not return a picture."))
+    monkeypatch.setattr(look_models, "_http", lambda: type("Http", (), {"post": staticmethod(fake_post)}))
+    monkeypatch.setattr(genai, "Client", FakeClient)
+
+    look_models.begin_picture_run()
+    try:
+        # Scene 1 trips Gemini (429), Cloudflare (429), and Krea (402)
+        look_models._gemini_still("scene 1", tmp_path / "s1.png")
+        look_models._cloudflare_still("scene 1", tmp_path / "c1.png")
+        look_models._krea_still("scene 1", tmp_path / "k1.jpg")
+        assert counts == {"gemini": 1, "cloudflare": 1, "krea": 1}
+
+        # Scene 2 skips all three immediately without making redundant calls
+        _, g_note = look_models._gemini_still("scene 2", tmp_path / "s2.png")
+        _, c_note = look_models._cloudflare_still("scene 2", tmp_path / "c2.png")
+        _, k_note = look_models._krea_still("scene 2", tmp_path / "k2.jpg")
+        assert counts == {"gemini": 1, "cloudflare": 1, "krea": 1}
+        assert "over its limit" in g_note
+        assert "Cloudflare" in c_note
+        assert "Krea" in k_note
+    finally:
+        look_models.end_picture_run()
