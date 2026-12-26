@@ -282,22 +282,20 @@ def look_details(look_id: str) -> dict:
 
 
 def look_brief(look_id: str) -> str:
-    """One paragraph every picture step can send with the selected look."""
+    """Concise non-repetitive look card shared by stills, animations, cast anchors, and stock review."""
     card = look_details(look_id)
     return " ".join(
         part
         for part in (
             f"Look: {card['label']}.",
             card.get("drawing") or "",
-            f"Draw: {card.get('draw') or ''}",
             f"Palette: {card.get('palette') or ''}",
             f"Turnaround: {card.get('turnaround') or ''}",
             f"Light: {card.get('light') or ''}",
             f"Camera: {card.get('camera') or ''}",
-            f"Avoid: {card.get('avoid') or ''}",
             f"Reject: {card.get('reject') or ''}",
             f"Motion: {card.get('motion') or ''}",
-            "Draw one scene, not a grid, a sprite sheet, or a contact sheet.",
+            "One scene only; no grid, sprite sheet, or contact sheet.",
         )
         if part
     )
@@ -373,7 +371,7 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
 
 
 def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """Front-load the scene, cast, and On this line rows, then the single shared look card."""
+    """Front-load this exact scene, its cast, and On this line rows, then the concise shared look card."""
     context = context or {}
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
     thing = " ".join(str(subject or "").split())
@@ -381,14 +379,16 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
     cast = " ".join(str(context.get("cast") or "").split())
     bible = " ".join(str(context.get("bible") or "").split())
     on_line = " ".join(str(context.get("on_line") or "").split())
+    spoken = " ".join(str(context.get("spoken") or "").split())
+    before = " ".join(str(context.get("before") or "").split())
+    after = " ".join(str(context.get("after") or "").split())
+    story = " ".join(str(context.get("story") or "").split())
     parts = []
     scene = "paper-cut" if look == "paper_cut" else look.replace("_", " ")
     if thing:
         parts.append(
             f"A {scene} scene of {thing}. "
-            "Draw recognizable characters: a person has a head and a body, an animal looks like that animal, "
-            "a flower looks like a flower, a book looks like a book. "
-            "Do not draw loose abstract scraps or empty geometric blocks."
+            "Draw recognizable figures and objects (a person has a head and a body; no abstract scraps)."
         )
     if thing:
         parts.append(f"Subject: {thing}.")
@@ -396,14 +396,17 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
         parts.append(f"Action: {move}.")
     if on_line:
         parts.append(f"On this line. {on_line} Move only these characters through these actions.")
-    if context.get("story") or context.get("spoken"):
-        parts.append(
-            "This talk. "
-            f"Story: {context.get('story') or ''}. "
-            f"Before: {context.get('before') or ''}. "
-            f"Spoken: {context.get('spoken') or ''}. "
-            f"After: {context.get('after') or ''}."
-        )
+    scene_bits = []
+    if spoken:
+        scene_bits.append(f"Spoken: {spoken}.")
+    if before:
+        scene_bits.append(f"Before: {before}.")
+    if after:
+        scene_bits.append(f"After: {after}.")
+    if story:
+        scene_bits.append(f"Story: {story}.")
+    if scene_bits:
+        parts.append("This scene. " + " ".join(scene_bits))
     if cast:
         parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
     if bible:
@@ -432,10 +435,10 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
             from app.services.look_training import examples_for
             for example in examples_for(look, 2):
                 card = example.get("card") or {}
-                spoken = " ".join(example.get("lines") or [])
-                if spoken and card.get("subject"):
+                ex_spoken = " ".join(example.get("lines") or [])
+                if ex_spoken and card.get("subject"):
                     parts.append(
-                        f"Another talk. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
+                        f"Another talk. Spoken: {ex_spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
                         "Do not reuse this subject when this story is different."
                     )
         except Exception:
@@ -445,7 +448,7 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
 
 
 def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The animation prompt carries the same scene as the still without duplicating the look card."""
+    """The animation prompt carries the still plus concise motion instructions without repeating blocks."""
     context = context or {}
     still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
@@ -454,14 +457,14 @@ def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
     parts = [still]
     if brief not in still:
         parts.append(brief)
-    parts.extend([
-        "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible.",
-        "Keep the selected look for the whole move.",
-    ])
+    parts.append(
+        "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible. "
+        "Keep the selected look for the whole move."
+    )
     if on_line:
-        parts.append(f"On this line. {on_line}")
+        if f"On this line. {on_line}" not in still:
+            parts.append(f"On this line. {on_line}")
         parts.append("Each named character performs that Who, Does, Move, and When. Do not replace those actions with a generic zoom.")
-    parts.append("The animation uses the same story, mapped cast, and line detail as the still.")
     return " ".join(parts)
 
 

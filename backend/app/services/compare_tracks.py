@@ -146,9 +146,10 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         online = beat["online"]
         online["text"] = beat.get("text") or ""
         online_rows.append(online)
-    cast = follow_story(story, online_rows, name="subject")
     planned = (boards or {}).get("_cast") if isinstance(boards, dict) else None
-    bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned if isinstance(planned, list) else None)
+    planned_list = planned if isinstance(planned, list) else None
+    cast = follow_story(story, online_rows, name="subject", planned_cast=planned_list)
+    bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned_list)
     from app.services.scene_beats import cast_aliases
 
     mapping = cast_aliases(story, [{"text": beat.get("text") or ""} for beat in beats])
@@ -1375,28 +1376,39 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
             online["subject"] = " and ".join(mapped_subject)
     brief = animation_brief(people)
     online["animation"] = brief
-    names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict)}
+    names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict) and str(row.get("who") or "").strip()}
+    for part in str(online.get("subject") or "").replace(" and ", ",").split(","):
+        cleaned = part.strip().lower()
+        if cleaned:
+            names.add(cleaned)
     anchors = []
     looks = []
-    for item in document.get("cast_bible") or []:
-        if not isinstance(item, dict):
-            continue
+    all_bible = [item for item in (document.get("cast_bible") or []) if isinstance(item, dict)]
+    for item in all_bible:
         bible_name = str(item.get("name") or "").strip().lower()
         mapped_bible = map_cast_name(bible_name, mapping).lower()
-        if bible_name not in names and mapped_bible not in names:
+        matched = (
+            bible_name in names
+            or mapped_bible in names
+            or any(bible_name and (bible_name in n or n in bible_name) for n in names)
+        )
+        if not matched:
             continue
         path = str(item.get("anchorImagePath") or "")
         if path:
             anchors.append(path)
         looks.append(item)
+    scene_bible = looks if looks else (all_bible if len(all_bible) <= 2 else [])
+    scene_cast = [str(row.get("who") or "").strip() for row in people if isinstance(row, dict) and str(row.get("who") or "").strip()]
+    cast_names = list(dict.fromkeys(scene_cast or list(document.get("cast") or [])))
     context = {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
         "spoken": spoken,
         "after": beat.get("after") or "",
         "on_line": brief,
-        "cast": ", ".join(document.get("cast") or []),
-        "bible": bible_line(looks or document.get("cast_bible") or []),
+        "cast": ", ".join(cast_names),
+        "bible": bible_line(scene_bible),
         "anchors": anchors,
     }
     context["look"] = str(online.get("look") or document.get("look") or "")
@@ -1497,8 +1509,12 @@ def cloud_story_line(document: dict, beat: dict, online: dict) -> str:
         return line
     from app.services.tactile_explainer import story_plan
 
+    look = str(online.get("look") or document.get("look") or "").strip()
     try:
-        planned = story_plan([{"text": beat.get("text") or ""}])
+        try:
+            planned = story_plan([{"text": beat.get("text") or ""}], look=look)
+        except TypeError:
+            planned = story_plan([{"text": beat.get("text") or ""}])
     except Exception:
         planned = {}
     if not isinstance(planned, dict):

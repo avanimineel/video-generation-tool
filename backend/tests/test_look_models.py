@@ -430,6 +430,9 @@ def test_prompts_are_front_loaded_deduplicated_and_krea_preserves_motion_rows():
 
     move = move_prompt("guest", "wave", context)
     assert move.count(brief) == 1
+    assert move.count("On this line.") == 1
+    assert "an animal looks like that animal" not in still
+    assert "Before: ." not in still
 
     padded = ("filler detail " * 140) + " Animate this still. On this line. guest, blue: greet everyone. Move: Wave."
     compacted = compact_move_prompt(padded, 1500)

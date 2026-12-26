@@ -288,6 +288,7 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
     # 502/503/504 and a spent rate limit mean Gemini cannot plan this call.
     # Walk the saved keys, then the model list. If every key is unavailable, use Cursor.
     outage=False
+    any_quota_hit=False
     for key in keys:
         stop=False
         for model in models:
@@ -302,6 +303,7 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
                         if gemini_daily_quota(response.status_code, response.text):
                             errors.append(err_msg)
                             quota_hit=True
+                            any_quota_hit=True
                             stop=True
                             break
                         invalid_key = response.status_code in (401, 403) or (
@@ -343,6 +345,24 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
             return cursor_json(prompt, schema, timeout=max(int(timeout or 75), 90), image_parts=image_parts)
         except Exception as exc:
             errors.append('cursor: ' + safe_error(exc))
+    if any_quota_hit:
+        # Gemini free-tier quotas are per-model: if primary model + Cursor failed, try alternate Gemini families.
+        for fallback_model in ('gemini-2.5-flash', 'gemini-2.5-flash-lite'):
+            if fallback_model in models:
+                continue
+            for key in keys:
+                if max_requests is not None and requests_made >= max_requests:
+                    break
+                requests_made += 1
+                try:
+                    response=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{fallback_model}:generateContent',headers={'x-goog-api-key':key},json={'contents':[{'parts':[{'text':prompt}]+(image_parts or [])}],'generationConfig':config},timeout=(10,timeout))
+                    if response.status_code == 200:
+                        data=response.json()
+                        parts=data.get('candidates',[{}])[0].get('content',{}).get('parts',[])
+                        return json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
+                    errors.append(f'{fallback_model} HTTP {response.status_code}: {safe_error(response.text)}')
+                except (requests.Timeout,requests.ConnectionError) as exc:
+                    errors.append(fallback_model+': '+safe_error(exc))
     raise ValueError('AI providers unavailable: '+' | '.join(errors))
 
 

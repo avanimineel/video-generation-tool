@@ -608,3 +608,32 @@ def test_stale_making_recovers_after_restart_and_deduplicates_scene_errors(monke
     report = last_story_run(state)
     assert report["status"] == "needs_attention"
     assert report["error"].count("The online picture service is over its limit.") == 1
+
+
+def test_last_story_run_ignores_stale_auto_job_error_after_newer_try_again(monkeypatch):
+    from app.services.shortform_pipeline import last_story_run
+
+    monkeypatch.setattr(
+        "app.services.auto_jobs.status",
+        lambda _pid: {
+            "status": "needs_attention",
+            "started_epoch": 1700000000.0,
+            "error": "AI providers unavailable: gemini-3-flash-preview HTTP 400: API key not valid.",
+        },
+    )
+    state = SimpleNamespace(
+        id="stale-auto-job",
+        settings=SimpleNamespace(overlay_choice_made=True, overlay_styles=["flat_cartoon", "sfx"]),
+        ai_ingestion={
+            "status": "completed",
+            "errors": [],
+            "compare": {
+                "making": 0,
+                "built_at": "2026-12-25T17:55:00+00:00",
+                "beats": [{"index": 0, "online": {"show": True, "media_url": "/api/media/stale/asset/compare_0.png"}}],
+            },
+        },
+    )
+    report = last_story_run(state)
+    assert report["status"] == "complete"
+    assert "API key not valid" not in report["error"]

@@ -119,14 +119,57 @@ def _shown(raw, copied: bool, kind: str) -> bool:
     return copied or kind in BOARD_KINDS - {"speaker"}
 
 
+_GENERIC_CHARS = {
+    "you", "us", "we", "they", "them", "it", "i", "me", "my", "our", "your",
+    "somebody", "someone", "anyone", "everyone", "everyone in the room",
+    "person walking in", "person seated", "thing", "things", "something", "nothing",
+    "five", "lost", "sits", "open", "here", "there", "one", "two", "three", "four",
+}
+
+
+def _clean_story_characters(raw_value, sentence: str, story: str = "") -> str:
+    """Keep concrete story characters; reject pronouns, filler words, and bare numbers."""
+    text = " ".join(str(raw_value or "").split())
+    if not text:
+        return ""
+    if not story:
+        return _copied(text, sentence, story)
+    parts = [bit.strip(" .") for bit in re.split(r"\s*(?:,|;|\band\b)\s*", text, flags=re.I) if bit.strip(" .")]
+    kept = []
+    for part in parts:
+        low = part.lower()
+        if low in _GENERIC_CHARS or low.isdigit() or len(low) < 2:
+            continue
+        if low == sentence.lower() or low == story.lower():
+            continue
+        if part not in kept:
+            kept.append(part[:40])
+        if len(kept) >= 3:
+            break
+    return " and ".join(kept)
+
+
+def _clean_story_action(raw_value, sentence: str, story: str = "") -> str:
+    """Keep concrete drawable visual actions for story plans; use substring grounding only for single-line mode."""
+    text = " ".join(str(raw_value or "").split())
+    if not text:
+        return ""
+    if not story:
+        return _copied(text, sentence)
+    low = text.lower()
+    if low == sentence.lower() or low == story.lower() or low in {"hold", "static", "none"}:
+        return ""
+    return text[:140]
+
+
 def board_from_reply(raw, sentence: str, index: int = 0, story: str = "") -> dict | None:
-    """Keep a picture when its words are in the sentence. A person may come from the story."""
+    """Keep concrete scene characters and drawable actions aligned to this line and story."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").strip().lower()
     sentence = " ".join(str(sentence or "").split())
-    characters = _copied(raw.get("characters"), sentence, story)
-    action = _copied(raw.get("action"), sentence)
+    characters = _clean_story_characters(raw.get("characters"), sentence, story)
+    action = _clean_story_action(raw.get("action"), sentence, story)
     left = _copied(raw.get("left"), sentence)
     right = _copied(raw.get("right"), sentence)
     label = _copied(raw.get("words") or raw.get("label"), sentence)
@@ -259,17 +302,18 @@ def story_prompt(
             retry_parts.append("User direction for this new story (follow this closely):\n" + str(guidance).strip())
     retry_section = ("\n\n" + "\n\n".join(retry_parts) + "\n") if retry_parts else ""
     return (
-        "Write the complete story of this talk in story before the pictures. "
-        "Name each character in that story, using words from the lines: people, animals, flowers, books, and the other things the lines name. "
-        "Every picture uses those same characters. A later line keeps a character's name when that character continues, even when this line does not repeat the name. "
+        "Write a clear, concise story spine for this talk in story before the scenes (2-3 sentences max). "
+        "Define a small consistent cast of concrete, drawable characters and signature props from the talk in cast (e.g., listener, reader, parent, daughters, finance book, balance scale, crossover chart, health meter). "
+        "NEVER use vague pronouns or placeholders as characters (never 'you', 'us', 'we', 'somebody', 'everyone', 'person'). "
+        "Map each pictured line ONLY to the 1-2 characters/objects from cast who visibly act in THAT specific line's scene—do not repeat the same generic character across unrelated lines. "
         "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
         "A greeting, a filler, and a repeated idea stay on the speaker with show false. "
-        "For a picture, show is true. action and words are short copies from that same line, or empty. "
-        "characters are the people, animals, flowers, books, and other named things from the story who act on this line. Do not use a generic role or an abstract word as a character. "
-        "motion is how that picture moves. "
-        "why is one sentence for this order. "
-        "reason is one sentence for that line. Do not invent a new person for a line that continues someone already in the story. "
-        "cast is one row per named character. name is copied from the lines. look is how that character is drawn in every scene. "
+        "For a pictured line (show true): characters names the 1-2 specific cast members in THAT scene; "
+        "action describes the exact visible physical action happening on screen for THAT line (concrete and drawable, not abstract text); "
+        "motion describes how those characters/objects physically move on screen (NEVER generic camera directions like 'Pan left', 'Zoom in', or 'Slide up'); "
+        "words is a short key phrase copied from that line or empty; reason is one sentence for why this scene fits this line. "
+        "why is one sentence for the overall visual progression. "
+        "cast is one row per recurring character/prop: name is its consistent short name, and look describes its specific visual appearance (clothes, colours, props, age) in the selected look so it stays recognizable across scenes. "
         + look_block
         + 'Reply with JSON only: {"story":"","why":"","cast":[{"name":"","look":""}],"boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}'
         + retry_section
@@ -313,6 +357,8 @@ def score_story_plan(planned: dict | None, lines: list, look: str = "") -> tuple
     repeats = 0
     vague_actions = 0
     vague_motions = 0
+    generic_chars = 0
+    camera_motions = 0
     for _idx, board in shown:
         chars = " ".join(str(board.get("characters") or board.get("label") or "").split()).lower()
         act = " ".join(str(board.get("action") or "").split()).lower()
@@ -321,14 +367,25 @@ def score_story_plan(planned: dict | None, lines: list, look: str = "") -> tuple
         if prev_sig is not None and sig == prev_sig and any(sig):
             repeats += 1
         prev_sig = sig
+        char_parts = [bit.strip() for bit in re.split(r"\s*(?:,|and)\s*", chars) if bit.strip()]
+        if not char_parts or any(part in _GENERIC_CHARS for part in char_parts):
+            generic_chars += 1
         if not act and not board.get("label"):
             vague_actions += 1
         if not mot or mot in {"hold", "static", "none"}:
             vague_motions += 1
+        elif any(cam in mot for cam in ("pan left", "pan right", "zoom in", "zoom out", "slide up", "slide down")):
+            camera_motions += 1
 
     if repeats:
         issues.append(f"{repeats} adjacent scene(s) repeat the exact same character and action; vary staging or merge onto one clear line.")
         score -= min(24.0, repeats * 12.0)
+    if generic_chars:
+        issues.append(f"{generic_chars} scene(s) use generic or pronoun characters; map each scene to specific story characters from cast.")
+        score -= min(18.0, generic_chars * 6.0)
+    if camera_motions:
+        issues.append(f"{camera_motions} scene(s) use generic camera moves (pan/zoom/slide) instead of character or object action motion.")
+        score -= min(14.0, camera_motions * 5.0)
     if shown and vague_actions > len(shown) / 2:
         issues.append("Most pictured lines lack a concrete drawable action or focal label.")
         score -= 14.0

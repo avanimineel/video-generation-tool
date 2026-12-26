@@ -339,6 +339,29 @@ def test_daily_quota_uses_cursor_and_skips_later_gemini_models(monkeypatch):
     assert len(calls) == 1
 
 
+def test_daily_quota_falls_back_to_gemini_25_when_cursor_fails(monkeypatch):
+    monkeypatch.setenv('GEMINI_API_KEY', 'fixture-credential-abc123')
+    monkeypatch.delenv('EDITORIAL_MODEL', raising=False)
+    monkeypatch.setattr(e.time, 'sleep', lambda *_: None)
+    monkeypatch.setattr('app.core.config.provider_keys', lambda *_args, **_kwargs: ['fixture-credential-abc123'])
+    urls = []
+
+    def post(url, **kwargs):
+        urls.append(url)
+        if 'gemini-2.5-flash:' in url:
+            return SimpleNamespace(
+                status_code=200,
+                text='',
+                json=lambda: {'candidates': [{'content': {'parts': [{'text': '{"ok": true, "via": "2.5"}'}]}}]},
+            )
+        return SimpleNamespace(status_code=429, text=QUOTA_BODY)
+
+    monkeypatch.setattr(e.requests, 'post', post)
+    monkeypatch.setattr(e, 'cursor_json', lambda *a, **k: (_ for _ in ()).throw(TimeoutError('cursor timed out')))
+    assert e.gemini_json('plan this') == {'ok': True, 'via': '2.5'}
+    assert any('gemini-2.5-flash:' in u for u in urls)
+
+
 def test_a_spent_gemini_key_tries_the_next_saved_key(monkeypatch):
     monkeypatch.setattr(e.time, 'sleep', lambda *_: None)
     monkeypatch.setattr('app.core.config.provider_keys', lambda *_args, **_kwargs: ['spent-fixture-key', 'fresh-fixture-key'])

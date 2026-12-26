@@ -295,3 +295,55 @@ def test_a_room_line_walks_greets_and_leaves():
     assert "parent" in scenes[1]["characters"]
     assert any(row["who"] == "parent" and row["move"] == "Sit" for row in scenes[1]["rows"])
     assert any(row["who"] == "parent" and row["move"] in {"Rise", "Offer"} for row in scenes[2]["rows"])
+
+
+def test_planned_story_cast_and_scene_actions_stay_aligned_on_non_parenting_talks():
+    from app.services.scene_beats import character_bible, follow_story, scene_rows
+
+    story = "A listener discovers financial freedom through two finance audiobooks, balancing money against health and life."
+    planned_cast = [
+        {"name": "listener", "look": "listener: young adult in slate jacket wearing headphones"},
+        {"name": "crossover chart", "look": "crossover chart: clean rising blue curve crossing a flat gold expense line"},
+        {"name": "health meter", "look": "health meter: glowing leaf-green vitality bar beside gold coins"},
+    ]
+    scenes = [
+        {
+            "show": True,
+            "kind": "picture",
+            "text": "full-time work can become optional and you can retire early.",
+            "characters": "listener and crossover chart",
+            "action": "closes laptop beside rising passive income curve",
+            "motion": "listener closes the laptop and leans back smiling",
+        },
+        {
+            "show": True,
+            "kind": "picture",
+            "text": "Next, Die with Zero explains that wealth grows as health declines.",
+            "characters": "health meter",
+            "action": "coins stack up while vitality bar dips",
+            "motion": "gold coins rise as the green bar slowly drops",
+        },
+    ]
+    bible = character_bible(story, scenes, planned_cast)
+    bible_names = [entry["name"] for entry in bible]
+    assert "listener" in bible_names
+    assert "crossover chart" in bible_names
+    assert "health meter" in bible_names
+    listener_entry = next(entry for entry in bible if entry["name"] == "listener")
+    assert "slate jacket" in listener_entry["visualDescription"]
+
+    cast = follow_story(story, scenes, name="characters", planned_cast=planned_cast)
+    assert "listener" in cast
+    assert "you" not in scenes[0]["characters"]
+    assert scenes[0]["characters"] == "listener and crossover chart"
+    assert scenes[1]["characters"] == "health meter"
+    # Action must populate row['does'] instead of collapsing to 'Hold'
+    assert scenes[0]["rows"][0]["who"] == "listener"
+    assert "closes laptop" in scenes[0]["rows"][0]["does"]
+    assert "closes the laptop" in scenes[0]["rows"][0]["move"]
+    assert scenes[1]["rows"][0]["who"] == "health meter"
+    assert "coins stack up" in scenes[1]["rows"][0]["does"]
+
+    rows = scene_rows("listener", "closes laptop and smiles", "listener leans back", "you can retire early")
+    assert rows[0]["does"] == "closes laptop"
+    assert rows[0]["move"] == "listener leans back"
