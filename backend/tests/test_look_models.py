@@ -489,3 +489,31 @@ def test_per_run_circuit_breaker_skips_exhausted_providers_after_first_scene(mon
         assert "Krea" in k_note
     finally:
         look_models.end_picture_run()
+
+
+def test_compact_still_prompt_strips_rulebook_and_negative_triggers():
+    from app.services.look_models import LOOK_STYLE_DNA, compact_still_prompt, look_prompt, style_dna
+    from app.services.overlay_styles import LOOKS
+
+    assert set(item["id"] for item in LOOKS) == set(LOOK_STYLE_DNA)
+    verbose = look_prompt(
+        "Money and Person",
+        "Person holding glowing banknote",
+        {
+            "look": "flat_vector",
+            "spoken": "First, your money or your life.",
+            "before": "Two finance books.",
+            "after": "Which one would you choose?",
+            "story": "Money is life energy.",
+            "on_line": "Money and Person, slate: Person holding glowing banknote. Move: Hold.",
+        },
+    )
+    cleaned = compact_still_prompt(verbose, "flat_vector", limit=650)
+    assert len(cleaned) <= 650
+    assert style_dna("flat_vector") in cleaned
+    assert "Turnaround:" not in cleaned
+    assert "Reject:" not in cleaned
+    assert "photoreal" not in cleaned.lower()
+    assert "3d shading" not in cleaned.lower()
+    # Already concise custom prompts stay intact
+    assert compact_still_prompt("Clean 2D flat-vector scene of a golden hourglass banknote.", "flat_vector") == "Clean 2D flat-vector scene of a golden hourglass banknote."

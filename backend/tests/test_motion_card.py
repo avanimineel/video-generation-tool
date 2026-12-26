@@ -95,3 +95,41 @@ def test_every_look_gets_a_motion_card():
     composition = remotion_composition(state, [paper, kinetic, punch], {}, "documentary")
     assert [track["motion"]["enter"] for track in composition["tracks"]] == ["rise", "settle", "rise"]
     assert composition["tracks"][1]["template"] == "kinetic_typography"
+
+
+def test_gemini_motion_writes_look_aware_remotion_card_when_live(monkeypatch):
+    monkeypatch.setenv("MOTION_CARD_LIVE", "1")
+    monkeypatch.setattr(card_module, "_under_test", lambda: False)
+    seen = {}
+
+    def fake_gemini(prompt):
+        seen["prompt"] = prompt
+        return {
+            "enter": "rise",
+            "during": "push",
+            "inFrames": 10,
+            "outFrames": 6,
+            "scale": [1.0, 1.09],
+            "drift": -18,
+            "focusX": 0.5,
+            "focusY": 0.6,
+            "panX": 12,
+            "panY": -14,
+            "tiltDeg": 0.0,
+            "reveal": "pop",
+            "cueAtPct": 0.4,
+        }
+
+    monkeypatch.setattr("app.services.editorial_planner.gemini_json", fake_gemini)
+    card = write_motion(spoken="First, your money or your life.", action="hold money", subject="Money and Person", look="flat_vector", duration_frames=90)
+    assert "flat_vector" in seen["prompt"]
+    assert card["model"] == "gemini-2.5-flash"
+    assert card["cadenceFps"] == 30
+    assert card["focusY"] == 0.6
+    assert card["panX"] == 12
+    assert card["reveal"] == "pop"
+    paper_card = card_module.default_motion(90, look="paper_cut")
+    assert paper_card["cadenceFps"] == 12
+    assert paper_card["frameStyle"] == "paper_card"
+    wb_card = card_module.default_motion(90, look="whiteboard")
+    assert wb_card["reveal"] == "wipe"

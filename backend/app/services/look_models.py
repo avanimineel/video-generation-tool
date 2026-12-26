@@ -281,6 +281,208 @@ def look_details(look_id: str) -> dict:
     return card
 
 
+# Concise 100%-positive Style DNA shared verbatim by every scene in a story.
+# Intentionally avoids negative trigger words (like "no photoreal" or "no 3D") that confuse Flux/diffusion models.
+LOOK_STYLE_DNA = {
+    "paper_cut": (
+        "Tactile layered paper-craft diorama illustration on warm cream textured cardstock (#F5F0E6), "
+        "slate blue (#3B6E9C), mustard (#E5B83B), and burnt orange (#D97A36), crisp cut paper edges, "
+        "soft layered paper shadows, clean minimalist 9:16 vertical."
+    ),
+    "flat_vector": (
+        "Clean 2D flat-vector editorial illustration on warm cream background (#F4F1EA), crisp solid geometric shapes, "
+        "uniform matte flat shading in slate ink (#1F2933), cobalt blue (#2F6FED), warm gold (#E0A100), "
+        "and leaf green (#3E8E5A), minimal stylized characters, 9:16 vertical."
+    ),
+    "whiteboard": (
+        "Clean whiteboard marker sketch illustration on pure white board (#FFFFFF), crisp black dry-erase marker outlines "
+        "(#1A1A1A) with minimal cobalt blue (#2B6CB0) and crimson (#C53030) spot accents, simple hand-drawn figures, 9:16 vertical."
+    ),
+    "stock": (
+        "Candid natural documentary photograph of real people and everyday objects, authentic natural daylight, "
+        "clear focus on the action, clean 9:16 vertical composition."
+    ),
+    "clay": (
+        "Soft handcrafted 3D clay diorama miniature on warm sand ground (#E8D7C3), rounded matte clay figures in "
+        "peach (#E2A07A) and slate blue (#7BA3B5), gentle studio light from upper left, soft shadows, 9:16 vertical."
+    ),
+    "anime": (
+        "Clean cel-shaded 2D anime illustration on warm ivory ground (#F4EFE6), crisp dark ink outlines (#1B1B1F), "
+        "flat anime colors in navy (#3D5A80), terracotta (#C45C4A), and sky blue (#8FB4D6), expressive stylized character, 9:16 vertical."
+    ),
+    "comic": (
+        "Bold inked 2D comic book illustration on off-white comic paper (#F4F0E6), heavy crisp black ink outlines (#111111), "
+        "flat spot colors in crimson (#D7263D) and cobalt (#1D4E89), single full-bleed comic panel, 9:16 vertical."
+    ),
+    "collage": (
+        "Editorial cut-paper mixed-media collage on warm parchment paper (#EFE6D6), neatly arranged cut paper figures, "
+        "masking tape accents (#E8D7A8), crisp cut edges, subtle flat drop shadows, cohesive 9:16 vertical scene."
+    ),
+    "infographic": (
+        "Clean modern 2D vector infographic illustration on soft ice-white ground (#F4F7FB), crisp geometric icons and "
+        "visual metaphors in navy (#1B2838), royal blue (#2F6FED), amber (#E07A3D), and emerald (#2F8F6B), minimalist 9:16 vertical."
+    ),
+    "cinematic": (
+        "Cinematic film still with rich warm key lighting (#C4A574), deep navy shadows (#1C2430), shallow depth of field, "
+        "eye-level 35mm lens composition, expressive natural atmosphere, 9:16 vertical."
+    ),
+    "watercolor": (
+        "Soft hand-painted watercolor illustration on warm textured cotton paper (#F6F1E7), translucent washes of "
+        "muted blue (#7FA3B5), dusty rose (#C9847A), warm ochre (#C4A15A), and gentle sepia ink (#4A4038), 9:16 vertical."
+    ),
+    "kinetic": (
+        "Bold minimalist kinetic typography motion frame with crisp high-contrast highlight (#F5E642), "
+        "clean centered 9:16 vertical composition."
+    ),
+}
+
+
+def style_dna(look_id: str) -> str:
+    """Concise 100%-positive look DNA prepended to every scene in a story for visual consistency."""
+    look = str(look_id or "").strip() or "flat_vector"
+    return LOOK_STYLE_DNA.get(look) or LOOK_STYLE_DNA["flat_vector"]
+
+
+def compact_still_prompt(prompt: str, look_id: str = "", limit: int = 680) -> str:
+    """Convert verbose rulebook prompts into concise, positive-only art prompts for Flux/Cloudflare."""
+    import re
+
+    text = " ".join(str(prompt or "").split())
+    if not text:
+        return ""
+    is_rulebook = any(marker in text for marker in ("Turnaround:", "Reject:", "Look: ", "These characters are in this story:", "Another talk."))
+    if not is_rulebook and len(text) <= limit:
+        return text
+    dna = style_dna(look_id) if look_id else ""
+    if not is_rulebook:
+        trimmed = text[:limit].rsplit(" ", 1)[0].strip() if len(text) > limit else text
+        return trimmed
+    # Extract the positive scene content before metadata / rulebook blocks.
+    cut_markers = ("This scene.", "These characters are in this story:", "Look: ", "Another talk.", "No letters,")
+    core = text
+    for marker in cut_markers:
+        if marker in core:
+            core = core.split(marker, 1)[0]
+    core = re.sub(r"\(a person has a head and a body; no abstract scraps\)\.?", "", core, flags=re.I)
+    core = re.sub(r"\bMove only these characters through these actions\.?", "", core, flags=re.I)
+    core = re.sub(r"\b(no\s+(?:photoreal|3d|paper[\s-]*craft|paper texture|flat vector|cartoon|sprite sheet|contact sheet|grid|letters|numbers|captions|watermark|speech bubbles)[^.,;]*[.,;]?)", "", core, flags=re.I)
+    core = " ".join(core.split()).strip(" .")
+    bible = ""
+    bible_match = re.search(r"Draw each character the same way in every scene\.\s*(.*?)(?:Look:|$)", text)
+    if bible_match:
+        candidate = " ".join(bible_match.group(1).split()).strip(" .")
+        if candidate and "drawn so it can be recognized again" not in candidate:
+            bible = candidate[:180].strip(" .")
+    parts = [part for part in (dna, core + "." if core else "", bible + "." if bible else "", "Single clean centered 9:16 vertical scene, text-free.") if part]
+    combined = " ".join(parts)
+    if len(combined) > limit:
+        combined = combined[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+    return combined
+
+
+def build_visual_lock(story: str, beats: list | None = None, cast: list | None = None, look: str = "") -> dict:
+    """Create a story-wide Visual Lock (Style DNA + concrete character/prop design descriptors) once per story."""
+    look_id = str(look or "flat_vector").strip() or "flat_vector"
+    card = look_details(look_id)
+    lock = {
+        "look": look_id,
+        "style_dna": style_dna(look_id),
+        "palette": card.get("palette") or "",
+        "world": "",
+        "characters": {},
+    }
+    names = [str(item).strip() for item in (cast or []) if str(item).strip()]
+    if _under_test() or not names:
+        return lock
+    lines = [
+        " ".join(str((beat or {}).get("text") or "").split())
+        for beat in (beats or [])[:12]
+        if isinstance(beat, dict) and str((beat or {}).get("text") or "").strip()
+    ]
+    prompt = (
+        "You are an art director locking a consistent visual bible for a short vertical explainer video.\n"
+        f"Selected Look Style DNA: {lock['style_dna']}\n"
+        f"Story summary: {' '.join(str(story or '').split())[:500]}\n"
+        f"Spoken lines: {' | '.join(lines)[:900]}\n"
+        f"Recurring characters/objects to design: {', '.join(names[:8])}\n\n"
+        "Return strict JSON with keys:\n"
+        '- "world": one short positive sentence (max 18 words) describing the shared background/lighting mood across all scenes.\n'
+        '- "characters": an object mapping each exact character/object name above to a concrete, positive visual design '
+        '(10 to 18 words each: specific outfit colors from the palette, silhouette, hair/shape, recognizable prop details). '
+        'NEVER use negative words (avoid "no", "not", "without", "photoreal", "3D" unless the look is cinematic or clay).'
+    )
+    try:
+        from app.services.editorial_planner import gemini_json
+
+        raw = gemini_json(prompt)
+    except Exception:
+        return lock
+    if not isinstance(raw, dict):
+        return lock
+    world = " ".join(str(raw.get("world") or "").split())[:200]
+    chars = raw.get("characters") if isinstance(raw.get("characters"), dict) else {}
+    cleaned_chars = {}
+    for key, val in chars.items():
+        k = " ".join(str(key or "").split())
+        v = " ".join(str(val or "").split())[:220]
+        if k and v:
+            cleaned_chars[k] = v
+    lock["world"] = world
+    lock["characters"] = cleaned_chars
+    return lock
+
+
+def direct_scene_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """Use Gemini 2.5 Flash as a Visual Prompt Director to write a concise 60-90 word positive keyframe prompt."""
+    if _under_test():
+        return ""
+    context = context or {}
+    look = str(context.get("look") or "flat_vector").strip() or "flat_vector"
+    if look == "kinetic":
+        return ""
+    dna = str(context.get("style_dna") or style_dna(look)).strip()
+    world = " ".join(str(context.get("world") or "").split())
+    spoken = " ".join(str(context.get("spoken") or "").split())
+    before = " ".join(str(context.get("before") or "").split())
+    after = " ".join(str(context.get("after") or "").split())
+    story = " ".join(str(context.get("story") or "").split())
+    on_line = " ".join(str(context.get("on_line") or "").split())
+    bible = " ".join(str(context.get("bible") or "").split())
+    thing = " ".join(str(subject or "").split())
+    move = " ".join(str(action or "").split())
+
+    prompt = (
+        "You are an expert visual director writing ONE concise, vivid keyframe prompt for an AI image generator (Flux / Imagen).\n"
+        f"Locked Style DNA (keep this exact medium and palette across all scenes): {dna}\n"
+        + (f"Shared World Mood: {world}\n" if world else "")
+        + (f"Locked Character/Prop Designs (keep these exact traits): {bible}\n" if bible else "")
+        + f"Spoken line: {spoken}\n"
+        + (f"Previous line: {before}\n" if before else "")
+        + (f"Next line: {after}\n" if after else "")
+        + (f"Story context: {story[:400]}\n" if story else "")
+        + f"Scene subject: {thing}\n"
+        + (f"Scene action: {move}\n" if move else "")
+        + (f"On this line (Who / Does / Move / When): {on_line}\n" if on_line else "")
+        + "\nRules:\n"
+        "1. Write ONE strong, scroll-stopping visual metaphor that directly depicts the meaning of the spoken line AND the On this line characters/actions (e.g., for 'your money or your life', a banknote transforming into a golden hourglass/clock gears in the person's hands).\n"
+        "2. Length: 55 to 85 words total (under 580 characters). Begin directly with the Locked Style DNA medium and palette.\n"
+        "3. Use 100% POSITIVE visual language only. NEVER write negative phrases or forbidden words like 'no text', 'no letters', 'no photoreal', 'no 3D', 'no grid', 'no watermark', 'no speech bubble', 'Before:', 'After:', or 'Reject:'. End with 'Single clean minimalist 9:16 vertical composition, text-free.'\n"
+        "4. Return strict JSON: {\"image_prompt\": \"...\"}"
+    )
+    try:
+        from app.services.editorial_planner import gemini_json
+
+        raw = gemini_json(prompt)
+    except Exception:
+        return ""
+    if not isinstance(raw, dict):
+        return ""
+    directed = " ".join(str(raw.get("image_prompt") or raw.get("prompt") or "").split()).strip()
+    if len(directed) < 35:
+        return ""
+    return directed[:800]
+
+
 def look_brief(look_id: str) -> str:
     """Concise non-repetitive look card shared by stills, animations, cast anchors, and stock review."""
     card = look_details(look_id)
@@ -453,6 +655,36 @@ def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
     still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
+    card = context.get("motion_card") if isinstance(context.get("motion_card"), dict) else None
+    is_concise_still = bool(context.get("prompt")) and not any(m in still for m in ("Turnaround:", "Reject:", "Look: "))
+    if card and is_concise_still:
+        label = look_details(look).get("label") or look.replace("_", " ").title()
+        cadence = int(card.get("cadenceFps") or 30)
+        reveal = str(card.get("reveal") or "pop")
+        frame_style = str(card.get("frameStyle") or "clean").replace("_", " ")
+        enter = str(card.get("enter") or "rise")
+        in_frames = int(card.get("inFrames") or 8)
+        during = str(card.get("during") or "push")
+        scale = card.get("scale") if isinstance(card.get("scale"), (list, tuple)) and len(card.get("scale")) >= 2 else [1.0, 1.06]
+        fx = int(round(float(card.get("focusX") if card.get("focusX") is not None else 0.5) * 100))
+        fy = int(round(float(card.get("focusY") if card.get("focusY") is not None else 0.5) * 100))
+        pan_x = int(card.get("panX") or 0)
+        pan_y = int(card.get("panY") or 0)
+        cue = int(round(float(card.get("cueAtPct") if card.get("cueAtPct") is not None else 0.35) * 100))
+        parts = [
+            still,
+            (
+                f"Remotion animation ({label}, {cadence} fps, {reveal} reveal, {frame_style} frame). "
+                f"Enter: {enter} ({in_frames}f), during: {during} (scale {scale[0]}→{scale[1]}, "
+                f"focus {fx}%×{fy}%, pan {pan_x}px / {pan_y}px, cue at {cue}%). "
+                "Animate this still. Keep the selected look for the whole move."
+            ),
+        ]
+        if on_line:
+            if f"On this line. {on_line}" not in still:
+                parts.append(f"On this line. {on_line}")
+            parts.append("Each named character performs that Who, Does, Move, and When.")
+        return " ".join(parts)
     brief = look_brief(look)
     parts = [still]
     if brief not in still:
@@ -520,7 +752,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     for path in list((context or {}).get("anchors") or []) + extras:
         if path and path not in references:
             references.append(path)
-    still, still_note = _still(prompt, dest, references, seed=seed)
+    still, still_note = _still(prompt, dest, references, seed=seed, look=look)
     if not still:
         return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
     move = animate(prompt, still["path"], dest / "move.mp4") if include_move else {"path": "", "model": "", "error": ""}
@@ -659,22 +891,24 @@ def _http():
     return requests
 
 
-def _still(prompt: str, dest: Path, references, seed: int = 0) -> tuple:
+def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -> tuple:
     """Gemini, then Cloudflare, then Krea, then the free backup."""
     notes = []
     still, note = _gemini_still(prompt, dest / "still.png", references)
     if still:
         return still, ""
     notes.append(note)
-    still, note = _cloudflare_still(prompt, dest / "still.png", references)
+    cf_prompt = compact_still_prompt(prompt, look, limit=1200) if look else prompt
+    still, note = _cloudflare_still(cf_prompt, dest / "still.png", references)
     if still:
         return still, ""
     notes.append(note)
-    still, note = _krea_still(prompt, dest / "still.jpg")
+    still, note = _krea_still(cf_prompt, dest / "still.jpg")
     if still:
         return still, ""
     notes.append(note)
-    still, note = _flux_still(prompt, dest / "still.jpg", seed=seed)
+    flux_prompt = compact_still_prompt(prompt, look, limit=650) if look else compact_still_prompt(prompt, "", limit=650)
+    still, note = _flux_still(flux_prompt, dest / "still.jpg", seed=seed)
     if still:
         return still, " ".join(part for part in notes + [note] if part)
     notes.append(note)

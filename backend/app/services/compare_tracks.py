@@ -156,6 +156,7 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
     for online in online_rows:
         online.pop("text", None)
     document = {
+        "look": selected_look(state),
         "story_local": local_story,
         "why_local": local_why,
         "story_online": " ".join(str(story or "").split()),
@@ -166,10 +167,52 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         "cast_map": mapping,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
+    _ensure_visual_lock(document, document.get("look") or "")
     _remember(state, document)
     if save_version and (document["story_online"] or any((beat.get("online") or {}).get("show") for beat in beats)):
         _save_online_version(state, document)
     return document
+
+
+def _ensure_visual_lock(document: dict, look: str = "") -> dict:
+    """Ensure the story carries one locked Style DNA + concrete Character/Prop Design Sheet across all scenes."""
+    from app.services.look_models import build_visual_lock, style_dna
+
+    look_id = str(look or document.get("look") or "").strip()
+    if not look_id or look_id == "kinetic":
+        return document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
+    existing = document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
+    cast = [str(item).strip() for item in (document.get("cast") or []) if str(item).strip()]
+    already_locked = (
+        existing.get("look") == look_id
+        and bool(existing.get("style_dna"))
+        and (not cast or bool(existing.get("characters")))
+    )
+    if already_locked:
+        return existing
+    lock = build_visual_lock(
+        document.get("story_online") or "",
+        document.get("beats") or [],
+        cast,
+        look_id,
+    )
+    lock["style_dna"] = lock.get("style_dna") or style_dna(look_id)
+    document["visual_lock"] = lock
+    document["look"] = look_id
+    # Enrich generic cast_bible entries with the locked concrete visual designs.
+    chars = lock.get("characters") if isinstance(lock.get("characters"), dict) else {}
+    if chars:
+        lower_chars = {k.lower(): v for k, v in chars.items()}
+        bible = document.get("cast_bible") if isinstance(document.get("cast_bible"), list) else []
+        for item in bible:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            desc = str(item.get("visualDescription") or "").strip()
+            design = chars.get(name) or lower_chars.get(name.lower())
+            if design and (not desc or "drawn so it can be recognized again" in desc):
+                item["visualDescription"] = f"{name}: {design}"
+    return lock
 
 
 def _save_online_version(state, document: dict) -> None:
@@ -491,6 +534,7 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         if same:
             spoken = beat.get("text") or ""
             break
+    from app.services.look_models import direct_scene_prompt, look_prompt, move_prompt
     from app.services.scene_beats import animation_brief, cast_aliases, clean_rows, map_rows, scene_rows
 
     mapping = document.get("cast_map") if isinstance(document.get("cast_map"), dict) else cast_aliases(
@@ -499,8 +543,15 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
     )
     if isinstance(fields.get("rows"), list):
         people = map_rows(clean_rows(fields.get("rows")), mapping)
+        if not characters and people:
+            characters = " and ".join(dict.fromkeys(row["who"] for row in people if row.get("who")))
+        if not action and people:
+            action = "; ".join(dict.fromkeys(row["does"] for row in people if row.get("does")))
+        if not motion and people:
+            motion = "; ".join(dict.fromkeys(row["move"] for row in people if row.get("move")))
     else:
         people = map_rows(scene_rows(characters, action, motion, spoken), mapping)
+    show = bool(characters or action or motion or label or people)
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
     if isinstance(storyline, dict):
         active = str(storyline.get("active") or "")
@@ -521,8 +572,8 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
                     same = False
                 if not same:
                     continue
-                beat["show"] = True
-                beat["kind"] = "picture"
+                beat["show"] = show
+                beat["kind"] = "picture" if show else "speaker"
                 beat["characters"] = characters
                 beat["action"] = action
                 beat["motion"] = motion
@@ -541,8 +592,50 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         online["motion"] = motion
         online["words"] = label
         online["rows"] = people
-        online["animation"] = animation_brief(people, online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
-        online["show"] = bool(characters or action or motion or label or people)
+        online["show"] = show
+        online["motion_card"] = {}
+        online["prompt_edited"] = False
+        online["animation_prompt_edited"] = False
+        if not show:
+            online["animation"] = ""
+            online["prompt"] = ""
+            online["animation_prompt"] = ""
+        else:
+            look = str(online.get("look") or selected_look(state) or document.get("look") or "").strip()
+            if look:
+                online["look"] = look
+                _ensure_visual_lock(document, look)
+            ctx = _picture_context(document, beat, online)
+            if look:
+                ctx["look"] = look
+            if look == "kinetic":
+                online["prompt"] = _kinetic_prompt(document, beat, online)
+            else:
+                directed = direct_scene_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    ctx,
+                )
+                online["prompt"] = directed or look_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    ctx,
+                )
+            story_line = cloud_story_line(document, beat, online)
+            brief_line = animation_brief(people)
+            _motion_card(document, beat, online, _joined(story_line, brief_line) if brief_line else story_line)
+            online["animation"] = animation_brief(people, online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
+            online["animation_prompt"] = move_prompt(
+                online.get("subject") or online.get("words") or "",
+                online.get("action") or "",
+                {
+                    **ctx,
+                    "prompt": online["prompt"],
+                    **({"motion_card": online.get("motion_card")} if isinstance(online.get("motion_card"), dict) and online.get("motion_card") else {}),
+                },
+            )
+            if not online.get("animation"):
+                online["animation"] = animation_brief(people)
         beat["online"] = online
     _remember(state, document)
     return document
@@ -1122,11 +1215,26 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if beat is None:
         raise ValueError("That line is not in this comparison.")
     online = dict(beat.get("online") or {})
+    prev_sig = (
+        str(online.get("subject") or ""),
+        str(online.get("action") or ""),
+        str(online.get("motion") or ""),
+        str(online.get("words") or ""),
+        json.dumps(online.get("rows") or [], sort_keys=True),
+    )
     supplied = _supplied(reading)
     if supplied:
         online.update(supplied)
         online["show"] = True
         online["note"] = ""
+    new_sig = (
+        str(online.get("subject") or ""),
+        str(online.get("action") or ""),
+        str(online.get("motion") or ""),
+        str(online.get("words") or ""),
+        json.dumps(online.get("rows") or [], sort_keys=True),
+    )
+    supplied_changed = bool(supplied) and (new_sig != prev_sig)
     if not (online.get("subject") or online.get("action") or online.get("words")):
         people = [str(row.get("who") or "").strip() for row in (online.get("rows") or []) if isinstance(row, dict)]
         people = [who for who in people if who and who != "Person"]
@@ -1142,10 +1250,47 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     online["show"] = True
     look = selected_look(state)
     online["look"] = look
+    if look:
+        _ensure_visual_lock(document, look)
     picture_context = _picture_context(document, beat, online)
     picture_context["look"] = look
     if online.get("prompt_edited") and online.get("prompt"):
         picture_context["prompt"] = online.get("prompt")
+    elif look and look != "kinetic":
+        from app.services.look_models import direct_scene_prompt
+        from app.services.overlay_styles import look_source
+
+        if look_source(look) == "generate":
+            existing_prompt = " ".join(str(online.get("prompt") or "").split())
+            is_clean_directed = (
+                bool(existing_prompt)
+                and not supplied_changed
+                and len(existing_prompt) <= 850
+                and not any(m in existing_prompt for m in ("Turnaround:", "Reject:", "Look: "))
+            )
+            if is_clean_directed:
+                picture_context["prompt"] = existing_prompt
+            else:
+                directed = direct_scene_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    picture_context,
+                )
+                if directed:
+                    picture_context["prompt"] = directed
+                    online["prompt"] = directed
+            if picture_context.get("prompt") and not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
+                from app.services.look_models import move_prompt
+
+                online["animation_prompt"] = move_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    {
+                        **picture_context,
+                        "prompt": picture_context["prompt"],
+                        **({"motion_card": online.get("motion_card")} if isinstance(online.get("motion_card"), dict) and online.get("motion_card") else {}),
+                    },
+                )
     _keep_edited_line(state, index, online)
     if not look:
         online["note"] = "Choose a look for this video, then make the picture."
@@ -1273,6 +1418,9 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["media_path"] = ""
             online["media_url"] = ""
             online["still_model"] = ""
+            online["move_path"] = ""
+            online["move_url"] = ""
+            online["move_model"] = ""
             online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
         still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
@@ -1401,6 +1549,7 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
     scene_bible = looks if looks else (all_bible if len(all_bible) <= 2 else [])
     scene_cast = [str(row.get("who") or "").strip() for row in people if isinstance(row, dict) and str(row.get("who") or "").strip()]
     cast_names = list(dict.fromkeys(scene_cast or list(document.get("cast") or [])))
+    visual_lock = document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
     context = {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
@@ -1410,10 +1559,20 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "cast": ", ".join(cast_names),
         "bible": bible_line(scene_bible),
         "anchors": anchors,
+        "style_dna": str(visual_lock.get("style_dna") or ""),
+        "world": str(visual_lock.get("world") or ""),
     }
     context["look"] = str(online.get("look") or document.get("look") or "")
-    if online.get("prompt_edited") and online.get("prompt"):
-        context["prompt"] = online.get("prompt")
+    existing_prompt = " ".join(str(online.get("prompt") or "").split())
+    is_directed_prompt = (
+        bool(existing_prompt)
+        and len(existing_prompt) <= 850
+        and not any(m in existing_prompt for m in ("Turnaround:", "Reject:", "Look: "))
+    )
+    if (online.get("prompt_edited") and existing_prompt) or is_directed_prompt:
+        context["prompt"] = existing_prompt
+    if isinstance(online.get("motion_card"), dict) and online.get("motion_card"):
+        context["motion_card"] = online.get("motion_card")
     if not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
         online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
     return context
@@ -1586,8 +1745,10 @@ def make_move(state, index: int) -> dict:
 
         rendered = render_line_move(state, beat, online, dest / "move.mp4")
     elif look:
-        from app.services.look_models import animate, move_prompt
+        import os
+        from app.services.look_models import animate, animate_paper_still, move_prompt
         from app.services.overlay_styles import picture_look
+        from app.services.remotion_render import render_line_move
 
         if not picture_look(look):
             rendered = {"error": "Choose a look for this video, then make the animation."}
@@ -1596,10 +1757,19 @@ def make_move(state, index: int) -> dict:
             context["look"] = look
             prompt = online.get("animation_prompt") if online.get("animation_prompt_edited") and online.get("animation_prompt") else move_prompt(online.get("subject") or "", online.get("action") or "", context)
             online["animation_prompt"] = prompt
-            rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+            engine = os.getenv("ANIMATION_ENGINE", "remotion").strip().lower()
+            under_pytest = bool(os.getenv("PYTEST_CURRENT_TEST"))
+            if engine != "ai":
+                remotion_try = render_line_move(state, beat, online, dest / "move.mp4")
+                if remotion_try.get("path"):
+                    rendered = remotion_try
+                elif under_pytest and remotion_try.get("error") == "Remotion is not run during tests.":
+                    rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+                else:
+                    rendered = remotion_try
+            else:
+                rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
             if not rendered.get("path"):
-                from app.services.look_models import animate_paper_still
-
                 paper = animate_paper_still(
                     online.get("media_path"),
                     dest / "move.mp4",

@@ -22,6 +22,17 @@ export type MotionCard = {
   drift: number;
   ease: string;
   model?: string;
+  look?: string;
+  cadenceFps?: number;
+  reveal?: string;
+  frameStyle?: string;
+  bg?: string;
+  focusX?: number;
+  focusY?: number;
+  panX?: number;
+  panY?: number;
+  tiltDeg?: number;
+  cueAtPct?: number;
 };
 
 export type CharacterRow = {
@@ -38,6 +49,7 @@ export type Track = {
   from: number;
   durationInFrames: number;
   effect: string;
+  look?: string;
   title: string;
   easing: string;
   blend: string;
@@ -446,9 +458,119 @@ function Moved({track, children}: {track: Track; children: React.ReactNode}) {
   return <AbsoluteFill style={pose}>{children}</AbsoluteFill>;
 }
 
+function SceneStill({track}: {track: Track}) {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const motion = track.motion;
+  const span = Math.max(2, track.durationInFrames);
+  const look = (track.look || motion?.look || track.effect || 'flat_vector').toLowerCase();
+  const cadence = motion?.cadenceFps || (look === 'paper_cut' || look === 'collage' ? 12 : look === 'comic' || look === 'anime' || look === 'clay' || look === 'cinematic' ? 24 : 30);
+  const step = Math.max(1, Math.round(fps / Math.max(6, Math.min(30, cadence))));
+  const local = step > 1 ? Math.floor(frame / step) * step : frame;
+
+  const inn = Math.min(Math.max(4, motion?.inFrames || 10), Math.max(4, Math.floor(span * 0.45)));
+  const reveal = (motion?.reveal || (look === 'whiteboard' ? 'wipe' : look === 'comic' || look === 'anime' ? 'panel' : look === 'watercolor' || look === 'cinematic' || look === 'stock' ? 'fade' : 'pop')).toLowerCase();
+  const frameStyle = (motion?.frameStyle || (look === 'comic' ? 'comic_ink' : look === 'paper_cut' || look === 'collage' ? 'paper_card' : look === 'cinematic' ? 'vignette' : 'clean')).toLowerCase();
+  const bg = motion?.bg || (look === 'whiteboard' ? '#FFFFFF' : look === 'paper_cut' ? '#F5F0E6' : look === 'cinematic' ? '#1C2430' : '#F4F1EA');
+
+  const startScale = motion?.scale?.[0] ?? 1.0;
+  const endScale = motion?.scale?.[1] ?? (motion?.during === 'hold' ? startScale : 1.07);
+  const focusX = Math.max(0.2, Math.min(0.8, motion?.focusX ?? 0.5));
+  const focusY = Math.max(0.2, Math.min(0.8, motion?.focusY ?? 0.5));
+  const panX = motion?.panX ?? 0;
+  const panY = motion?.panY ?? (motion?.drift ?? -16);
+  const tiltDeg = motion?.tiltDeg ?? 0;
+  const cuePct = Math.max(0.15, Math.min(0.85, motion?.cueAtPct ?? 0.35));
+  const cueFrame = Math.max(inn + 1, Math.min(span - 3, Math.round(span * cuePct)));
+
+  const enterProgress = interpolate(local, [0, inn], [0, 1], ease);
+  const baseScale = interpolate(local, [0, span - 1], [startScale, endScale], ease);
+  const popOffset = reveal === 'pop' ? interpolate(local, [0, inn], [-0.05, 0], ease) : 0;
+  const cuePulse = interpolate(
+    local,
+    [Math.max(0, cueFrame - 6), cueFrame, Math.min(span - 1, cueFrame + 10)],
+    [0, motion?.during === 'hold' ? 0.008 : 0.016, 0],
+    ease,
+  );
+  const scale = Math.max(0.92, baseScale + popOffset + cuePulse);
+
+  const riseY = motion?.enter === 'cut' ? 0 : interpolate(local, [0, inn], [motion?.enter === 'rise' ? 28 : 10, 0], ease);
+  const moveX = interpolate(local, [0, span - 1], [0, panX], ease);
+  const moveY = riseY + interpolate(local, [0, span - 1], [0, panY], ease);
+  const rotate = look === 'paper_cut' || look === 'collage'
+    ? Math.sin((local / Math.max(1, fps)) * Math.PI * 1.1) * (tiltDeg || 1.0)
+    : interpolate(local, [0, span - 1], [0, tiltDeg], ease);
+  const opacity = motion?.enter === 'cut' ? 1 : enterProgress;
+  const wipeRight = reveal === 'wipe' ? interpolate(local, [0, Math.min(span - 2, Math.max(14, inn * 2))], [100, 0], ease) : 0;
+
+  const picture = track.move || track.media;
+  const insetPad = frameStyle === 'comic_ink' ? 22 : frameStyle === 'paper_card' ? 18 : 0;
+
+  return (
+    <AbsoluteFill style={{background: bg, overflow: 'hidden'}}>
+      <AbsoluteFill
+        style={{
+          padding: insetPad,
+          opacity,
+          clipPath: reveal === 'wipe' ? `inset(0 ${wipeRight.toFixed(1)}% 0 0)` : undefined,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            overflow: 'hidden',
+            position: 'relative',
+            background: bg,
+            border: frameStyle === 'comic_ink' ? '12px solid #111111' : frameStyle === 'paper_card' ? '2px solid rgba(30,30,30,0.12)' : undefined,
+            borderRadius: frameStyle === 'paper_card' ? 14 : 0,
+            boxShadow: frameStyle === 'paper_card' || frameStyle === 'soft_shadow' ? '0 22px 54px rgba(30,30,30,0.22)' : undefined,
+          }}
+        >
+          {picture ? (
+            <Img
+              src={pictureSrc(picture)}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                transformOrigin: `${(focusX * 100).toFixed(1)}% ${(focusY * 100).toFixed(1)}%`,
+                transform: `translate(${moveX.toFixed(1)}px, ${moveY.toFixed(1)}px) scale(${scale.toFixed(4)}) rotate(${rotate.toFixed(2)}deg)`,
+              }}
+            />
+          ) : null}
+          {frameStyle === 'vignette' ? (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                background: 'radial-gradient(circle at 50% 45%, rgba(0,0,0,0) 58%, rgba(16,20,28,0.34) 100%)',
+              }}
+            />
+          ) : null}
+          {frameStyle === 'soft_wash' ? (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                boxShadow: 'inset 0 0 60px rgba(246,241,231,0.65)',
+              }}
+            />
+          ) : null}
+        </div>
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+}
+
 function TrackView({track}: {track: Track}) {
   const effect = track.effect || track.vfx;
   if (track.template === 'source_reframe') return null;
+  if (track.template === 'scene_still') {
+    return <SceneStill track={track} />;
+  }
   if (effect === 'fog' || effect === 'rain' || effect === 'confetti' || effect === 'light_leak') {
     return <Moved track={track}><Weather effect={effect} /></Moved>;
   }

@@ -12,7 +12,44 @@ from typing import Any
 MOTION_MODEL = "claude-sonnet-5-5"
 ENTERS = ("rise", "settle", "cut")
 DURINGS = ("push", "drift", "hold")
+REVEALS = ("none", "wipe", "fade", "pop", "panel")
 EASE = "ease_out"
+
+LOOK_MOTION_PRESETS: dict[str, dict[str, Any]] = {
+    "paper_cut": {"cadenceFps": 12, "reveal": "pop", "frameStyle": "paper_card", "bg": "#F5F0E6", "tiltDeg": 1.2},
+    "flat_vector": {"cadenceFps": 30, "reveal": "pop", "frameStyle": "clean", "bg": "#F4F1EA", "tiltDeg": 0.0},
+    "whiteboard": {"cadenceFps": 30, "reveal": "wipe", "frameStyle": "clean", "bg": "#FFFFFF", "tiltDeg": 0.0},
+    "stock": {"cadenceFps": 30, "reveal": "fade", "frameStyle": "clean", "bg": "#111111", "tiltDeg": 0.0},
+    "clay": {"cadenceFps": 24, "reveal": "pop", "frameStyle": "soft_shadow", "bg": "#E8D7C3", "tiltDeg": 0.8},
+    "anime": {"cadenceFps": 24, "reveal": "panel", "frameStyle": "clean", "bg": "#F4EFE6", "tiltDeg": 0.0},
+    "comic": {"cadenceFps": 24, "reveal": "panel", "frameStyle": "comic_ink", "bg": "#F4F0E6", "tiltDeg": -1.2},
+    "collage": {"cadenceFps": 12, "reveal": "pop", "frameStyle": "paper_card", "bg": "#EFE6D6", "tiltDeg": 1.5},
+    "infographic": {"cadenceFps": 30, "reveal": "pop", "frameStyle": "clean", "bg": "#F4F7FB", "tiltDeg": 0.0},
+    "cinematic": {"cadenceFps": 24, "reveal": "fade", "frameStyle": "vignette", "bg": "#1C2430", "tiltDeg": 0.0},
+    "watercolor": {"cadenceFps": 30, "reveal": "fade", "frameStyle": "soft_wash", "bg": "#F6F1E7", "tiltDeg": 0.5},
+    "kinetic": {"cadenceFps": 30, "reveal": "none", "frameStyle": "clean", "bg": "#111111", "tiltDeg": 0.0},
+}
+
+
+def look_motion_preset(look: str = "") -> dict[str, Any]:
+    key = str(look or "").strip().lower()
+    if key in {"paper_purple", "paper_craft", "paper"}:
+        key = "paper_cut"
+    elif key in {"flat_cartoon"}:
+        key = "flat_vector"
+    elif key in {"stock_scene"}:
+        key = "stock"
+    elif key in {"kinetic_typography", "kinetic_captions"}:
+        key = "kinetic"
+    return dict(LOOK_MOTION_PRESETS.get(key) or LOOK_MOTION_PRESETS["flat_vector"])
+
+
+def _clamp(value: Any, low: float, high: float, default: float) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, num))
 
 _MOVE_TEMPLATES = {
     "look_effect",
@@ -46,6 +83,7 @@ def default_motion(duration_frames: int, *, look: str = "", model: str = "defaul
     out = min(8, max(4, frames // 6))
     if inn + out >= frames:
         inn, out = 4, 4
+    preset = look_motion_preset(look)
     card = {
         "enter": "rise",
         "during": "push",
@@ -56,6 +94,17 @@ def default_motion(duration_frames: int, *, look: str = "", model: str = "defaul
         "drift": -24,
         "ease": EASE,
         "model": model,
+        "look": str(look or "flat_vector").strip() or "flat_vector",
+        "cadenceFps": preset["cadenceFps"],
+        "reveal": preset["reveal"],
+        "frameStyle": preset["frameStyle"],
+        "bg": preset["bg"],
+        "focusX": 0.5,
+        "focusY": 0.5,
+        "panX": 0,
+        "panY": -16,
+        "tiltDeg": preset["tiltDeg"],
+        "cueAtPct": 0.35,
     }
     name = (look or "").strip().lower()
     if name in {"kinetic_typography", "kinetic"}:
@@ -64,10 +113,12 @@ def default_motion(duration_frames: int, *, look: str = "", model: str = "defaul
         card["inFrames"] = min(8, max(4, frames // 4))
         card["scale"] = [1, 1.08]
         card["drift"] = 0
+        card["panY"] = 0
     elif name in {"source_reframe", "punch_in"}:
         card["inFrames"] = min(12, max(4, frames - 4))
         card["scale"] = [1, 1.12]
         card["drift"] = 0
+        card["panY"] = 0
     if card["inFrames"] + card["outFrames"] >= frames:
         card["inFrames"], card["outFrames"] = 4, 4
     return card
@@ -79,10 +130,12 @@ def hold_motion(duration_frames: int) -> dict[str, Any]:
     card["during"] = "hold"
     card["scale"] = [1, 1]
     card["drift"] = 0
+    card["panX"] = 0
+    card["panY"] = 0
     return card
 
 
-def clean_motion(raw: Any, duration_frames: int, model: str) -> dict[str, Any] | None:
+def clean_motion(raw: Any, duration_frames: int, model: str, look: str = "") -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     enter = str(raw.get("enter") or "").strip().lower()
@@ -114,6 +167,13 @@ def clean_motion(raw: Any, duration_frames: int, model: str) -> dict[str, Any] |
     except (TypeError, ValueError):
         drift = -24
     drift = min(12, max(-40, drift))
+    preset = look_motion_preset(look or str(raw.get("look") or ""))
+    reveal = str(raw.get("reveal") or preset["reveal"]).strip().lower()
+    if reveal not in REVEALS:
+        reveal = preset["reveal"]
+    cadence = int(_clamp(raw.get("cadenceFps"), 10, 30, preset["cadenceFps"]))
+    if cadence not in {12, 24, 30}:
+        cadence = preset["cadenceFps"]
     return {
         "enter": enter,
         "during": during,
@@ -124,6 +184,17 @@ def clean_motion(raw: Any, duration_frames: int, model: str) -> dict[str, Any] |
         "drift": drift,
         "ease": EASE,
         "model": model,
+        "look": str(look or raw.get("look") or "flat_vector").strip() or "flat_vector",
+        "cadenceFps": cadence,
+        "reveal": reveal,
+        "frameStyle": preset["frameStyle"],
+        "bg": preset["bg"],
+        "focusX": round(_clamp(raw.get("focusX"), 0.2, 0.8, 0.5), 2),
+        "focusY": round(_clamp(raw.get("focusY"), 0.2, 0.8, 0.5), 2),
+        "panX": int(round(_clamp(raw.get("panX"), -60, 60, 0))),
+        "panY": int(round(_clamp(raw.get("panY"), -50, 50, drift))),
+        "tiltDeg": round(_clamp(raw.get("tiltDeg"), -3.0, 3.0, preset["tiltDeg"]), 2),
+        "cueAtPct": round(_clamp(raw.get("cueAtPct"), 0.15, 0.85, 0.35), 2),
     }
 
 
@@ -139,26 +210,47 @@ def _json_object(text: str) -> dict | None:
 
 
 def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: int, story: str = "") -> str:
+    preset = look_motion_preset(look)
     return (
-        "Write one motion card for a short. Reply with JSON only.\n"
-        f"Look: {look or 'look'}\n"
-        f"Cloud story: {story or 'The spoken line is the story.'}\n"
+        "Write one Remotion motion card for a 9:16 vertical short-form scene. Reply with JSON only.\n"
+        f"Look: {look or 'flat_vector'} (cadenceFps={preset['cadenceFps']}, default reveal={preset['reveal']})\n"
+        f"Cloud story & On this line: {story or 'The spoken line is the story.'}\n"
         f"Spoken: {spoken or subject or 'the line'}\n"
         f"Subject: {subject or 'the graphic'}\n"
         f"Action: {action or 'the line lands'}\n"
         f"Frames: {max(int(duration_frames or 30), 8)}\n"
-        "Fields:\n"
+        "JSON fields:\n"
         "enter: rise, settle, or cut\n"
         "during: push, drift, or hold\n"
         "exit: settle\n"
         "inFrames: integer from 4 to 12\n"
         "outFrames: integer from 4 to 8\n"
-        "scale: [1, a number from 1 to 1.12]\n"
-        "drift: an integer from -40 to 12\n"
+        "scale: [start, end] each 0.95 to 1.12 (end >= start)\n"
+        "drift: integer from -40 to 12\n"
+        "focusX: 0.25 to 0.75 (horizontal focus point of the main action)\n"
+        "focusY: 0.25 to 0.75 (vertical focus point, e.g. 0.58 for hands/prop, 0.38 for face)\n"
+        "panX: integer -48 to 48 (horizontal camera glide in px; 0 if centered)\n"
+        "panY: integer -40 to 40 (vertical camera glide in px)\n"
+        "tiltDeg: -2.0 to 2.0 (gentle rotation degrees; 0 for flat_vector/whiteboard)\n"
+        "reveal: none, wipe, fade, pop, or panel\n"
+        "cueAtPct: 0.2 to 0.8 (moment in the line where emphasis peaks)\n"
         "ease: ease_out\n"
-        "A walk into a room is rise, then a slow push. Offering the seat is settle, then hold.\n"
+        "Examples: walking across is rise + drift with panX 36; holding an object in hands is rise + push focused on focusY 0.58; whiteboard drawing uses reveal wipe.\n"
         "Keep the spoken words. Do not add a sentence."
     )
+
+
+def _gemini_motion(prompt: str, duration_frames: int, look: str = "") -> dict[str, Any] | None:
+    """Use Gemini 2.5 Flash to write a look-aware Remotion motion card quickly."""
+    try:
+        from app.services.editorial_planner import gemini_json
+
+        parsed = gemini_json(prompt)
+    except Exception:
+        return None
+    if isinstance(parsed, str):
+        parsed = _json_object(parsed)
+    return clean_motion(parsed, duration_frames, "gemini-2.5-flash", look=look)
 
 
 def _cursor_models() -> list[str]:
@@ -169,7 +261,7 @@ def _cursor_models() -> list[str]:
     return models
 
 
-def _cursor(prompt: str, duration_frames: int, model: str) -> dict[str, Any] | None:
+def _cursor(prompt: str, duration_frames: int, model: str, look: str = "") -> dict[str, Any] | None:
     """Ask one Cursor model with the studio Cursor key."""
     try:
         from app.services.editorial_planner import cursor_json
@@ -179,7 +271,7 @@ def _cursor(prompt: str, duration_frames: int, model: str) -> dict[str, Any] | N
         return None
     if isinstance(parsed, str):
         parsed = _json_object(parsed)
-    return clean_motion(parsed, duration_frames, model)
+    return clean_motion(parsed, duration_frames, model, look=look)
 
 
 def write_motion(
@@ -190,11 +282,17 @@ def write_motion(
     duration_frames: int = 30,
     story: str = "",
 ) -> dict[str, Any]:
-    """The Cursor key writes the card from the cloud story. An invalid reply becomes the shared ease."""
+    """Write a look-aware Remotion motion card. Uses Gemini in live runs; falls back cleanly to look defaults."""
     frames = max(int(duration_frames or 30), 8)
     if _under_test():
         return default_motion(frames, look=look)
     prompt = _prompt(spoken, action, subject, look, frames, story)
+    prefer_gemini = (not os.getenv("PYTEST_CURRENT_TEST")) or os.getenv("MOTION_CARD_LIVE") == "1"
+    if prefer_gemini:
+        card = _gemini_motion(prompt, frames, look=look)
+        if card:
+            return card
+        return default_motion(frames, look=look)
     for model in _cursor_models():
         card = _cursor(prompt, frames, model)
         if card:

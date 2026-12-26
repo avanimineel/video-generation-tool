@@ -374,6 +374,59 @@ def test_a_scene_keeps_its_own_words(monkeypatch, tmp_path):
     assert story["story"]
 
 
+def test_saving_on_this_line_rebuilds_look_and_animation_prompts(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import build_compare, save_scene
+
+    state = _state("scene-prompts")
+    state.settings.overlay_choice_made = True
+    state.settings.overlay_styles = ["flat_vector"]
+    build_compare(state)
+    online = state.ai_ingestion["compare"]["beats"][0]["online"]
+    online["look"] = "flat_vector"
+    online["prompt"] = "OLD STALE LOOK PROMPT with 2 person"
+    online["animation_prompt"] = "OLD STALE ANIMATION PROMPT with 2 person"
+    online["prompt_edited"] = True
+    online["animation_prompt_edited"] = True
+
+    save_scene(
+        state,
+        0,
+        {
+            "subject": "Money and Person",
+            "action": "Person with money",
+            "motion": "money in hand",
+            "rows": [
+                {
+                    "who": "Money and Person",
+                    "does": "Person with money",
+                    "move": "money in hand",
+                    "when": "First, your money or your life.",
+                }
+            ],
+        },
+    )
+    updated = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert "OLD STALE" not in updated["prompt"]
+    assert "OLD STALE" not in updated["animation_prompt"]
+    assert "Money and Person" in updated["prompt"]
+    assert "Person with money" in updated["prompt"]
+    assert "money in hand" in updated["prompt"]
+    assert "Flat vector" in updated["prompt"]
+    assert "Money and Person" in updated["animation_prompt"]
+    assert "money in hand" in updated["animation_prompt"]
+    assert "Animate this still." in updated["animation_prompt"]
+    assert updated["prompt_edited"] is False
+    assert updated["animation_prompt_edited"] is False
+
+    save_scene(state, 0, {"subject": "", "action": "", "motion": "", "words": "", "rows": []})
+    cleared = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert cleared["show"] is False
+    assert cleared["prompt"] == ""
+    assert cleared["animation_prompt"] == ""
+
+
 def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
@@ -900,3 +953,84 @@ def test_retry_story_versions_use_distinct_asset_stems_and_vision_reject_retries
     assert "Strictly avoid: multi-panel grid or contact sheet." in gen_prompts[1]
     assert online["media_url"].endswith("compare_0.png")
     assert online["media_url"] != "/api/media/version-assets/asset/compare_0.png"
+
+
+def test_picture_looks_use_remotion_instead_of_veo_krea_and_clear_stale_move_on_reject(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    ai_move_calls = []
+    remotion_calls = []
+
+    monkeypatch.setattr("app.services.look_models.animate", lambda *a, **k: ai_move_calls.append(a) or {"error": "should not call veo/krea"})
+
+    def fake_remotion(_state, beat, online, output):
+        remotion_calls.append((online.get("look"), online.get("motion_card", {}).get("cadenceFps")))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"remotion-flat-vector-mp4-bytes-padding")
+        return {"path": str(output), "model": "remotion"}
+
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", fake_remotion)
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("remotion-flat")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    build_compare(state)
+    make_picture(state, 0, {"subject": "Money and Person", "action": "hold banknote", "motion": "push", "words": "money"})
+    moved = make_move(state, 0)
+    online = moved["beats"][0]["online"]
+    assert ai_move_calls == []
+    assert remotion_calls and remotion_calls[-1][0] == "flat_vector"
+    assert online["move_model"] == "remotion"
+    assert online["move_url"].endswith("compare_0.mp4")
+
+    # If a subsequent picture generation rejects/fails, stale move_url must be cleared instead of pretending to be new
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "Rejected generated picture (wrong style)."})
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *a, **k: {})
+    online["still_model"] = "flux"
+    failed = make_picture(state, 0, {"subject": "Money and Person", "action": "changed action", "motion": "hold", "words": "money"})
+    failed_online = failed["beats"][0]["online"]
+    assert failed_online["media_url"] == ""
+    assert failed_online["move_url"] == ""
+    assert "Rejected" in failed_online["note"]
+
+
+def test_animation_prompt_keeps_directed_look_prompt_and_remotion_motion_plan(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    directed_text = (
+        "Clean 2D flat-vector editorial illustration on warm cream background. "
+        "A stylized figure holds a warm gold book where banknotes transform into golden hourglass gears. "
+        "Single clean minimalist 9:16 vertical composition, text-free."
+    )
+    monkeypatch.setattr("app.services.look_models.direct_scene_prompt", lambda *a, **k: directed_text)
+    from app.services.compare_tracks import _picture_context, build_compare, save_scene
+
+    state = _state("sync-prompts")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    build_compare(state)
+    save_scene(
+        state,
+        0,
+        {
+            "subject": "Money and Person",
+            "action": "Person with money",
+            "motion": "money in hand",
+            "rows": [{"who": "Money and Person", "does": "Person with money", "move": "money in hand", "when": "First, your money or your life."}],
+        },
+    )
+    doc = state.ai_ingestion["compare"]
+    beat = doc["beats"][0]
+    online = beat["online"]
+    assert online["prompt"] == directed_text
+    assert online["animation_prompt"].startswith(directed_text)
+    assert "Remotion animation (Flat vector" in online["animation_prompt"]
+    assert "Turnaround:" not in online["animation_prompt"]
+
+    # Calling _picture_context afterwards (as make_picture does) must NOT revert animation_prompt to the verbose rulebook
+    _picture_context(doc, beat, online)
+    assert online["animation_prompt"].startswith(directed_text)
+    assert "Remotion animation (Flat vector" in online["animation_prompt"]
+    assert "Turnaround:" not in online["animation_prompt"]
