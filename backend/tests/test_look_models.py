@@ -70,6 +70,44 @@ def test_the_next_gemini_key_is_used_when_the_first_is_over_its_limit(monkeypatc
     assert (tmp_path / "still.png").read_bytes() == b"png-bytes"
 
 
+def test_an_invalid_picture_key_tries_the_next_saved_key(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    calls = []
+
+    class FakeModels:
+        def __init__(self, api_key):
+            self.api_key = api_key
+
+        def generate_content(self, **kwargs):
+            calls.append(self.api_key)
+            if self.api_key == "bad-key":
+                raise RuntimeError("400 API_KEY_INVALID API key not valid")
+
+            class Inline:
+                data = b"png-bytes"
+
+            class Part:
+                inline_data = Inline()
+
+            class Response:
+                parts = [Part()]
+
+            return Response()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels(api_key)
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["bad-key", "fresh-key"])
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    made, note = look_models._gemini_still("a door", tmp_path / "still.png")
+    assert calls == ["bad-key", "fresh-key"]
+    assert made["model"] == "gemini-3.1-flash-image"
+    assert note == ""
+
+
 def test_one_limited_key_does_not_claim_another_was_tried(monkeypatch, tmp_path):
     from app.services import look_models
     import google.genai as genai
@@ -371,3 +409,111 @@ def test_each_look_card_is_shared_by_the_still_and_the_move():
     assert flat in move
     assert "Keep the selected look for the whole move." in move
     assert "Look: Paper cut." not in still
+
+
+def test_prompts_are_front_loaded_deduplicated_and_krea_preserves_motion_rows():
+    from app.services.look_models import compact_move_prompt, look_brief, look_prompt, move_prompt
+
+    context = {
+        "look": "flat_vector",
+        "story": "A guest walks into a room and greets everyone.",
+        "spoken": "when you walk into a room, greet everyone in it",
+        "cast": "guest, room",
+        "bible": "guest: tall flat vector character wearing a blue jacket",
+        "on_line": "guest, blue: greet everyone in it. Move: Wave. When “greet everyone in it”.",
+    }
+    still = look_prompt("guest", "wave", context)
+    brief = look_brief("flat_vector")
+    assert still.count(brief) == 1
+    assert still.index("Subject: guest.") < still.index(brief)
+    assert still.index("On this line.") < still.index(brief)
+
+    move = move_prompt("guest", "wave", context)
+    assert move.count(brief) == 1
+    assert move.count("On this line.") == 1
+    assert "an animal looks like that animal" not in still
+    assert "Before: ." not in still
+
+    padded = ("filler detail " * 140) + " Animate this still. On this line. guest, blue: greet everyone. Move: Wave."
+    compacted = compact_move_prompt(padded, 1500)
+    assert len(compacted) <= 1500
+    assert "Animate this still." in compacted
+    assert "Move: Wave." in compacted
+
+
+def test_per_run_circuit_breaker_skips_exhausted_providers_after_first_scene(monkeypatch, tmp_path):
+    from app.services import look_models
+    import google.genai as genai
+
+    counts = {"gemini": 0, "cloudflare": 0, "krea": 0}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            counts["gemini"] += 1
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    def fake_post(url, **kwargs):
+        if "cloudflare.com" in url:
+            counts["cloudflare"] += 1
+            return _Response(429, {"errors": [{"message": "limit"}]})
+        if "krea.ai" in url:
+            counts["krea"] += 1
+            return _Response(402, {"message": "API balance empty"})
+        raise AssertionError(url)
+
+    monkeypatch.setattr(look_models, "_google_keys", lambda: ["spent-key"])
+    monkeypatch.setattr(look_models, "_provider_key", lambda name: "a1b2c3d4e5f6789012345678abcdef01" if "ACCOUNT" in name else "valid-token-value")
+    monkeypatch.setattr(look_models, "_cursor_still", lambda *a, **k: (None, "Cursor did not return a picture."))
+    monkeypatch.setattr(look_models, "_http", lambda: type("Http", (), {"post": staticmethod(fake_post)}))
+    monkeypatch.setattr(genai, "Client", FakeClient)
+
+    look_models.begin_picture_run()
+    try:
+        # Scene 1 trips Gemini (429), Cloudflare (429), and Krea (402)
+        look_models._gemini_still("scene 1", tmp_path / "s1.png")
+        look_models._cloudflare_still("scene 1", tmp_path / "c1.png")
+        look_models._krea_still("scene 1", tmp_path / "k1.jpg")
+        assert counts == {"gemini": 1, "cloudflare": 1, "krea": 1}
+
+        # Scene 2 skips all three immediately without making redundant calls
+        _, g_note = look_models._gemini_still("scene 2", tmp_path / "s2.png")
+        _, c_note = look_models._cloudflare_still("scene 2", tmp_path / "c2.png")
+        _, k_note = look_models._krea_still("scene 2", tmp_path / "k2.jpg")
+        assert counts == {"gemini": 1, "cloudflare": 1, "krea": 1}
+        assert "over its limit" in g_note
+        assert "Cloudflare" in c_note
+        assert "Krea" in k_note
+    finally:
+        look_models.end_picture_run()
+
+
+def test_compact_still_prompt_strips_rulebook_and_negative_triggers():
+    from app.services.look_models import LOOK_STYLE_DNA, compact_still_prompt, look_prompt, style_dna
+    from app.services.overlay_styles import LOOKS
+
+    assert set(item["id"] for item in LOOKS) == set(LOOK_STYLE_DNA)
+    verbose = look_prompt(
+        "Money and Person",
+        "Person holding glowing banknote",
+        {
+            "look": "flat_vector",
+            "spoken": "First, your money or your life.",
+            "before": "Two finance books.",
+            "after": "Which one would you choose?",
+            "story": "Money is life energy.",
+            "on_line": "Money and Person, slate: Person holding glowing banknote. Move: Hold.",
+        },
+    )
+    cleaned = compact_still_prompt(verbose, "flat_vector", limit=650)
+    assert len(cleaned) <= 650
+    assert style_dna("flat_vector") in cleaned
+    assert "Turnaround:" not in cleaned
+    assert "Reject:" not in cleaned
+    assert "photoreal" not in cleaned.lower()
+    assert "3d shading" not in cleaned.lower()
+    # Already concise custom prompts stay intact
+    assert compact_still_prompt("Clean 2D flat-vector scene of a golden hourglass banknote.", "flat_vector") == "Clean 2D flat-vector scene of a golden hourglass banknote."

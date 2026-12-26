@@ -95,6 +95,7 @@ async def get_project(project_id: str):
     state = project_manager.get_project(project_id)
     if not state:
         raise HTTPException(status_code=404, detail="Project not found")
+    _recover_stale_making(state)
     from app.services.shortform_pipeline import fill_story_run
 
     return fill_story_run(state)
@@ -151,6 +152,7 @@ class StorylineRequest(BaseModel):
     beats: list = []
     name: str = ""
     version_id: str = ""
+    guidance: str = ""
 
 
 @router.post("/{project_id}/storyline")
@@ -166,12 +168,25 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     if not state:
         raise HTTPException(status_code=404, detail="Project not found")
     action = str(req.action or "update").strip().lower()
+    if action == "cancel":
+        _cancel_scene_job(project_id)
+        ingestion = dict(state.ai_ingestion or {})
+        document = dict(ingestion.get("compare") or {})
+        document["making"] = 0
+        ingestion["compare"] = document
+        state.ai_ingestion = ingestion
+        from app.services.shortform_pipeline import fill_story_run, stamp_story_run
+
+        stamp_story_run(state)
+        project_manager.save_project(state)
+        project = project_manager.get_project(project_id)
+        return fill_story_run(project) if project else project
+
     try:
         if action == "retry":
-            compare = (state.ai_ingestion or {}).get("compare") or {}
-            if compare.get("making") and _scene_job_running(project_id):
+            if _scene_job_running(project_id):
                 raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
-            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False))
+            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False, guidance=str(req.guidance or "").strip()))
             from app.services.compare_tracks import drop_look_overlays
 
             drop_look_overlays(state)
@@ -185,10 +200,36 @@ async def update_storyline(project_id: str, req: StorylineRequest):
             ingestion["errors"] = []
             if ingestion.get("status") in {"needs_configuration", "needs_review", "needs_attention"}:
                 ingestion["status"] = "completed"
-            if waiting:
-                document["making"] = waiting
+            document["making"] = waiting
             ingestion["compare"] = document
             state.ai_ingestion = ingestion
+        elif action == "retry_failed":
+            if _scene_job_running(project_id):
+                raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
+            ingestion = dict(state.ai_ingestion or {})
+            document = dict(ingestion.get("compare") or {})
+            waiting = 0
+            beats = []
+            for beat in document.get("beats") or []:
+                row = dict(beat)
+                online = dict(row.get("online") or {})
+                has_brief = bool(online.get("rows") or online.get("subject") or online.get("action") or online.get("words"))
+                done = bool(online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"))
+                if online.get("show") and has_brief and not done:
+                    online["note"] = ""
+                    waiting += 1
+                row["online"] = online
+                beats.append(row)
+            document["beats"] = beats
+            document["making"] = waiting
+            ingestion["compare"] = document
+            ingestion["errors"] = []
+            if ingestion.get("status") in {"needs_configuration", "needs_review", "needs_attention"}:
+                ingestion["status"] = "completed"
+            state.ai_ingestion = ingestion
+            from app.services.shortform_pipeline import stamp_story_run
+
+            stamp_story_run(state, status="running" if waiting else "")
         elif action == "delete":
             await run_in_threadpool(drop_story, state, str(req.version_id or "").strip())
         elif action == "open":
@@ -210,18 +251,68 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     project_manager.save_project(state)
     project = project_manager.get_project(project_id)
     making = ((getattr(project, "ai_ingestion", None) or {}).get("compare") or {}).get("making") if project else 0
-    if action == "retry" and making:
+    if action in {"retry", "retry_failed"} and making:
         _make_scenes_later(project_id)
     from app.services.shortform_pipeline import fill_story_run
 
     return fill_story_run(project) if project else project
 
 
-_scene_jobs: set[str] = set()
+import threading as _threading
+
+_scene_lock = _threading.Lock()
+_scene_jobs: dict[str, _threading.Event] = {}
 
 
 def _scene_job_running(project_id: str) -> bool:
-    return project_id in _scene_jobs
+    with _scene_lock:
+        return project_id in _scene_jobs
+
+
+def _cancel_scene_job(project_id: str) -> bool:
+    with _scene_lock:
+        event = _scene_jobs.get(project_id)
+        if event is not None:
+            event.set()
+            return True
+    return False
+
+
+def _recover_stale_making(state) -> bool:
+    """Clear stale compare.making left behind after a backend restart when no worker is live."""
+    project_id = str(getattr(state, "id", "") or "")
+    if not project_id:
+        return False
+    ingestion = getattr(state, "ai_ingestion", None)
+    if not isinstance(ingestion, dict):
+        return False
+    compare = ingestion.get("compare")
+    if not isinstance(compare, dict) or not int(compare.get("making") or 0):
+        return False
+    if _scene_job_running(project_id):
+        return False
+    from app.services.auto_jobs import active
+
+    if active(project_id):
+        return False
+    updated_ingestion = dict(ingestion)
+    updated_compare = dict(compare)
+    updated_compare["making"] = 0
+    updated_ingestion["compare"] = updated_compare
+    errors = list(updated_ingestion.get("errors") or [])
+    interrupted_msg = "The backend restarted before every scene finished. Click Retry failed scenes to finish the remaining scenes."
+    if interrupted_msg not in errors:
+        errors.append(interrupted_msg)
+    updated_ingestion["errors"] = errors
+    state.ai_ingestion = updated_ingestion
+    from app.services.shortform_pipeline import stamp_story_run
+
+    stamp_story_run(state, status="needs_attention")
+    try:
+        project_manager.save_project(state)
+    except Exception:
+        pass
+    return True
 
 
 def _save_scene_progress(current, place: bool = False):
@@ -258,14 +349,19 @@ def _save_scene_progress(current, place: bool = False):
 
 def _make_scenes_later(project_id: str) -> None:
     """Make each still and animation after the story is already saved."""
-    import threading
+    with _scene_lock:
+        if project_id in _scene_jobs:
+            return
+        cancel_event = _threading.Event()
+        _scene_jobs[project_id] = cancel_event
 
     def _run():
         from app.services.compare_tracks import place_made_scenes, produce_scenes
 
         current = project_manager.get_project(project_id)
         if current is None:
-            _scene_jobs.discard(project_id)
+            with _scene_lock:
+                _scene_jobs.pop(project_id, None)
             return
 
         def _keep():
@@ -275,7 +371,7 @@ def _make_scenes_later(project_id: str) -> None:
             current = _save_scene_progress(current, place=True)
 
         try:
-            produce_scenes(current, after=_keep)
+            produce_scenes(current, after=_keep, should_cancel=cancel_event.is_set)
             place_made_scenes(current)
         finally:
             try:
@@ -293,10 +389,11 @@ def _make_scenes_later(project_id: str) -> None:
                 current = _save_scene_progress(current, place=True)
             except Exception as exc:
                 print(f"Scene pictures for {project_id} could not be saved: {exc}")
-            _scene_jobs.discard(project_id)
+            with _scene_lock:
+                if _scene_jobs.get(project_id) is cancel_event:
+                    _scene_jobs.pop(project_id, None)
 
-    _scene_jobs.add(project_id)
-    threading.Thread(target=_run, name=f"scenes-{project_id}", daemon=True).start()
+    _threading.Thread(target=_run, name=f"scenes-{project_id}", daemon=True).start()
 
 
 class CompareRequest(BaseModel):

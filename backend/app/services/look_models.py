@@ -9,25 +9,39 @@ uses that search only when no still came back.
 from __future__ import annotations
 
 import base64
+import contextvars
 import os
 import time
 from pathlib import Path
 
+_RUN_STATE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("look_models_run_state", default=None)
 _CURSOR_MISSED = False
 _PICTURE_RUN = False
 
 
+def _run_state() -> dict | None:
+    return _RUN_STATE.get()
+
+
 def begin_picture_run() -> None:
-    """A new picture run may try Cursor again."""
+    """Start an isolated per-run provider circuit breaker for this worker context."""
     global _CURSOR_MISSED, _PICTURE_RUN
     _CURSOR_MISSED = False
     _PICTURE_RUN = True
+    _RUN_STATE.set({
+        "cursor_missed": False,
+        "gemini_image_error": "",
+        "cloudflare_error": "",
+        "krea_error": "",
+        "veo_error": "",
+    })
 
 
 def end_picture_run() -> None:
-    """After the run, a later picture may try Cursor again."""
+    """Clear the per-run provider circuit breaker after the run finishes."""
     global _PICTURE_RUN
     _PICTURE_RUN = False
+    _RUN_STATE.set(None)
 
 STORY_MODELS = (
     "gemini-3-flash-preview",
@@ -267,23 +281,223 @@ def look_details(look_id: str) -> dict:
     return card
 
 
+# Concise 100%-positive Style DNA shared verbatim by every scene in a story.
+# Intentionally avoids negative trigger words (like "no photoreal" or "no 3D") that confuse Flux/diffusion models.
+LOOK_STYLE_DNA = {
+    "paper_cut": (
+        "Tactile layered paper-craft diorama illustration on warm cream textured cardstock (#F5F0E6), "
+        "slate blue (#3B6E9C), mustard (#E5B83B), and burnt orange (#D97A36), crisp cut paper edges, "
+        "soft layered paper shadows, clean minimalist 9:16 vertical."
+    ),
+    "flat_vector": (
+        "Clean 2D flat-vector editorial illustration on warm cream background (#F4F1EA), crisp solid geometric shapes, "
+        "uniform matte flat shading in slate ink (#1F2933), cobalt blue (#2F6FED), warm gold (#E0A100), "
+        "and leaf green (#3E8E5A), minimal stylized characters, 9:16 vertical."
+    ),
+    "whiteboard": (
+        "Clean whiteboard marker sketch illustration on pure white board (#FFFFFF), crisp black dry-erase marker outlines "
+        "(#1A1A1A) with minimal cobalt blue (#2B6CB0) and crimson (#C53030) spot accents, simple hand-drawn figures, 9:16 vertical."
+    ),
+    "stock": (
+        "Candid natural documentary photograph of real people and everyday objects, authentic natural daylight, "
+        "clear focus on the action, clean 9:16 vertical composition."
+    ),
+    "clay": (
+        "Soft handcrafted 3D clay diorama miniature on warm sand ground (#E8D7C3), rounded matte clay figures in "
+        "peach (#E2A07A) and slate blue (#7BA3B5), gentle studio light from upper left, soft shadows, 9:16 vertical."
+    ),
+    "anime": (
+        "Clean cel-shaded 2D anime illustration on warm ivory ground (#F4EFE6), crisp dark ink outlines (#1B1B1F), "
+        "flat anime colors in navy (#3D5A80), terracotta (#C45C4A), and sky blue (#8FB4D6), expressive stylized character, 9:16 vertical."
+    ),
+    "comic": (
+        "Bold inked 2D comic book illustration on off-white comic paper (#F4F0E6), heavy crisp black ink outlines (#111111), "
+        "flat spot colors in crimson (#D7263D) and cobalt (#1D4E89), single full-bleed comic panel, 9:16 vertical."
+    ),
+    "collage": (
+        "Editorial cut-paper mixed-media collage on warm parchment paper (#EFE6D6), neatly arranged cut paper figures, "
+        "masking tape accents (#E8D7A8), crisp cut edges, subtle flat drop shadows, cohesive 9:16 vertical scene."
+    ),
+    "infographic": (
+        "Clean modern 2D vector infographic illustration on soft ice-white ground (#F4F7FB), crisp geometric icons and "
+        "visual metaphors in navy (#1B2838), royal blue (#2F6FED), amber (#E07A3D), and emerald (#2F8F6B), minimalist 9:16 vertical."
+    ),
+    "cinematic": (
+        "Cinematic film still with rich warm key lighting (#C4A574), deep navy shadows (#1C2430), shallow depth of field, "
+        "eye-level 35mm lens composition, expressive natural atmosphere, 9:16 vertical."
+    ),
+    "watercolor": (
+        "Soft hand-painted watercolor illustration on warm textured cotton paper (#F6F1E7), translucent washes of "
+        "muted blue (#7FA3B5), dusty rose (#C9847A), warm ochre (#C4A15A), and gentle sepia ink (#4A4038), 9:16 vertical."
+    ),
+    "kinetic": (
+        "Bold minimalist kinetic typography motion frame with crisp high-contrast highlight (#F5E642), "
+        "clean centered 9:16 vertical composition."
+    ),
+}
+
+
+def style_dna(look_id: str) -> str:
+    """Concise 100%-positive look DNA prepended to every scene in a story for visual consistency."""
+    look = str(look_id or "").strip() or "flat_vector"
+    return LOOK_STYLE_DNA.get(look) or LOOK_STYLE_DNA["flat_vector"]
+
+
+def compact_still_prompt(prompt: str, look_id: str = "", limit: int = 680) -> str:
+    """Convert verbose rulebook prompts into concise, positive-only art prompts for Flux/Cloudflare."""
+    import re
+
+    text = " ".join(str(prompt or "").split())
+    if not text:
+        return ""
+    is_rulebook = any(marker in text for marker in ("Turnaround:", "Reject:", "Look: ", "These characters are in this story:", "Another talk."))
+    if not is_rulebook and len(text) <= limit:
+        return text
+    dna = style_dna(look_id) if look_id else ""
+    if not is_rulebook:
+        trimmed = text[:limit].rsplit(" ", 1)[0].strip() if len(text) > limit else text
+        return trimmed
+    # Extract the positive scene content before metadata / rulebook blocks.
+    cut_markers = ("This scene.", "These characters are in this story:", "Look: ", "Another talk.", "No letters,")
+    core = text
+    for marker in cut_markers:
+        if marker in core:
+            core = core.split(marker, 1)[0]
+    core = re.sub(r"\(a person has a head and a body; no abstract scraps\)\.?", "", core, flags=re.I)
+    core = re.sub(r"\bMove only these characters through these actions\.?", "", core, flags=re.I)
+    core = re.sub(r"\b(no\s+(?:photoreal|3d|paper[\s-]*craft|paper texture|flat vector|cartoon|sprite sheet|contact sheet|grid|letters|numbers|captions|watermark|speech bubbles)[^.,;]*[.,;]?)", "", core, flags=re.I)
+    core = " ".join(core.split()).strip(" .")
+    bible = ""
+    bible_match = re.search(r"Draw each character the same way in every scene\.\s*(.*?)(?:Look:|$)", text)
+    if bible_match:
+        candidate = " ".join(bible_match.group(1).split()).strip(" .")
+        if candidate and "drawn so it can be recognized again" not in candidate:
+            bible = candidate[:180].strip(" .")
+    parts = [part for part in (dna, core + "." if core else "", bible + "." if bible else "", "Single clean centered 9:16 vertical scene, text-free.") if part]
+    combined = " ".join(parts)
+    if len(combined) > limit:
+        combined = combined[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+    return combined
+
+
+def build_visual_lock(story: str, beats: list | None = None, cast: list | None = None, look: str = "") -> dict:
+    """Create a story-wide Visual Lock (Style DNA + concrete character/prop design descriptors) once per story."""
+    look_id = str(look or "flat_vector").strip() or "flat_vector"
+    card = look_details(look_id)
+    lock = {
+        "look": look_id,
+        "style_dna": style_dna(look_id),
+        "palette": card.get("palette") or "",
+        "world": "",
+        "characters": {},
+    }
+    names = [str(item).strip() for item in (cast or []) if str(item).strip()]
+    if _under_test() or not names:
+        return lock
+    lines = [
+        " ".join(str((beat or {}).get("text") or "").split())
+        for beat in (beats or [])[:12]
+        if isinstance(beat, dict) and str((beat or {}).get("text") or "").strip()
+    ]
+    prompt = (
+        "You are an art director locking a consistent visual bible for a short vertical explainer video.\n"
+        f"Selected Look Style DNA: {lock['style_dna']}\n"
+        f"Story summary: {' '.join(str(story or '').split())[:500]}\n"
+        f"Spoken lines: {' | '.join(lines)[:900]}\n"
+        f"Recurring characters/objects to design: {', '.join(names[:8])}\n\n"
+        "Return strict JSON with keys:\n"
+        '- "world": one short positive sentence (max 18 words) describing the shared background/lighting mood across all scenes.\n'
+        '- "characters": an object mapping each exact character/object name above to a concrete, positive visual design '
+        '(10 to 18 words each: specific outfit colors from the palette, silhouette, hair/shape, recognizable prop details). '
+        'NEVER use negative words (avoid "no", "not", "without", "photoreal", "3D" unless the look is cinematic or clay).'
+    )
+    try:
+        from app.services.editorial_planner import gemini_json
+
+        raw = gemini_json(prompt)
+    except Exception:
+        return lock
+    if not isinstance(raw, dict):
+        return lock
+    world = " ".join(str(raw.get("world") or "").split())[:200]
+    chars = raw.get("characters") if isinstance(raw.get("characters"), dict) else {}
+    cleaned_chars = {}
+    for key, val in chars.items():
+        k = " ".join(str(key or "").split())
+        v = " ".join(str(val or "").split())[:220]
+        if k and v:
+            cleaned_chars[k] = v
+    lock["world"] = world
+    lock["characters"] = cleaned_chars
+    return lock
+
+
+def direct_scene_prompt(subject: str, action: str, context: dict | None = None) -> str:
+    """Use Gemini 2.5 Flash as a Visual Prompt Director to write a concise 60-90 word positive keyframe prompt."""
+    if _under_test():
+        return ""
+    context = context or {}
+    look = str(context.get("look") or "flat_vector").strip() or "flat_vector"
+    if look == "kinetic":
+        return ""
+    dna = str(context.get("style_dna") or style_dna(look)).strip()
+    world = " ".join(str(context.get("world") or "").split())
+    spoken = " ".join(str(context.get("spoken") or "").split())
+    before = " ".join(str(context.get("before") or "").split())
+    after = " ".join(str(context.get("after") or "").split())
+    story = " ".join(str(context.get("story") or "").split())
+    on_line = " ".join(str(context.get("on_line") or "").split())
+    bible = " ".join(str(context.get("bible") or "").split())
+    thing = " ".join(str(subject or "").split())
+    move = " ".join(str(action or "").split())
+
+    prompt = (
+        "You are an expert visual director writing ONE concise, vivid keyframe prompt for an AI image generator (Flux / Imagen).\n"
+        f"Locked Style DNA (keep this exact medium and palette across all scenes): {dna}\n"
+        + (f"Shared World Mood: {world}\n" if world else "")
+        + (f"Locked Character/Prop Designs (keep these exact traits): {bible}\n" if bible else "")
+        + f"Spoken line: {spoken}\n"
+        + (f"Previous line: {before}\n" if before else "")
+        + (f"Next line: {after}\n" if after else "")
+        + (f"Story context: {story[:400]}\n" if story else "")
+        + f"Scene subject: {thing}\n"
+        + (f"Scene action: {move}\n" if move else "")
+        + (f"On this line (Who / Does / Move / When): {on_line}\n" if on_line else "")
+        + "\nRules:\n"
+        "1. Write ONE strong, scroll-stopping visual metaphor that directly depicts the meaning of the spoken line AND the On this line characters/actions (e.g., for 'your money or your life', a banknote transforming into a golden hourglass/clock gears in the person's hands).\n"
+        "2. Length: 55 to 85 words total (under 580 characters). Begin directly with the Locked Style DNA medium and palette.\n"
+        "3. Use 100% POSITIVE visual language only. NEVER write negative phrases or forbidden words like 'no text', 'no letters', 'no photoreal', 'no 3D', 'no grid', 'no watermark', 'no speech bubble', 'Before:', 'After:', or 'Reject:'. End with 'Single clean minimalist 9:16 vertical composition, text-free.'\n"
+        "4. Return strict JSON: {\"image_prompt\": \"...\"}"
+    )
+    try:
+        from app.services.editorial_planner import gemini_json
+
+        raw = gemini_json(prompt)
+    except Exception:
+        return ""
+    if not isinstance(raw, dict):
+        return ""
+    directed = " ".join(str(raw.get("image_prompt") or raw.get("prompt") or "").split()).strip()
+    if len(directed) < 35:
+        return ""
+    return directed[:800]
+
+
 def look_brief(look_id: str) -> str:
-    """One paragraph every picture step can send with the selected look."""
+    """Concise non-repetitive look card shared by stills, animations, cast anchors, and stock review."""
     card = look_details(look_id)
     return " ".join(
         part
         for part in (
             f"Look: {card['label']}.",
             card.get("drawing") or "",
-            f"Draw: {card.get('draw') or ''}",
             f"Palette: {card.get('palette') or ''}",
             f"Turnaround: {card.get('turnaround') or ''}",
             f"Light: {card.get('light') or ''}",
             f"Camera: {card.get('camera') or ''}",
-            f"Avoid: {card.get('avoid') or ''}",
             f"Reject: {card.get('reject') or ''}",
             f"Motion: {card.get('motion') or ''}",
-            "Draw one scene, not a grid, a sprite sheet, or a contact sheet.",
+            "One scene only; no grid, sprite sheet, or contact sheet.",
         )
         if part
     )
@@ -359,20 +573,46 @@ def paper_prompt(subject: str, action: str, context: dict | None = None) -> str:
 
 
 def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The named characters first, then the selected look and this line in this story."""
+    """Front-load this exact scene, its cast, and On this line rows, then the concise shared look card."""
     context = context or {}
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
     thing = " ".join(str(subject or "").split())
+    move = " ".join(str(action or "").split())
+    cast = " ".join(str(context.get("cast") or "").split())
+    bible = " ".join(str(context.get("bible") or "").split())
+    on_line = " ".join(str(context.get("on_line") or "").split())
+    spoken = " ".join(str(context.get("spoken") or "").split())
+    before = " ".join(str(context.get("before") or "").split())
+    after = " ".join(str(context.get("after") or "").split())
+    story = " ".join(str(context.get("story") or "").split())
     parts = []
     scene = "paper-cut" if look == "paper_cut" else look.replace("_", " ")
     if thing:
         parts.append(
             f"A {scene} scene of {thing}. "
-            "Draw recognizable characters: a person has a head and a body, an animal looks like that animal, "
-            "a flower looks like a flower, a book looks like a book. "
-            "Do not draw loose abstract scraps or empty geometric blocks."
+            "Draw recognizable figures and objects (a person has a head and a body; no abstract scraps)."
         )
-    parts.append(look_style(look))
+    if thing:
+        parts.append(f"Subject: {thing}.")
+    if move:
+        parts.append(f"Action: {move}.")
+    if on_line:
+        parts.append(f"On this line. {on_line} Move only these characters through these actions.")
+    scene_bits = []
+    if spoken:
+        scene_bits.append(f"Spoken: {spoken}.")
+    if before:
+        scene_bits.append(f"Before: {before}.")
+    if after:
+        scene_bits.append(f"After: {after}.")
+    if story:
+        scene_bits.append(f"Story: {story}.")
+    if scene_bits:
+        parts.append("This scene. " + " ".join(scene_bits))
+    if cast:
+        parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
+    if bible:
+        parts.append(f"Draw each character the same way in every scene. {bible}")
     parts.append(look_brief(look))
     if look == "paper_cut" and style_reference_paths():
         parts.append(
@@ -397,57 +637,83 @@ def look_prompt(subject: str, action: str, context: dict | None = None) -> str:
             from app.services.look_training import examples_for
             for example in examples_for(look, 2):
                 card = example.get("card") or {}
-                spoken = " ".join(example.get("lines") or [])
-                if spoken and card.get("subject"):
+                ex_spoken = " ".join(example.get("lines") or [])
+                if ex_spoken and card.get("subject"):
                     parts.append(
-                        f"Another talk. Spoken: {spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
+                        f"Another talk. Spoken: {ex_spoken}. Subject: {card.get('subject')}. Action: {card.get('action') or ''}. "
                         "Do not reuse this subject when this story is different."
                     )
         except Exception:
             pass
-    if context.get("story") or context.get("spoken"):
-        parts.append(
-            "This talk. "
-            f"Story: {context.get('story') or ''}. "
-            f"Before: {context.get('before') or ''}. "
-            f"Spoken: {context.get('spoken') or ''}. "
-            f"After: {context.get('after') or ''}."
-        )
-    move = " ".join(str(action or "").split())
-    cast = " ".join(str(context.get("cast") or "").split())
-    if cast:
-        parts.append(f"These characters are in this story: {cast}. This line uses the characters named on the line.")
-    bible = " ".join(str(context.get("bible") or "").split())
-    if bible:
-        parts.append(f"Draw each character the same way in every scene. {bible}")
-    if thing:
-        parts.append(f"Subject: {thing}.")
-    if move:
-        parts.append(f"Action: {move}.")
-    on_line = " ".join(str(context.get("on_line") or "").split())
-    if on_line:
-        parts.append(f"On this line. {on_line} Move only these characters through these actions.")
     parts.append("No letters, no numbers, no captions. Do not write the spoken line on the picture.")
     return " ".join(parts)
 
 
 def move_prompt(subject: str, action: str, context: dict | None = None) -> str:
-    """The animation prompt carries the same scene as the still, then every On this line row."""
+    """The animation prompt carries the still plus concise motion instructions without repeating blocks."""
     context = context or {}
     still = " ".join(str(context.get("prompt") or "").split()) or look_prompt(subject, action, context)
     on_line = " ".join(str(context.get("on_line") or "").split())
     look = str(context.get("look") or "paper_cut").strip() or "paper_cut"
-    parts = [
-        still,
-        look_brief(look),
-        "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible.",
-        "Keep the selected look for the whole move.",
-    ]
+    card = context.get("motion_card") if isinstance(context.get("motion_card"), dict) else None
+    is_concise_still = bool(context.get("prompt")) and not any(m in still for m in ("Turnaround:", "Reject:", "Look: "))
+    if card and is_concise_still:
+        label = look_details(look).get("label") or look.replace("_", " ").title()
+        cadence = int(card.get("cadenceFps") or 30)
+        reveal = str(card.get("reveal") or "pop")
+        frame_style = str(card.get("frameStyle") or "clean").replace("_", " ")
+        enter = str(card.get("enter") or "rise")
+        in_frames = int(card.get("inFrames") or 8)
+        during = str(card.get("during") or "push")
+        scale = card.get("scale") if isinstance(card.get("scale"), (list, tuple)) and len(card.get("scale")) >= 2 else [1.0, 1.06]
+        fx = int(round(float(card.get("focusX") if card.get("focusX") is not None else 0.5) * 100))
+        fy = int(round(float(card.get("focusY") if card.get("focusY") is not None else 0.5) * 100))
+        pan_x = int(card.get("panX") or 0)
+        pan_y = int(card.get("panY") or 0)
+        cue = int(round(float(card.get("cueAtPct") if card.get("cueAtPct") is not None else 0.35) * 100))
+        parts = [
+            still,
+            (
+                f"Remotion animation ({label}, {cadence} fps, {reveal} reveal, {frame_style} frame). "
+                f"Enter: {enter} ({in_frames}f), during: {during} (scale {scale[0]}→{scale[1]}, "
+                f"focus {fx}%×{fy}%, pan {pan_x}px / {pan_y}px, cue at {cue}%). "
+                "Animate this still. Keep the selected look for the whole move."
+            ),
+        ]
+        if on_line:
+            if f"On this line. {on_line}" not in still:
+                parts.append(f"On this line. {on_line}")
+            parts.append("Each named character performs that Who, Does, Move, and When.")
+        return " ".join(parts)
+    brief = look_brief(look)
+    parts = [still]
+    if brief not in still:
+        parts.append(brief)
+    parts.append(
+        "Animate this still. Keep every character the same age, look, and clothes as the still and the character bible. "
+        "Keep the selected look for the whole move."
+    )
     if on_line:
-        parts.append(f"On this line. {on_line}")
+        if f"On this line. {on_line}" not in still:
+            parts.append(f"On this line. {on_line}")
         parts.append("Each named character performs that Who, Does, Move, and When. Do not replace those actions with a generic zoom.")
-    parts.append("The animation uses the same story, mapped cast, and line detail as the still.")
     return " ".join(parts)
+
+
+def compact_move_prompt(prompt: str, limit: int = 1500) -> str:
+    """Keep scene lead, On this line motion rows, and animate directive inside provider prompt limits."""
+    text = " ".join(str(prompt or "").split())
+    if len(text) <= limit:
+        return text
+    marker = "Animate this still."
+    if marker in text:
+        head, tail = text.split(marker, 1)
+        tail = marker + tail
+        if len(tail) >= limit - 120:
+            return (head[:120].rstrip() + " " + tail)[:limit]
+        keep_head = max(0, limit - len(tail) - 1)
+        return (head[:keep_head].rstrip() + " " + tail).strip()[:limit]
+    return text[:limit]
 
 
 def assignment(look: str, finish: str, plan: str) -> dict:
@@ -486,7 +752,7 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
     for path in list((context or {}).get("anchors") or []) + extras:
         if path and path not in references:
             references.append(path)
-    still, still_note = _still(prompt, dest, references, seed=seed)
+    still, still_note = _still(prompt, dest, references, seed=seed, look=look)
     if not still:
         return {"still": "", "error": still_note or "The graphic did not come back.", "prompt": prompt}
     move = animate(prompt, still["path"], dest / "move.mp4") if include_move else {"path": "", "model": "", "error": ""}
@@ -504,6 +770,11 @@ def generate_paper_cut(subject: str, action: str, dest: Path, context: dict | No
 def _limit(exc: Exception) -> bool:
     text = str(exc)
     return "429" in text or "RESOURCE_EXHAUSTED" in text
+
+
+def _invalid_key(exc: Exception) -> bool:
+    text = str(exc)
+    return "API_KEY_INVALID" in text or "API key not valid" in text or "401" in text or "403" in text
 
 
 def _missing(exc: Exception) -> bool:
@@ -526,6 +797,9 @@ def _write_still(output_path: Path, raw) -> dict:
 
 
 def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
+    run = _run_state()
+    if run and run.get("gemini_image_error"):
+        return None, str(run["gemini_image_error"])
     keys = _google_keys()
     if not keys:
         return None, "No picture key is set."
@@ -546,6 +820,7 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
             continue
     contents.append(prompt)
     limited = False
+    invalid = False
     for api_key in keys:
         client = genai.Client(api_key=api_key)
         for model in STILL_MODELS:
@@ -562,6 +837,9 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                 if _limit(exc):
                     limited = True
                     break
+                if _invalid_key(exc):
+                    invalid = True
+                    break
                 continue
             for part in getattr(response, "parts", None) or []:
                 inline = getattr(part, "inline_data", None)
@@ -571,7 +849,15 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
                 made["model"] = model
                 return made, ""
     global _CURSOR_MISSED
-    if _PICTURE_RUN and _CURSOR_MISSED:
+    if run is not None:
+        if run.get("cursor_missed"):
+            cursor, cursor_note = None, "Cursor did not return a picture earlier in this run."
+        else:
+            cursor, cursor_note = _cursor_still(prompt, output_path)
+            if not cursor:
+                run["cursor_missed"] = True
+                _CURSOR_MISSED = True
+    elif _PICTURE_RUN and _CURSOR_MISSED:
         cursor, cursor_note = None, "Cursor did not return a picture earlier in this run."
     else:
         cursor, cursor_note = _cursor_still(prompt, output_path)
@@ -583,9 +869,14 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
         lead = "The online picture service is over its limit. The next saved key was tried."
     elif limited:
         lead = "The online picture service is over its limit."
+    elif invalid:
+        lead = "The saved Gemini picture key was rejected."
     else:
         lead = "The online picture service did not return a graphic."
-    return None, " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
+    note = " ".join(part for part in (lead, cursor_note or "Cursor was tried after the saved keys.") if part)
+    if run is not None and (limited or invalid):
+        run["gemini_image_error"] = lead
+    return None, note
 
 
 def _provider_key(name: str) -> str:
@@ -600,22 +891,24 @@ def _http():
     return requests
 
 
-def _still(prompt: str, dest: Path, references, seed: int = 0) -> tuple:
+def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -> tuple:
     """Gemini, then Cloudflare, then Krea, then the free backup."""
     notes = []
     still, note = _gemini_still(prompt, dest / "still.png", references)
     if still:
         return still, ""
     notes.append(note)
-    still, note = _cloudflare_still(prompt, dest / "still.png", references)
+    cf_prompt = compact_still_prompt(prompt, look, limit=1200) if look else prompt
+    still, note = _cloudflare_still(cf_prompt, dest / "still.png", references)
     if still:
         return still, ""
     notes.append(note)
-    still, note = _krea_still(prompt, dest / "still.jpg")
+    still, note = _krea_still(cf_prompt, dest / "still.jpg")
     if still:
         return still, ""
     notes.append(note)
-    still, note = _flux_still(prompt, dest / "still.jpg", seed=seed)
+    flux_prompt = compact_still_prompt(prompt, look, limit=650) if look else compact_still_prompt(prompt, "", limit=650)
+    still, note = _flux_still(flux_prompt, dest / "still.jpg", seed=seed)
     if still:
         return still, " ".join(part for part in notes + [note] if part)
     notes.append(note)
@@ -644,6 +937,9 @@ def _reference_png(path, size: int = 512) -> bytes | None:
 
 
 def _cloudflare_still(prompt: str, output_path: Path, references=None) -> tuple:
+    run = _run_state()
+    if run and run.get("cloudflare_error"):
+        return None, str(run["cloudflare_error"])
     account = _provider_key("CLOUDFLARE_ACCOUNT_ID")
     token = _provider_key("CLOUDFLARE_API_TOKEN")
     if not account or not token or "/" in account:
@@ -664,9 +960,15 @@ def _cloudflare_still(prompt: str, output_path: Path, references=None) -> tuple:
     except Exception:
         return None, "Cloudflare took too long."
     if response.status_code in {401, 403}:
-        return None, "The Cloudflare token was not accepted."
+        msg = "The Cloudflare token was not accepted."
+        if run is not None:
+            run["cloudflare_error"] = msg
+        return None, msg
     if response.status_code == 429:
-        return None, "Cloudflare is over its limit."
+        msg = "Cloudflare is over its limit."
+        if run is not None:
+            run["cloudflare_error"] = msg
+        return None, msg
     raw = _cloudflare_bytes(response)
     if not raw or len(raw) < 32:
         return None, "Cloudflare did not return a picture."
@@ -700,6 +1002,9 @@ def _krea_headers(key: str) -> dict:
 
 
 def _krea_still(prompt: str, output_path: Path) -> tuple:
+    run = _run_state()
+    if run and run.get("krea_error"):
+        return None, str(run["krea_error"])
     key = _provider_key("KREA_API_KEY")
     if not key:
         return None, "No Krea key is saved."
@@ -720,6 +1025,9 @@ def _krea_still(prompt: str, output_path: Path) -> tuple:
 
 
 def _krea_move(prompt: str, still_path, output_path: Path) -> dict:
+    run = _run_state()
+    if run and run.get("krea_error"):
+        return {"error": str(run["krea_error"])}
     key = _provider_key("KREA_API_KEY")
     if not key:
         return {"error": "No Krea key is saved, so this line keeps the graphic."}
@@ -734,7 +1042,7 @@ def _krea_move(prompt: str, still_path, output_path: Path) -> dict:
         f"/generate/video/{KREA_MOVE_MODEL}",
         {
             "start_image": image_url,
-            "prompt": prompt[:1500],
+            "prompt": compact_move_prompt(prompt, 1500),
             "duration": 5,
             "aspect_ratio": "9:16",
         },
@@ -764,9 +1072,17 @@ def _krea_upload(key: str, path: Path) -> tuple:
     except Exception:
         return "", "Krea took too long to take the picture."
     if response.status_code in {401, 403}:
-        return "", "The Krea key was not accepted."
+        msg = "The Krea key was not accepted."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     if response.status_code == 402:
-        return "", "The Krea account is over its limit."
+        msg = "The Krea account is over its limit."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     try:
         url = response.json().get("image_url") or ""
     except Exception:
@@ -789,9 +1105,17 @@ def _krea_job(key: str, path: str, payload: dict, wait: int) -> tuple:
     except Exception:
         return "", "Krea took too long."
     if response.status_code in {401, 403}:
-        return "", "The Krea key was not accepted."
+        msg = "The Krea key was not accepted."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     if response.status_code == 402:
-        return "", "The Krea account is over its limit."
+        msg = "The Krea account is over its limit."
+        run = _run_state()
+        if run is not None:
+            run["krea_error"] = msg
+        return "", msg
     try:
         job_id = response.json().get("job_id") or ""
     except Exception:
@@ -1033,6 +1357,9 @@ def _png_from_text(text: str) -> bytes | None:
 
 
 def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
+    run = _run_state()
+    if run and run.get("veo_error"):
+        return {"error": str(run["veo_error"])}
     keys = _google_keys()
     if not keys:
         return {"error": "No picture key is set, so this line keeps the graphic."}
@@ -1077,7 +1404,7 @@ def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
                 output_path.write_bytes(raw)
                 return {"path": str(output_path), "model": model}
             except Exception as exc:
-                if _limit(exc):
+                if _limit(exc) or _invalid_key(exc):
                     limited = True
                     break
                 if _missing(exc):
@@ -1085,9 +1412,18 @@ def _veo_move(prompt: str, output_path: Path, still_path=None) -> dict:
                     continue
                 continue
     if limited and missing:
-        return {"error": "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."}
+        msg = "Every saved picture key is over its limit or does not have the move model, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     if limited:
-        return {"error": "The move service is over its limit on every saved key, so this line keeps the graphic."}
+        msg = "The move service is over its limit on every saved key, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     if missing:
-        return {"error": "The move model is not available on the saved keys, so this line keeps the graphic."}
+        msg = "The move model is not available on the saved keys, so this line keeps the graphic."
+        if run is not None:
+            run["veo_error"] = msg
+        return {"error": msg}
     return {"error": "The move did not come back, so this line keeps the graphic."}

@@ -272,15 +272,17 @@ export function CompareTracks({
   const [working, setWorking] = useState('');
   const [note, setNote] = useState('');
   const [confirmRetry, setConfirmRetry] = useState(false);
+  const [retryGuidance, setRetryGuidance] = useState('');
   const [confirmStory, setConfirmStory] = useState('');
   const [confirmMerge, setConfirmMerge] = useState<number | null>(null);
   const [dividing, setDividing] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [dirtyScenes, setDirtyScenes] = useState<number[]>([]);
+  const [savingScene, setSavingScene] = useState<number | null>(null);
   const [editingPrompt, setEditingPrompt] = useState<{ index: number; kind: 'look' | 'move' } | null>(null);
   const [promptDraft, setPromptDraft] = useState('');
   const [sceneSaved, setSceneSaved] = useState<number | null>(null);
   const beatsRef = useRef<StoryBeat[]>([]);
-  const sceneTimer = useRef<number | null>(null);
   const started = useRef(false);
   const watching = useRef(false);
   const saved = project.ai_ingestion?.storyline;
@@ -295,6 +297,12 @@ export function CompareTracks({
   const making = Number(stored?.making || 0);
   const pictured = beats.filter((beat) => beat.online?.show);
   const ready = pictured.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
+  const unfinishedScenes = pictured.filter((beat) => {
+    const online = beat.online || {};
+    const hasBrief = Boolean((online.rows && online.rows.length) || online.subject || online.action || online.words);
+    const done = Boolean(online.move_url && (online.media_url || online.look === 'kinetic'));
+    return hasBrief && !done;
+  }).length;
   const runningCopy = pictured.length
     ? `This new story is still running. ${ready.length} of ${pictured.length} pictures are ready.`
     : 'This new story is still running.';
@@ -319,10 +327,15 @@ export function CompareTracks({
     setName(next?.name || '');
     setStoryBeats(next?.beats || []);
     setEditing(null);
+    setDirtyScenes([]);
     setConfirmRetry(false);
     setConfirmMerge(null);
     setDividing(null);
     setEditingPrompt(null);
+  }
+
+  function commitProject(next: ProjectState) {
+    onSaved({ ...next, video_url: next.video_url || project.video_url });
   }
 
   const marked = beats.some((beat) => beat.choice?.story || beat.choice?.picture || beat.choice?.move);
@@ -355,7 +368,7 @@ export function CompareTracks({
     setNote('');
     try {
       const result = await api.compareTracks(project.id, body);
-      onSaved(result.project);
+      commitProject(result.project);
       if (body.action === 'picture' || body.action === 'move') {
         const made = pictureNote(result.compare as { beats?: CompareBeat[] }, body.index);
         if (made?.note) setNote(made.note);
@@ -390,7 +403,8 @@ export function CompareTracks({
         words: online.words || '',
         rows: online.rows || [],
       });
-      onSaved(picture.project);
+      setDirtyScenes((prev) => prev.filter((item) => item !== index));
+      commitProject(picture.project);
       const made = pictureNote(picture.compare as { beats?: CompareBeat[] }, index);
       if (!made?.media_url && made?.look !== 'kinetic') {
         setNote(made?.note || 'The graphic did not come back. This line stays on the speaker.');
@@ -399,7 +413,7 @@ export function CompareTracks({
       setWorking(`move-${index}`);
       setNote('The graphic is on this line. Remotion is drawing the move from the cloud story.');
       const move = await api.compareTracks(project.id, { action: 'move', index });
-      onSaved(move.project);
+      commitProject(move.project);
       const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
       if (finished?.motion_card) setNote(finished.note || 'The story from the cloud is on this line. Remotion will draw the move.');
       else if (finished?.move_url) setNote('The graphic and the animation are on this video.');
@@ -418,6 +432,48 @@ export function CompareTracks({
     setWhy(version.why || '');
     setStoryBeats(version.beats || []);
     setEditing(null);
+    setDirtyScenes([]);
+  }
+
+  function openSceneEditor(beat: CompareBeat) {
+    if (editing === beat.index) {
+      if (dirtyScenes.includes(beat.index)) {
+        const current = beatsRef.current.find((row) => row.index === beat.index);
+        if (current) void saveScene(current);
+      }
+      setEditing(null);
+      return;
+    }
+    if (editing !== null && dirtyScenes.includes(editing)) {
+      const prev = beatsRef.current.find((row) => row.index === editing);
+      if (prev) void saveScene(prev);
+    }
+    // Seed local beat state from compare.online when compare is newer so inputs never open blank/stale.
+    const online = beat.online || {};
+    const rows = Array.isArray(online.rows)
+      ? online.rows
+      : sceneRows(online.subject || '', online.action || '', online.motion || '', beat.text || '');
+    setStoryBeats((current) => {
+      const exists = current.some((row) => row.index === beat.index);
+      const seeded: StoryBeat = {
+        index: beat.index,
+        start: beat.start,
+        end: beat.end,
+        text: beat.text,
+        show: Boolean(online.show),
+        characters: online.subject || '',
+        action: online.action || '',
+        motion: online.motion || '',
+        label: online.words || '',
+        reason: online.reason || '',
+        rows,
+      };
+      if (!exists) return [...current, seeded];
+      if (!compareIsNewer || selected?.id !== activeId || dirtyScenes.includes(beat.index)) return current;
+      return current.map((row) => (row.index === beat.index ? { ...row, ...seeded } : row));
+    });
+    setEditing(beat.index);
+    setSceneSaved(null);
   }
 
   function shownRows(beat: StoryBeat) {
@@ -441,8 +497,8 @@ export function CompareTracks({
       characters: joinWho(people),
       action: joinDoes(people),
       motion: joinMove(people),
-      show: true,
-      kind: 'picture',
+      show: people.length > 0,
+      kind: people.length > 0 ? 'picture' : 'speaker',
     });
   }
 
@@ -462,14 +518,12 @@ export function CompareTracks({
 
   function patch(index: number, next: Partial<StoryBeat>) {
     setStoryBeats((current) => current.map((beat) => (beat.index === index ? { ...beat, ...next } : beat)));
-    if (sceneTimer.current) window.clearTimeout(sceneTimer.current);
-    sceneTimer.current = window.setTimeout(() => {
-      const beat = beatsRef.current.find((row) => row.index === index);
-      if (beat) void saveScene(beat);
-    }, 400);
+    setDirtyScenes((prev) => (prev.includes(index) ? prev : [...prev, index]));
+    setSceneSaved((prev) => (prev === index ? null : prev));
   }
 
   async function saveScene(beat: StoryBeat) {
+    setSavingScene(beat.index);
     try {
       const rows = Array.isArray(beat.rows)
         ? beat.rows
@@ -483,10 +537,32 @@ export function CompareTracks({
         words: beat.label || '',
         rows,
       });
-      onSaved(result.project);
+      const savedOnline = pictureNote(result.compare as { beats?: CompareBeat[] }, beat.index);
+      if (savedOnline) {
+        setStoryBeats((current) =>
+          current.map((row) =>
+            row.index === beat.index
+              ? {
+                  ...row,
+                  show: Boolean(savedOnline.show),
+                  kind: savedOnline.show ? 'picture' : 'speaker',
+                  characters: savedOnline.subject || '',
+                  action: savedOnline.action || '',
+                  motion: savedOnline.motion || '',
+                  label: savedOnline.words || '',
+                  rows: Array.isArray(savedOnline.rows) ? savedOnline.rows : [],
+                }
+              : row,
+          ),
+        );
+      }
+      setDirtyScenes((prev) => prev.filter((item) => item !== beat.index));
+      commitProject(result.project);
       setSceneSaved(beat.index);
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'This scene could not be saved.');
+    } finally {
+      setSavingScene((prev) => (prev === beat.index ? null : prev));
     }
   }
 
@@ -547,7 +623,14 @@ export function CompareTracks({
         const shown = (compare.beats || []).filter((beat) => beat.online?.show);
         const done = shown.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
         if (!compare.making) {
-          setNote('A new story is on this video. Each scene that has a picture is overlaid.');
+          const produced = shown.filter((beat) => beat.online?.media_url || beat.online?.move_url);
+          if (shown.length && produced.length === 0) {
+            setNote('The new story finished, but no scene pictures came back. Check the error note on the story.');
+          } else if (shown.length && produced.length < shown.length) {
+            setNote(`A new story is on this video (${produced.length} of ${shown.length} scenes overlaid).`);
+          } else {
+            setNote('A new story is on this video. Each scene that has a picture is overlaid.');
+          }
           return;
         }
         setNote(shown.length ? `This new story is still running. ${done.length} of ${shown.length} pictures are ready.` : 'This new story is still running.');
@@ -575,7 +658,7 @@ export function CompareTracks({
       const look = editingPrompt.kind === 'look' ? promptDraft : (online.prompt || '');
       const move = editingPrompt.kind === 'move' ? promptDraft : animationText(online, saved);
       const result = await api.compareTracks(project.id, { action: 'prompts', index, prompt: look, animation_prompt: move });
-      onSaved(result.project);
+      commitProject(result.project);
       setEditingPrompt(null);
       setNote(editingPrompt.kind === 'look' ? 'The look prompt is saved on this scene. Make the picture and the animation to use it.' : 'The animation prompt is saved on this scene. Make the picture and the animation to use it.');
     } catch (error) {
@@ -590,7 +673,7 @@ export function CompareTracks({
     setNote('');
     try {
       const result = await api.compareTracks(project.id, { action: 'merge', index });
-      onSaved(result.project);
+      commitProject(result.project);
       setConfirmMerge(null);
       setNote('These two scenes are now one. The spoken words stayed.');
     } catch (error) {
@@ -605,7 +688,7 @@ export function CompareTracks({
     setNote('');
     try {
       const result = await api.compareTracks(project.id, { action: 'divide', index, at_word: atWord });
-      onSaved(result.project);
+      commitProject(result.project);
       setDividing(null);
       setNote('This scene is now two. The spoken words stayed.');
     } catch (error) {
@@ -616,11 +699,13 @@ export function CompareTracks({
   }
 
   async function retry() {
+    const guidance = retryGuidance.trim();
     setConfirmRetry(false);
+    setRetryGuidance('');
     setWorking('retry');
     setNote('Reading the talk again…');
     try {
-      const updated = await api.saveStoryline(project.id, { action: 'retry' });
+      const updated = await api.saveStoryline(project.id, { action: 'retry', ...(guidance ? { guidance } : {}) });
       onSaved({ ...updated, video_url: project.video_url });
       const making = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
       if (making) {
@@ -637,6 +722,41 @@ export function CompareTracks({
     }
   }
 
+  async function retryFailed() {
+    setWorking('retry_failed');
+    setNote('Retrying unfinished scenes…');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'retry_failed' });
+      onSaved({ ...updated, video_url: project.video_url });
+      const nextMaking = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
+      if (nextMaking) {
+        setNote(`Retrying ${nextMaking} unfinished scene${nextMaking === 1 ? '' : 's'}…`);
+        setWorking('');
+        void watchScenes(updated.id);
+      } else {
+        setNote('Every scene on this story is already finished.');
+      }
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Unfinished scenes could not be retried.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function cancelRetry() {
+    watching.current = false;
+    setWorking('cancel');
+    try {
+      const updated = await api.saveStoryline(project.id, { action: 'cancel' });
+      onSaved({ ...updated, video_url: project.video_url });
+      setNote('Stopped making remaining scenes. Scenes already made stay on this story.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Could not stop the running story.');
+    } finally {
+      setWorking('');
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white border border-neutral-200 rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col text-neutral-900 select-text">
@@ -646,6 +766,16 @@ export function CompareTracks({
             <p className="text-xs text-neutral-500 mt-1 max-w-xl">Each line shows the picture on this video. Edit changes who is in it and what they do.</p>
           </div>
           <div className="flex items-center gap-2">
+            {making > 0 && (
+              <button type="button" disabled={working === 'cancel'} onClick={() => { void cancelRetry(); }} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100 disabled:opacity-50">
+                {working === 'cancel' ? 'Stopping…' : 'Stop'}
+              </button>
+            )}
+            {making === 0 && unfinishedScenes > 0 && selected?.id === activeId && (
+              <button type="button" disabled={busy || working !== ''} onClick={() => { void retryFailed(); }} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-neutral-50 hover:bg-neutral-100 disabled:opacity-50">
+                {working === 'retry_failed' ? 'Starting…' : `Retry failed scenes (${unfinishedScenes})`}
+              </button>
+            )}
             <button type="button" disabled={busy || working !== '' || making > 0} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
               {working === 'retry' ? 'Trying again…' : making > 0 ? 'Still running…' : 'Try again'}
             </button>
@@ -690,10 +820,16 @@ export function CompareTracks({
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
             {confirmRetry && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-2">
-                <p className="text-xs text-amber-950">Try again keeps this story and writes another. Each line that has a scene gets a new picture and animation.</p>
+                <p className="text-xs text-amber-950">Try again keeps this story and writes a stronger one tailored to your selected look. Each line that has a scene gets a new picture and animation.</p>
+                <input
+                  value={retryGuidance}
+                  onChange={(event) => setRetryGuidance(event.target.value)}
+                  placeholder="What should the new story improve? (optional — e.g. stronger opening visual, fewer scenes)"
+                  className="w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400"
+                />
                 <div className="flex gap-2">
                   <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Write the story and the scenes</button>
-                  <button type="button" onClick={() => setConfirmRetry(false)} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold">Cancel</button>
+                  <button type="button" onClick={() => { setConfirmRetry(false); setRetryGuidance(''); }} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold">Cancel</button>
                 </div>
               </div>
             )}
@@ -743,8 +879,9 @@ export function CompareTracks({
               choice: {} as CompareBeat['choice'],
             }))).map((beat) => {
               const versionBeat = storyBeats.find((row) => row.index === beat.index) || storyBeats.find((row) => row.text === beat.text);
-              const online = compareIsNewer && selected?.id === activeId ? (beat.online || {}) : onlineFromVersion(versionBeat, beat.online || {});
               const openRow = editing === beat.index;
+              const useLocal = openRow || dirtyScenes.includes(beat.index) || !(compareIsNewer && selected?.id === activeId);
+              const online = useLocal ? onlineFromVersion(versionBeat, beat.online || {}) : (beat.online || {});
               const media = shownMedia(beat.local || {}, online);
               const drawingPicture = working === `picture-${beat.index}`;
               const drawingMove = working === `move-${beat.index}`;
@@ -771,7 +908,7 @@ export function CompareTracks({
                     ) : (
                       <p className="text-xs text-neutral-900 flex-1">{beat.text}</p>
                     )}
-                    <button type="button" onClick={() => setEditing(openRow ? null : beat.index)} className="shrink-0 rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">
+                    <button type="button" onClick={() => openSceneEditor(beat)} className="shrink-0 rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold">
                       {openRow ? 'Close' : 'Edit'}
                     </button>
                   </div>
@@ -962,7 +1099,22 @@ export function CompareTracks({
                         </div>
                         {(online.rows || []).length === 0 && <p className="mt-1 text-[11px] text-neutral-500">This line stays on the speaker.</p>}
                       </div>
-                      {sceneSaved === beat.index && <p className="sm:col-span-2 text-[11px] text-neutral-500">Saved on this scene.</p>}
+                      <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={savingScene === beat.index || making > 0}
+                          onClick={() => { void saveScene(versionBeat); }}
+                          className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                        >
+                          {savingScene === beat.index ? 'Saving…' : 'Save scene'}
+                        </button>
+                        {dirtyScenes.includes(beat.index) && savingScene !== beat.index && (
+                          <span className="text-[11px] text-amber-800">Unsaved changes</span>
+                        )}
+                        {sceneSaved === beat.index && !dirtyScenes.includes(beat.index) && (
+                          <span className="text-[11px] text-neutral-500">Saved on this scene.</span>
+                        )}
+                      </div>
                     </div>
                   )}
                 </article>

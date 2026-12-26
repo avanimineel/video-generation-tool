@@ -504,3 +504,136 @@ def test_a_provider_error_keeps_the_readable_message():
     assert "API key not valid" in plain
     assert "timed out after 90s" in plain
     assert "INVALID_ARGUMENT" not in plain
+
+
+def test_try_again_passes_look_previous_critique_guidance_and_refines_weak_draft(monkeypatch):
+    from app.services.shortform_pipeline import refresh_storyline, store_story
+    from app.services import editorial_planner
+
+    calls = []
+
+    def fake_gemini(prompt, schema=None, timeout=75, image_parts=None, max_requests=None, temperature=0.2):
+        calls.append({"prompt": prompt, "temperature": temperature})
+        if len(calls) == 1:
+            # First draft has weak/empty cast and repeated adjacent scenes -> triggers pre-render quality gate
+            return {
+                "story": "A short talk about opening the door for guests.",
+                "why": "Keep it simple.",
+                "cast": [],
+                "boards": [
+                    {"id": 0, "show": True, "characters": "door", "action": "", "motion": "Hold", "words": "door", "reason": "Door."},
+                    {"id": 1, "show": True, "characters": "door", "action": "", "motion": "Hold", "words": "door", "reason": "Door again."},
+                ],
+            }
+        # Refinement pass fixes the issues and scores higher
+        return {
+            "story": "A guest steps through the doorway and waves to everyone inside the room.",
+            "why": "Keep the greeting on the speaker, then show the clear doorway action.",
+            "cast": [{"name": "door", "look": "Clean flat vector doorway in ink #1F2933 and blue #2F6FED frame"}],
+            "boards": [
+                {"id": 0, "show": False, "characters": "", "action": "", "motion": "", "words": "", "reason": "Greeting stays on speaker."},
+                {"id": 1, "show": True, "characters": "door", "action": "open", "motion": "The door swings open smoothly, then holds.", "words": "door", "reason": "Clear doorway action."},
+            ],
+        }
+
+    monkeypatch.setattr(editorial_planner, "gemini_json", fake_gemini)
+    state = SimpleNamespace(
+        id="retry-improve",
+        graphics=[],
+        captions=[_caption(0.2, 1.5, "Hello everyone, door"), _caption(1.6, 4.0, "Open the door")],
+        settings=SimpleNamespace(picture_plan="story", overlay_choice_made=True, overlay_styles=["flat_cartoon", "sfx"]),
+        ai_ingestion={},
+    )
+    store_story(state, "Old weak story.", "Old reason.", [
+        {"index": 0, "start": 0.2, "end": 1.5, "text": "Hello everyone, door", "show": True, "characters": "door", "action": "", "motion": "Hold"},
+        {"index": 1, "start": 1.6, "end": 4.0, "text": "Open the door", "show": True, "characters": "door", "action": "", "motion": "Hold"},
+    ], False)
+    state.ai_ingestion["compare"] = {
+        "beats": [
+            {"index": 0, "online": {"show": True, "note": "The graphic did not come back."}},
+            {"index": 1, "online": {"show": True, "note": "The graphic did not come back."}},
+        ]
+    }
+
+    refreshed = refresh_storyline(state, scenes=False, guidance="Make the opening punchier and vary scenes.")
+    assert len(calls) == 2
+    assert calls[0]["temperature"] == 0.55
+    assert "Selected visual look: Flat vector." in calls[0]["prompt"]
+    assert "Old weak story." in calls[0]["prompt"]
+    assert "Make the opening punchier and vary scenes." in calls[0]["prompt"]
+    assert "Issues to fix in this draft:" in calls[1]["prompt"]
+    assert refreshed["story"] == "A guest steps through the doorway and waves to everyone inside the room."
+    assert len(refreshed["versions"]) == 2
+
+
+def test_story_plan_surfaces_provider_error_instead_of_swallowing(monkeypatch):
+    from app.services import editorial_planner
+    from app.services.tactile_explainer import story_plan
+
+    def boom(*args, **kwargs):
+        raise ValueError("AI providers unavailable: quota exhausted")
+
+    monkeypatch.setattr(editorial_planner, "gemini_json", boom)
+    planned = story_plan([{"text": "Open the door"}], look="comic", retry=True)
+    assert "AI providers unavailable: quota exhausted" in str(planned.get("note") or "")
+    assert all(isinstance(v, dict) for v in (planned.get("boards") or {}).values())
+
+
+def test_stale_making_recovers_after_restart_and_deduplicates_scene_errors(monkeypatch):
+    from app.api.projects import _recover_stale_making
+    from app.services.shortform_pipeline import last_story_run
+
+    monkeypatch.setattr("app.api.projects._scene_job_running", lambda _pid: False)
+    monkeypatch.setattr("app.services.auto_jobs.active", lambda _pid: False)
+    monkeypatch.setattr("app.api.projects.project_manager.save_project", lambda _state: None)
+
+    state = SimpleNamespace(
+        id="stuck-project",
+        settings=SimpleNamespace(overlay_choice_made=True, overlay_styles=["flat_cartoon", "sfx"]),
+        ai_ingestion={
+            "storyline": {"active": "s3", "versions": [{"id": "s3", "name": "Story 3", "status": "running", "beats": []}]},
+            "compare": {
+                "making": 14,
+                "beats": [
+                    {"index": 0, "online": {"show": True, "note": "The online picture service is over its limit. Krea is over its limit."}},
+                    {"index": 1, "online": {"show": True, "note": "The online picture service is over its limit. Cloudflare is over its limit."}},
+                ],
+            },
+        },
+    )
+
+    recovered = _recover_stale_making(state)
+    assert recovered is True
+    assert state.ai_ingestion["compare"]["making"] == 0
+    report = last_story_run(state)
+    assert report["status"] == "needs_attention"
+    assert report["error"].count("The online picture service is over its limit.") == 1
+
+
+def test_last_story_run_ignores_stale_auto_job_error_after_newer_try_again(monkeypatch):
+    from app.services.shortform_pipeline import last_story_run
+
+    monkeypatch.setattr(
+        "app.services.auto_jobs.status",
+        lambda _pid: {
+            "status": "needs_attention",
+            "started_epoch": 1700000000.0,
+            "error": "AI providers unavailable: gemini-3-flash-preview HTTP 400: API key not valid.",
+        },
+    )
+    state = SimpleNamespace(
+        id="stale-auto-job",
+        settings=SimpleNamespace(overlay_choice_made=True, overlay_styles=["flat_cartoon", "sfx"]),
+        ai_ingestion={
+            "status": "completed",
+            "errors": [],
+            "compare": {
+                "making": 0,
+                "built_at": "2026-12-25T17:55:00+00:00",
+                "beats": [{"index": 0, "online": {"show": True, "media_url": "/api/media/stale/asset/compare_0.png"}}],
+            },
+        },
+    )
+    report = last_story_run(state)
+    assert report["status"] == "complete"
+    assert "API key not valid" not in report["error"]

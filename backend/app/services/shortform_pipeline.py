@@ -705,6 +705,16 @@ def _plain_error(text: str) -> str:
     return raw[:280]
 
 
+def _iso_epoch(value) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def last_story_run(state) -> dict:
     """Look, whether the last run finished, and the error from that run."""
     from app.services.overlay_styles import look_label
@@ -723,6 +733,13 @@ def last_story_run(state) -> dict:
     job_state = str(job.get("status") or "")
     if making or job_state in {"queued", "running"}:
         return {"look": look, "look_label": look_label(look), "status": "running", "error": ""}
+
+    # Ignore stale auto_job.json from an earlier run when a newer Try Again / Compare run happened after it.
+    compare_epoch = _iso_epoch(compare.get("built_at"))
+    job_epoch = float(job.get("started_epoch") or 0)
+    if compare_epoch and job_epoch and compare_epoch > job_epoch + 5:
+        job = {}
+        job_state = ""
 
     errors = []
     if job_state in {"failed", "interrupted"} and job.get("error"):
@@ -759,11 +776,21 @@ def last_story_run(state) -> dict:
     clean = []
     seen = set()
     for item in errors:
-        text = " ".join(str(item).split())
-        text = _plain_error(text)
-        if text and text not in seen:
-            seen.add(text)
-            clean.append(text)
+        text = _plain_error(" ".join(str(item).split()))
+        if not text:
+            continue
+        # Deduplicate repeated sentence clauses across scenes (e.g. identical provider limit notices).
+        clauses = []
+        for sentence in text.split(". "):
+            part = sentence.strip().rstrip(".")
+            if not part:
+                continue
+            key = part.lower()
+            if key not in seen:
+                seen.add(key)
+                clauses.append(part + ".")
+        if clauses:
+            clean.append(" ".join(clauses))
     error = " ".join(clean)[:500]
     if job_state in {"failed", "interrupted"}:
         status = "failed"
@@ -1038,14 +1065,39 @@ def _caption_lines(state) -> list:
     return rows
 
 
-def refresh_storyline(state, scenes: bool = True):
-    """Ask the selected model for another story, then make each scene. The previous plan stays. Finished pictures go on the video."""
-    from app.services.tactile_explainer import boards_from_model, story_plan
+def _active_story_version(previous) -> dict | None:
+    versions = _versions_from(previous)
+    if not versions:
+        return None
+    active_id = str(previous.get("active") or "") if isinstance(previous, dict) else ""
+    return next((item for item in versions if item.get("id") == active_id), versions[-1])
+
+
+def refresh_storyline(state, scenes: bool = True, guidance: str = ""):
+    """Ask the selected model for a better story using the selected look and prior critique, then make each scene."""
+    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, selected_look, store_readings
+    from app.services.tactile_explainer import boards_from_model, critique_story, story_plan
 
     plan = picture_plan(state)
     lines = _caption_lines(state)
+    ingestion = getattr(state, "ai_ingestion", None) if isinstance(getattr(state, "ai_ingestion", None), dict) else {}
+    previous = ingestion.get("storyline")
+    compare_doc = ingestion.get("compare") if isinstance(ingestion.get("compare"), dict) else None
+    look = selected_look(state)
+    prev_version = _active_story_version(previous)
+    critique = critique_story(prev_version, compare_doc, look=look) if prev_version or compare_doc else {"summary": ""}
     if plan == "story":
-        planned = story_plan(lines)
+        try:
+            planned = story_plan(
+                lines,
+                look=look,
+                previous=prev_version,
+                critique=critique.get("summary") or "",
+                guidance=str(guidance or "").strip(),
+                retry=True,
+            )
+        except TypeError:
+            planned = story_plan(lines)
     else:
         planned = {
             "story": "",
@@ -1054,16 +1106,15 @@ def refresh_storyline(state, scenes: bool = True):
         }
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
-    previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    from app.services.compare_tracks import selected_look
-
-    full = keep_plan(previous, document, applied=False, always_new=True, look=selected_look(state))
+    full = keep_plan(previous, document, applied=False, always_new=True, look=look)
     remember_storyline(state, full)
     stamp_story_run(state, status="running")
-    from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, store_readings
-    if planned.get("cast"):
+    if planned.get("cast") or planned.get("note"):
         boards = dict(boards) if isinstance(boards, dict) else {}
-        boards["_cast"] = planned.get("cast")
+        if planned.get("cast"):
+            boards["_cast"] = planned.get("cast")
+        if planned.get("note"):
+            boards["_note"] = planned.get("note")
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     if scenes:
         make_cast_anchors(state)
@@ -1126,9 +1177,15 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
             continue
         seen.add(key)
         pending.append({"moment": moment, "text": text})
+    from app.services.compare_tracks import place_made_scenes, produce_scenes, selected_look, store_readings
+
+    look = selected_look(state) or look_from_styles(chosen) or ""
     if plan == "story":
         lines = _caption_lines(state)
-        planned = story_plan(lines)
+        try:
+            planned = story_plan(lines, look=look)
+        except TypeError:
+            planned = story_plan(lines)
     else:
         lines = [{"text": item["text"], "start": item["moment"].get("start"), "end": item["moment"].get("end")} for item in pending]
         planned = {
@@ -1139,12 +1196,15 @@ def paper_purple_agent(state, graphics, story, chosen, choice_made, claims=None)
     boards = planned.get("boards") or {}
     document = storyline_document(plan, planned.get("story"), planned.get("why"), beats_from_lines(lines, boards), align=True)
     previous = (getattr(state, "ai_ingestion", None) or {}).get("storyline") if isinstance(getattr(state, "ai_ingestion", None), dict) else None
-    from app.services.compare_tracks import selected_look
-
-    full = keep_plan(previous, document, applied=False, always_new=True, look=selected_look(state))
+    full = keep_plan(previous, document, applied=False, always_new=True, look=look)
     remember_storyline(state, full)
     stamp_story_run(state, status="running")
-    from app.services.compare_tracks import place_made_scenes, produce_scenes, store_readings
+    if planned.get("cast") or planned.get("note"):
+        boards = dict(boards) if isinstance(boards, dict) else {}
+        if planned.get("cast"):
+            boards["_cast"] = planned.get("cast")
+        if planned.get("note"):
+            boards["_note"] = planned.get("note")
     store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
     produce_scenes(state)
     state.graphics = _drop_painted(graphics)

@@ -571,7 +571,7 @@ export const api = {
     return data;
   },
 
-  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'save' | 'open' | 'apply' | 'delete'; story?: string; why?: string; beats?: object[]; name?: string; version_id?: string }): Promise<ProjectState> {
+  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'retry_failed' | 'cancel' | 'save' | 'open' | 'apply' | 'delete'; story?: string; why?: string; beats?: object[]; name?: string; version_id?: string; guidance?: string }): Promise<ProjectState> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/storyline`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -39,10 +39,15 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
     end = float(beat.get("end") or start)
     frames = max(36, min(240, int(round(max(end - start, 1.2) * 30))))
     spoken = " ".join(str(beat.get("text") or "").split())
-    card = online.get("motion_card") if isinstance(online.get("motion_card"), dict) else {}
-    domain = getattr(getattr(state, "settings", None), "domain_profile", None)
+    from app.services.motion_card import default_motion, look_motion_preset
     from app.services.overlay_styles import look_primary
     from app.services.shortform_pipeline import style_pack
+
+    card = online.get("motion_card") if isinstance(online.get("motion_card"), dict) and online.get("motion_card") else default_motion(frames, look=look)
+    preset = look_motion_preset(look)
+    card = {**preset, **card, "look": look or card.get("look") or "flat_vector"}
+    domain = getattr(getattr(state, "settings", None), "domain_profile", None)
+    is_kinetic = look == "kinetic"
 
     composition = {
         "fps": 30,
@@ -52,19 +57,20 @@ def render_line_move(state, beat: dict, online: dict, output: Path) -> dict:
         "stylePack": style_pack(domain),
         "source": "",
         "story": {"hook": spoken, "claim": "", "proof": "", "story": "", "cta": ""},
-        "captions": [{"text": spoken, "startMs": 0, "endMs": int(round(frames / 30 * 1000)), "timestampMs": 0, "confidence": None}],
+        "captions": [{"text": spoken, "startMs": 0, "endMs": int(round(frames / 30 * 1000)), "timestampMs": 0, "confidence": None}] if is_kinetic else [],
         "tracks": [{
             "id": f"line_{index}",
-            "template": "kinetic_typography" if look == "kinetic" else "look_effect",
+            "template": "kinetic_typography" if is_kinetic else "scene_still",
             "from": 0,
             "durationInFrames": frames,
             "effect": look_primary(look) or look,
-            "title": str(online.get("words") or spoken) if look == "kinetic" else "",
+            "look": look or "flat_vector",
+            "title": str(online.get("words") or spoken) if is_kinetic else "",
             "easing": "ease_out",
             "blend": "",
             "vfx": "",
             "endScale": (card.get("scale") or [1, 1.06])[1],
-            "media": "" if look == "kinetic" else f"line-stills/{copied.name}",
+            "media": "" if is_kinetic else f"line-stills/{copied.name}",
             "move": "",
             "motion": card,
             "subject": str(online.get("subject") or ""),

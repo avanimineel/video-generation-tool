@@ -119,14 +119,57 @@ def _shown(raw, copied: bool, kind: str) -> bool:
     return copied or kind in BOARD_KINDS - {"speaker"}
 
 
+_GENERIC_CHARS = {
+    "you", "us", "we", "they", "them", "it", "i", "me", "my", "our", "your",
+    "somebody", "someone", "anyone", "everyone", "everyone in the room",
+    "person walking in", "person seated", "thing", "things", "something", "nothing",
+    "five", "lost", "sits", "open", "here", "there", "one", "two", "three", "four",
+}
+
+
+def _clean_story_characters(raw_value, sentence: str, story: str = "") -> str:
+    """Keep concrete story characters; reject pronouns, filler words, and bare numbers."""
+    text = " ".join(str(raw_value or "").split())
+    if not text:
+        return ""
+    if not story:
+        return _copied(text, sentence, story)
+    parts = [bit.strip(" .") for bit in re.split(r"\s*(?:,|;|\band\b)\s*", text, flags=re.I) if bit.strip(" .")]
+    kept = []
+    for part in parts:
+        low = part.lower()
+        if low in _GENERIC_CHARS or low.isdigit() or len(low) < 2:
+            continue
+        if low == sentence.lower() or low == story.lower():
+            continue
+        if part not in kept:
+            kept.append(part[:40])
+        if len(kept) >= 3:
+            break
+    return " and ".join(kept)
+
+
+def _clean_story_action(raw_value, sentence: str, story: str = "") -> str:
+    """Keep concrete drawable visual actions for story plans; use substring grounding only for single-line mode."""
+    text = " ".join(str(raw_value or "").split())
+    if not text:
+        return ""
+    if not story:
+        return _copied(text, sentence)
+    low = text.lower()
+    if low == sentence.lower() or low == story.lower() or low in {"hold", "static", "none"}:
+        return ""
+    return text[:140]
+
+
 def board_from_reply(raw, sentence: str, index: int = 0, story: str = "") -> dict | None:
-    """Keep a picture when its words are in the sentence. A person may come from the story."""
+    """Keep concrete scene characters and drawable actions aligned to this line and story."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").strip().lower()
     sentence = " ".join(str(sentence or "").split())
-    characters = _copied(raw.get("characters"), sentence, story)
-    action = _copied(raw.get("action"), sentence)
+    characters = _clean_story_characters(raw.get("characters"), sentence, story)
+    action = _clean_story_action(raw.get("action"), sentence, story)
     left = _copied(raw.get("left"), sentence)
     right = _copied(raw.get("right"), sentence)
     label = _copied(raw.get("words") or raw.get("label"), sentence)
@@ -187,23 +230,257 @@ def parse_boards(text: str, lines: list) -> dict:
     return found
 
 
-def story_prompt(lines: list) -> str:
-    """Ask Gemini for one plan of the whole talk. A greeting stays on the speaker."""
-    rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
+def _look_planning_block(look: str = "") -> str:
+    look_id = str(look or "").strip()
+    if not look_id:
+        return ""
+    try:
+        from app.services.look_models import look_details
+        card = look_details(look_id)
+    except Exception:
+        return ""
     return (
-        "Write the complete story of this talk in story before the pictures. "
-        "Name each character in that story, using words from the lines: people, animals, flowers, books, and the other things the lines name. "
-        "Every picture uses those same characters. A later line keeps a character's name when that character continues, even when this line does not repeat the name. "
+        f"Selected visual look: {card.get('label') or look_id}. "
+        f"Draw style: {card.get('draw') or ''} "
+        f"Character turnaround: {card.get('turnaround') or ''} "
+        f"Camera: {card.get('camera') or ''} "
+        f"Motion: {card.get('motion') or ''} "
+        f"Avoid: {card.get('avoid') or ''} "
+        "Design every scene's characters, action, motion, and each cast[].look specifically so it draws cleanly in this look. "
+    )
+
+
+def _previous_story_block(previous: dict | None) -> str:
+    if not isinstance(previous, dict):
+        return ""
+    lines = []
+    story = _brief(previous.get("story"), 280)
+    why = _brief(previous.get("why"), 200)
+    if story:
+        lines.append(f"Previous story: {story}")
+    if why:
+        lines.append(f"Previous why: {why}")
+    beats = previous.get("beats") if isinstance(previous.get("beats"), list) else []
+    shown = []
+    for beat in beats:
+        if not isinstance(beat, dict) or not beat.get("show"):
+            continue
+        idx = beat.get("index", "")
+        who = _brief(beat.get("characters") or beat.get("label"), 60)
+        act = _brief(beat.get("action"), 60)
+        mot = _brief(beat.get("motion"), 60)
+        shown.append(f"  - id {idx}: characters={who!r}, action={act!r}, motion={mot!r}")
+    if shown:
+        lines.append("Previous pictured beats:\n" + "\n".join(shown[:12]))
+    return "\n".join(lines)
+
+
+def story_prompt(
+    lines: list,
+    *,
+    look: str = "",
+    previous: dict | None = None,
+    critique: str = "",
+    guidance: str = "",
+    retry: bool = False,
+) -> str:
+    """Ask Gemini for one plan of the whole talk, look-aware and critique-aware on retry."""
+    rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
+    look_block = _look_planning_block(look)
+    retry_parts = []
+    if retry or previous or critique or guidance:
+        retry_parts.append(
+            "This is a Try Again pass: produce a noticeably stronger, clearer, and more visually varied story than the previous attempt. "
+            "Keep accurate cast continuity, sharpen vague actions/motions into concrete drawable visual moments, avoid repeating the same scene on adjacent lines, and give the opening hook a strong visual beat."
+        )
+        prev_block = _previous_story_block(previous)
+        if prev_block:
+            retry_parts.append(prev_block)
+        if critique:
+            retry_parts.append("Weaknesses to fix from the previous run:\n" + str(critique).strip())
+        if guidance:
+            retry_parts.append("User direction for this new story (follow this closely):\n" + str(guidance).strip())
+    retry_section = ("\n\n" + "\n\n".join(retry_parts) + "\n") if retry_parts else ""
+    return (
+        "Write a clear, concise story spine for this talk in story before the scenes (2-3 sentences max). "
+        "Define a small consistent cast of concrete, drawable characters and signature props from the talk in cast (e.g., listener, reader, parent, daughters, finance book, balance scale, crossover chart, health meter). "
+        "NEVER use vague pronouns or placeholders as characters (never 'you', 'us', 'we', 'somebody', 'everyone', 'person'). "
+        "Map each pictured line ONLY to the 1-2 characters/objects from cast who visibly act in THAT specific line's scene—do not repeat the same generic character across unrelated lines. "
         "Lines that are one idea share one picture, placed on the line where that idea is clearest. "
         "A greeting, a filler, and a repeated idea stay on the speaker with show false. "
-        "For a picture, show is true. action and words are short copies from that same line, or empty. "
-        "characters are the people, animals, flowers, books, and other named things from the story who act on this line. Do not use a generic role or an abstract word as a character. "
-        "motion is how that picture moves. "
-        "why is one sentence for this order. "
-        "reason is one sentence for that line. Do not invent a new person for a line that continues someone already in the story. "
-        "cast is one row per named character. name is copied from the lines. look is how that character is drawn in every scene. "
-        'Reply with JSON only: {"story":"","why":"","cast":[{"name":"","look":""}],"boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}\n\n'
-        "Lines:\n" + "\n".join(rows)
+        "For a pictured line (show true): characters names the 1-2 specific cast members in THAT scene; "
+        "action describes the exact visible physical action happening on screen for THAT line (concrete and drawable, not abstract text); "
+        "motion describes how those characters/objects physically move on screen (NEVER generic camera directions like 'Pan left', 'Zoom in', or 'Slide up'); "
+        "words is a short key phrase copied from that line or empty; reason is one sentence for why this scene fits this line. "
+        "why is one sentence for the overall visual progression. "
+        "cast is one row per recurring character/prop: name is its consistent short name, and look describes its specific visual appearance (clothes, colours, props, age) in the selected look so it stays recognizable across scenes. "
+        + look_block
+        + 'Reply with JSON only: {"story":"","why":"","cast":[{"name":"","look":""}],"boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}'
+        + retry_section
+        + "\n\nLines:\n" + "\n".join(rows)
+    )
+
+
+def score_story_plan(planned: dict | None, lines: list, look: str = "") -> tuple[float, list[str]]:
+    """Fast deterministic quality score (0-100) and concrete issues before rendering pictures."""
+    if not isinstance(planned, dict):
+        return 0.0, ["Story plan is empty."]
+    issues = []
+    score = 100.0
+    story = _brief(planned.get("story"), 400)
+    why = _brief(planned.get("why"), 240)
+    boards = planned.get("boards") if isinstance(planned.get("boards"), dict) else {}
+    cast = planned.get("cast") if isinstance(planned.get("cast"), list) else []
+
+    if len(story) < 20:
+        issues.append("Story summary is missing or too short to anchor visual continuity.")
+        score -= 18.0
+    if len(why) < 12:
+        issues.append("Missing clear editorial rationale in why.")
+        score -= 6.0
+
+    shown = []
+    for key in sorted(k for k in boards if isinstance(k, int) or (isinstance(k, str) and k.isdigit())):
+        board = boards[key]
+        if isinstance(board, dict) and board.get("show"):
+            shown.append((int(key), board))
+
+    total_lines = len(lines or [])
+    if total_lines >= 2 and not shown:
+        issues.append("No lines have pictures (every line stayed on the speaker).")
+        score -= 35.0
+    elif total_lines >= 4 and len(shown) == total_lines:
+        issues.append("Every single line has a picture; leave greetings, fillers, or transitions on the speaker for breathing room.")
+        score -= 10.0
+
+    prev_sig = None
+    repeats = 0
+    vague_actions = 0
+    vague_motions = 0
+    generic_chars = 0
+    camera_motions = 0
+    for _idx, board in shown:
+        chars = " ".join(str(board.get("characters") or board.get("label") or "").split()).lower()
+        act = " ".join(str(board.get("action") or "").split()).lower()
+        mot = " ".join(str(board.get("motion") or "").split()).lower()
+        sig = (chars, act)
+        if prev_sig is not None and sig == prev_sig and any(sig):
+            repeats += 1
+        prev_sig = sig
+        char_parts = [bit.strip() for bit in re.split(r"\s*(?:,|and)\s*", chars) if bit.strip()]
+        if not char_parts or any(part in _GENERIC_CHARS for part in char_parts):
+            generic_chars += 1
+        if not act and not board.get("label"):
+            vague_actions += 1
+        if not mot or mot in {"hold", "static", "none"}:
+            vague_motions += 1
+        elif any(cam in mot for cam in ("pan left", "pan right", "zoom in", "zoom out", "slide up", "slide down")):
+            camera_motions += 1
+
+    if repeats:
+        issues.append(f"{repeats} adjacent scene(s) repeat the exact same character and action; vary staging or merge onto one clear line.")
+        score -= min(24.0, repeats * 12.0)
+    if generic_chars:
+        issues.append(f"{generic_chars} scene(s) use generic or pronoun characters; map each scene to specific story characters from cast.")
+        score -= min(18.0, generic_chars * 6.0)
+    if camera_motions:
+        issues.append(f"{camera_motions} scene(s) use generic camera moves (pan/zoom/slide) instead of character or object action motion.")
+        score -= min(14.0, camera_motions * 5.0)
+    if shown and vague_actions > len(shown) / 2:
+        issues.append("Most pictured lines lack a concrete drawable action or focal label.")
+        score -= 14.0
+    if shown and vague_motions > len(shown) / 2:
+        issues.append("Most pictured lines lack specific movement directions in motion.")
+        score -= 10.0
+
+    named_cast = [item for item in cast if isinstance(item, dict) and str(item.get("name") or "").strip()]
+    if shown and not named_cast:
+        issues.append("cast is empty; list each recurring character with a consistent look description.")
+        score -= 12.0
+    else:
+        missing_looks = [str(item.get("name")) for item in named_cast if len(str(item.get("look") or "").strip()) < 10]
+        if missing_looks:
+            issues.append(f"Character(s) missing specific drawn look in cast: {', '.join(missing_looks[:4])}.")
+            score -= 10.0
+
+    return max(0.0, round(score, 1)), issues
+
+
+def critique_story(previous: dict | None, compare_doc: dict | None = None, look: str = "") -> dict:
+    """Analyze the previous story version and last render run so Try Again fixes real weaknesses."""
+    issues = []
+    prev_score = 0.0
+    if isinstance(previous, dict):
+        beats = previous.get("beats") if isinstance(previous.get("beats"), list) else []
+        boards = {}
+        lines = []
+        for idx, beat in enumerate(beats):
+            if not isinstance(beat, dict):
+                continue
+            lines.append({"text": str(beat.get("text") or "")})
+            boards[int(beat.get("index", idx))] = {
+                "show": bool(beat.get("show")),
+                "characters": beat.get("characters") or "",
+                "action": beat.get("action") or "",
+                "motion": beat.get("motion") or "",
+                "label": beat.get("label") or "",
+                "reason": beat.get("reason") or "",
+            }
+        prev_cast = []
+        if isinstance(compare_doc, dict) and isinstance(compare_doc.get("cast_bible"), list):
+            for entry in compare_doc.get("cast_bible") or []:
+                if isinstance(entry, dict) and entry.get("name"):
+                    prev_cast.append({"name": entry.get("name"), "look": entry.get("visualDescription") or ""})
+        prev_score, base_issues = score_story_plan(
+            {"story": previous.get("story") or "", "why": previous.get("why") or "", "boards": boards, "cast": prev_cast},
+            lines,
+            look=look,
+        )
+        issues.extend(base_issues)
+
+    if isinstance(compare_doc, dict):
+        failed_lines = []
+        for beat in compare_doc.get("beats") or []:
+            online = (beat or {}).get("online") or {}
+            if not online.get("show"):
+                continue
+            if not (online.get("media_path") or online.get("media_url") or online.get("move_path") or online.get("move_url")):
+                note = _brief(online.get("note"), 100)
+                idx = beat.get("index", "")
+                failed_lines.append(f"line {idx}" + (f" ({note})" if note else ""))
+        if failed_lines:
+            issues.append("Scenes that failed to render a visual in the last run: " + ", ".join(failed_lines[:5]) + ". Make their visual subjects concrete and easy to depict.")
+
+    summary = "\n".join(f"- {item}" for item in dict.fromkeys(issues))
+    return {"score": prev_score, "issues": list(dict.fromkeys(issues)), "summary": summary}
+
+
+def _refine_story_prompt(lines: list, draft: dict, issues: list[str], *, look: str = "", guidance: str = "") -> str:
+    rows = [f"{index}. {line['text']}" for index, line in enumerate(lines)]
+    look_block = _look_planning_block(look)
+    fix_list = "\n".join(f"- {item}" for item in issues)
+    extra = f"\nUser direction to honor:\n{guidance.strip()}\n" if guidance else ""
+    return (
+        "Improve this draft story plan so every visual scene is concrete, distinct, and aligned to the selected look. "
+        "Keep valid JSON matching the exact schema. Only use words from the spoken lines for characters, action, and words.\n"
+        + look_block
+        + "\nIssues to fix in this draft:\n"
+        + fix_list
+        + extra
+        + "\nCurrent draft JSON:\n"
+        + json.dumps({
+            "story": draft.get("story") or "",
+            "why": draft.get("why") or "",
+            "cast": draft.get("cast") or [],
+            "boards": [
+                {"id": int(idx), **{k: v for k, v in board.items() if k in {"show", "characters", "action", "motion", "label", "reason"}}}
+                for idx, board in sorted((draft.get("boards") or {}).items())
+                if isinstance(idx, int) and isinstance(board, dict)
+            ],
+        })
+        + "\n\nLines:\n"
+        + "\n".join(rows)
+        + '\n\nReply with JSON only: {"story":"","why":"","cast":[{"name":"","look":""}],"boards":[{"id":0,"show":false,"characters":"","action":"","motion":"","words":"","reason":""}]}'
     )
 
 
@@ -247,32 +524,88 @@ def local_story_plan(lines: list) -> dict:
     }
 
 
-def story_plan(lines: list) -> dict:
-    """Gemini names the boards for the whole talk. A missing reply uses the spoken lines."""
+def _call_story_llm(prompt: str, *, timeout: int = 90, temperature: float = 0.2):
     from app.services.editorial_planner import gemini_json
 
-    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
-    data = {}
-    if lines:
-        try:
-            data = gemini_json(story_prompt(lines), timeout=90)
-        except Exception:
-            data = {}
+    try:
+        return gemini_json(prompt, timeout=timeout, temperature=temperature)
+    except TypeError:
+        return gemini_json(prompt, timeout=timeout)
+
+
+def _unpack_story_reply(data, lines: list) -> dict:
     if not isinstance(data, dict):
-        data = {}
+        return {}
     story = _brief(data.get("story"))
     why = _brief(data.get("why"))
     boards = parse_boards(json.dumps(data), lines) if data else {}
     cast = planned_cast(data.get("cast"))
-    if story and boards:
-        return {"story": story, "why": why, "boards": boards, "cast": cast}
+    if not (story or boards):
+        return {}
+    return {"story": story, "why": why, "boards": boards, "cast": cast}
+
+
+def story_plan(
+    lines: list,
+    *,
+    look: str = "",
+    previous: dict | None = None,
+    critique: str = "",
+    guidance: str = "",
+    retry: bool = False,
+) -> dict:
+    """Gemini names the boards for the whole talk (look-aware, critique-aware, quality-gated)."""
+    lines = [line for line in (lines or []) if str(line.get("text") or "").strip()]
+    plan_error = ""
+    candidate = {}
+    if lines:
+        prompt = story_prompt(
+            lines,
+            look=look,
+            previous=previous,
+            critique=critique,
+            guidance=guidance,
+            retry=retry,
+        )
+        temp = 0.55 if retry else 0.2
+        try:
+            data = _call_story_llm(prompt, timeout=90, temperature=temp)
+            candidate = _unpack_story_reply(data, lines)
+        except Exception as exc:
+            plan_error = " ".join(str(exc).split())[:400]
+            candidate = {}
+
+    if candidate.get("story") and candidate.get("boards"):
+        cand_score, cand_issues = score_story_plan(candidate, lines, look=look)
+        prev_score = critique_story(previous, look=look)["score"] if previous else 0.0
+        needs_refine = bool(cand_issues) and (cand_score < 85.0 or (retry and previous and cand_score <= prev_score))
+        if needs_refine:
+            try:
+                refined_raw = _call_story_llm(
+                    _refine_story_prompt(lines, candidate, cand_issues, look=look, guidance=guidance),
+                    timeout=60,
+                    temperature=0.45,
+                )
+                refined = _unpack_story_reply(refined_raw, lines)
+                if refined.get("story") and refined.get("boards"):
+                    ref_score, _ = score_story_plan(refined, lines, look=look)
+                    if ref_score >= cand_score:
+                        candidate = refined
+            except Exception:
+                pass
+        return candidate
+
     local = local_story_plan(lines)
-    return {
-        "story": story or local["story"],
-        "why": why or local["why"],
-        "boards": boards or local["boards"],
-        "cast": cast,
+    boards = dict(candidate.get("boards") or local["boards"])
+    result = {
+        "story": candidate.get("story") or local["story"],
+        "why": candidate.get("why") or local["why"],
+        "boards": boards,
+        "cast": candidate.get("cast") or [],
     }
+    if plan_error:
+        result["note"] = plan_error
+    return result
 
 
 def story_boards(lines: list) -> dict:
