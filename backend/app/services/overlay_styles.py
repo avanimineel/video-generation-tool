@@ -25,6 +25,147 @@ def paper_overlay_box(head_band=None) -> dict:
     height = max(0.16, 0.76 - top)
     return {"top": round(top, 3), "height": round(height, 3), "width": width, "section": "lower"}
 
+
+OVERLAY_LAYOUTS = ("auto", "full_cutaway", "split_50_50", "floating_card", "strip")
+
+LOOK_OVERLAY_TOKENS: dict[str, dict[str, object]] = {
+    "paper_cut": {"border": "#D8CEBC", "radius": 18, "prefer_full": False},
+    "flat_vector": {"border": "#1F2933", "radius": 20, "prefer_full": False},
+    "whiteboard": {"border": "#2B6CB0", "radius": 16, "prefer_full": True},
+    "stock": {"border": "#FFFFFF", "radius": 16, "prefer_full": True},
+    "clay": {"border": "#8C6A55", "radius": 22, "prefer_full": False},
+    "anime": {"border": "#1B1B1F", "radius": 16, "prefer_full": True},
+    "comic": {"border": "#111111", "radius": 8, "prefer_full": True},
+    "collage": {"border": "#D8C9A8", "radius": 14, "prefer_full": False},
+    "infographic": {"border": "#1B2838", "radius": 18, "prefer_full": True},
+    "cinematic": {"border": "#C4A574", "radius": 14, "prefer_full": True},
+    "watercolor": {"border": "#8C7D6B", "radius": 20, "prefer_full": False},
+    "kinetic": {"border": "#F5E642", "radius": 12, "prefer_full": False},
+}
+
+_DATA_METAPHOR_WORDS = (
+    "chart", "graph", "crossover", "meter", "gauge", "health", "diagram", "timeline",
+    "compare", "comparison", "hourglass", "clock", "map", "retire", "wealth", "percent",
+    "data", "stats", "growth", "decline", "curve", "progress",
+)
+
+
+def choose_overlay_layout(
+    look: str = "",
+    *,
+    scene_index: int = 0,
+    total_scenes: int = 1,
+    duration: float = 3.0,
+    subject: str = "",
+    action: str = "",
+    text: str = "",
+    prev_layout: str = "",
+    preferred: str = "",
+) -> str:
+    """Pick the industry-standard short-form overlay mode for this scene, tuned to the selected look."""
+    explicit = str(preferred or "").strip().lower()
+    if explicit in {"full_cutaway", "split_50_50", "floating_card", "strip"}:
+        return explicit
+
+    look_id = str(look or "flat_vector").strip().lower() or "flat_vector"
+    tokens = LOOK_OVERLAY_TOKENS.get(look_id) or LOOK_OVERLAY_TOKENS["flat_vector"]
+    haystack = f"{subject} {action} {text}".lower()
+    is_data_or_metaphor = any(word in haystack for word in _DATA_METAPHOR_WORDS)
+    is_short = float(duration or 0) <= 2.4
+    is_hook = int(scene_index) == 0
+    is_outro = int(total_scenes) >= 3 and int(scene_index) == int(total_scenes) - 1
+
+    # Opening hook: keep speaker eye-contact + crisp big visual in a 50/50 split (or full cutaway for cinematic/stock).
+    if is_hook:
+        return "full_cutaway" if look_id in {"cinematic", "stock"} else "split_50_50"
+
+    # Diagrams, charts, meters, and big visual metaphors deserve 100% full-screen clarity.
+    if is_data_or_metaphor:
+        if prev_layout == "full_cutaway" and not tokens.get("prefer_full"):
+            return "split_50_50"
+        return "full_cutaway"
+
+    # Cinematic / stock / comic / anime / infographic looks favor full-screen B-roll alternating with split/card.
+    if tokens.get("prefer_full"):
+        if is_short or is_outro:
+            return "floating_card" if prev_layout != "floating_card" else "split_50_50"
+        return "split_50_50" if prev_layout == "full_cutaway" else "full_cutaway"
+
+    # Short chapter transitions & outro CTAs work best as snappy floating PiP cards.
+    if is_short or is_outro:
+        return "floating_card" if prev_layout != "floating_card" else "split_50_50"
+
+    # Alternate cleanly across narrative beats to prevent visual fatigue.
+    if prev_layout == "split_50_50":
+        return "floating_card"
+    if prev_layout == "floating_card":
+        return "split_50_50"
+    return "split_50_50"
+
+
+def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
+    """Compute safe-zone 9:16 box geometry and styling for an industry overlay mode."""
+    mode = str(layout or "split_50_50").strip().lower()
+    tokens = LOOK_OVERLAY_TOKENS.get(str(look or "flat_vector").strip().lower()) or LOOK_OVERLAY_TOKENS["flat_vector"]
+    border = str(tokens.get("border") or "#1F2933")
+    radius = int(tokens.get("radius") or 18)
+
+    if mode == "full_cutaway":
+        return {
+            "layout": "full_cutaway",
+            "top": 0.0,
+            "height": 1.0,
+            "width": 1.0,
+            "section": "full",
+            "radius": 0,
+            "border": "",
+            "fit": "cover",
+        }
+    if mode == "split_50_50":
+        return {
+            "layout": "split_50_50",
+            "top": 0.0,
+            "height": 0.50,
+            "width": 1.0,
+            "section": "split",
+            "radius": 0,
+            "border": border,
+            "fit": "cover",
+        }
+    if mode == "floating_card":
+        # Respect Reels/Shorts/TikTok safe zones (x: 6%-84%, y: 10%-79%) and keep clear of speaker's face.
+        top = 0.49
+        height = 0.30
+        if head_band:
+            head_top, head_bottom = float(head_band[0]), float(head_band[1])
+            if head_top >= 0.36:
+                top = 0.10
+                height = min(0.31, max(0.24, head_top - 0.12))
+            else:
+                top = min(0.54, max(head_bottom + 0.02, 0.47))
+                height = max(0.24, min(0.32, 0.79 - top))
+        return {
+            "layout": "floating_card",
+            "top": round(top, 3),
+            "height": round(height, 3),
+            "width": 0.62,
+            "section": "card",
+            "radius": radius,
+            "border": border,
+            "fit": "cover",
+        }
+    legacy = paper_overlay_box(head_band)
+    return {
+        "layout": "strip",
+        "top": legacy["top"],
+        "height": legacy["height"],
+        "width": legacy["width"],
+        "section": legacy["section"],
+        "radius": 10,
+        "border": border,
+        "fit": "contain",
+    }
+
 # One reusable move. A punch or a word arrives on an ease-out, then holds.
 # Paper craft steps instead of sliding. 30 fps is the composition rate.
 MOTION_FPS = 30
@@ -788,12 +929,25 @@ def _move_plate(path: str, elapsed: float):
     return frames[int(max(0.0, elapsed) * 30) % len(frames)]
 
 
+def _hex_rgba(value: str, alpha: int = 255) -> tuple:
+    raw = str(value or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return (31, 41, 51, alpha)
+    try:
+        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), alpha)
+    except ValueError:
+        return (31, 41, 51, alpha)
+
+
 def paint_look_effect(image, effect: str, t: float, parameters=None):
-    """Lay a generated still, its move, or a finish clip on the frame. No shape is drawn."""
-    from PIL import Image
+    """Lay a generated still, its move, or a finish clip on the frame using the scene's overlay layout."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
     parameters = parameters or {}
-    elapsed = float(t) - float(parameters.get("scene_start") or 0)
+    start_t = float(parameters.get("scene_start") or 0)
+    elapsed = float(t) - start_t
     move = str(parameters.get("move_path") or "")
     plate = _move_plate(move, elapsed) if move.lower().endswith((".mp4", ".webm", ".mov")) else None
     if plate is None:
@@ -807,7 +961,65 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
             return image
     width, height = image.size
     progress = _ease(elapsed)
-    if parameters.get("media_path"):
+    scene_end = parameters.get("scene_end")
+    if scene_end is not None:
+        remain = float(scene_end) - float(t)
+        if 0.0 <= remain < 0.18:
+            progress = min(progress, max(0.0, remain / 0.18))
+
+    layout = str(parameters.get("overlay_layout") or "").strip().lower()
+    focus_x = max(0.1, min(0.9, float(parameters.get("focus_x") if parameters.get("focus_x") is not None else 0.5)))
+    focus_y = max(0.1, min(0.9, float(parameters.get("focus_y") if parameters.get("focus_y") is not None else 0.48)))
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+
+    if parameters.get("media_path") and layout == "full_cutaway":
+        fitted = ImageOps.fit(plate.copy(), (width, height), method=Image.Resampling.LANCZOS, centering=(focus_x, focus_y))
+        if progress < 1:
+            fitted.putalpha(fitted.getchannel("A").point(lambda v: int(v * progress)))
+        layer.paste(fitted, (0, 0), fitted)
+    elif parameters.get("media_path") and layout == "split_50_50":
+        split_h = max(8, int(height * float(parameters.get("overlay_height") or 0.50)))
+        fitted = ImageOps.fit(plate.copy(), (width, split_h), method=Image.Resampling.LANCZOS, centering=(focus_x, focus_y))
+        border = str(parameters.get("overlay_border") or "#1F2933")
+        seam_h = max(3, int(height * 0.0025))
+        draw = ImageDraw.Draw(fitted)
+        draw.rectangle((0, split_h - seam_h, width, split_h), fill=_hex_rgba(border, 230))
+        if progress < 1:
+            fitted.putalpha(fitted.getchannel("A").point(lambda v: int(v * progress)))
+        layer.paste(fitted, (0, 0), fitted)
+    elif parameters.get("media_path") and layout == "floating_card":
+        card_w = max(16, int(width * float(parameters.get("overlay_width") or 0.62)))
+        card_h = max(16, int(height * float(parameters.get("overlay_height") or 0.30)))
+        left = (width - card_w) // 2
+        top = int(height * float(parameters.get("overlay_top") or 0.49))
+        radius = max(4, int(float(parameters.get("overlay_radius") or 20) * (width / 1080.0)))
+        fitted = ImageOps.fit(plate.copy(), (card_w, card_h), method=Image.Resampling.LANCZOS, centering=(focus_x, focus_y))
+        mask = Image.new("L", (card_w, card_h), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, card_w - 1, card_h - 1), radius=radius, fill=255)
+        fitted.putalpha(mask)
+        # Soft drop shadow
+        pad = max(8, int(width * 0.02))
+        shadow = Image.new("RGBA", (card_w + pad * 2, card_h + pad * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle(
+            (pad, pad + max(3, pad // 3), pad + card_w - 1, pad + card_h - 1 + max(3, pad // 3)),
+            radius=radius,
+            fill=(0, 0, 0, int(90 * progress)),
+        )
+        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=max(4, pad // 2)))
+        layer.paste(shadow, (left - pad, top - pad), shadow)
+        if progress < 1:
+            fitted.putalpha(fitted.getchannel("A").point(lambda v: int(v * progress)))
+        layer.paste(fitted, (left, top), fitted)
+        border = str(parameters.get("overlay_border") or "")
+        if border:
+            stroke = max(2, int(width * 0.0025))
+            ImageDraw.Draw(layer).rounded_rectangle(
+                (left, top, left + card_w - 1, top + card_h - 1),
+                radius=radius,
+                outline=_hex_rgba(border, int(220 * progress)),
+                width=stroke,
+            )
+    elif parameters.get("media_path"):
         box = paper_overlay_box()
         card_w = max(8, int(width * float(parameters.get("overlay_width") or box["width"])))
         card_h = max(8, int(height * float(parameters.get("overlay_height") or box["height"])))
@@ -815,15 +1027,15 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
         fitted.thumbnail((card_w, card_h), Image.Resampling.LANCZOS)
         left = (width - fitted.width) // 2
         top = int(height * float(parameters.get("overlay_top") or box["top"])) + max(0, (card_h - fitted.height) // 2)
-        plate = fitted
+        if progress < 1:
+            fitted.putalpha(fitted.getchannel("A").point(lambda value: int(value * progress)))
+        layer.paste(fitted, (left, top), fitted)
     else:
-        plate = plate.resize((width, height), Image.Resampling.LANCZOS)
-        left = top = 0
-    if progress < 1:
-        alpha = plate.getchannel("A").point(lambda value: int(value * progress))
-        plate.putalpha(alpha)
-    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    layer.paste(plate, (left, top), plate)
+        fitted = plate.resize((width, height), Image.Resampling.LANCZOS)
+        if progress < 1:
+            fitted.putalpha(fitted.getchannel("A").point(lambda value: int(value * progress)))
+        layer.paste(fitted, (0, 0), fitted)
+
     composed = Image.alpha_composite(image.convert("RGBA"), layer)
     image.paste(composed.convert(image.mode))
     return image

@@ -17,6 +17,12 @@ interface Reading {
   media_url?: string;
   move_path?: string;
   move_url?: string;
+  rejected_media_path?: string;
+  rejected_media_url?: string;
+  rejected_model?: string;
+  rejected_reason?: string;
+  overlay_layout?: string;
+  overlay_layout_resolved?: string;
   still_model?: string;
   move_model?: string;
   cloud_story?: string;
@@ -77,6 +83,7 @@ interface CompareDocument {
   why_online?: string;
   built_at?: string;
   making?: number;
+  lines_edited?: boolean;
   beats?: CompareBeat[];
 }
 
@@ -273,6 +280,8 @@ export function CompareTracks({
   const [note, setNote] = useState('');
   const [confirmRetry, setConfirmRetry] = useState(false);
   const [retryGuidance, setRetryGuidance] = useState('');
+  const [retryKeepCuts, setRetryKeepCuts] = useState(true);
+  const [dismissedCutBanner, setDismissedCutBanner] = useState(false);
   const [confirmStory, setConfirmStory] = useState('');
   const [confirmMerge, setConfirmMerge] = useState<number | null>(null);
   const [dividing, setDividing] = useState<number | null>(null);
@@ -295,6 +304,9 @@ export function CompareTracks({
   const stored = (project.ai_ingestion?.compare || null) as CompareDocument | null;
   const beats = stored?.beats || [];
   const making = Number(stored?.making || 0);
+  const captionCount = (project.captions || []).filter((item) => (item.translated_text || item.text || '').trim()).length;
+  const hasCustomCuts = Boolean(stored?.lines_edited) || (beats.length > 0 && captionCount > 0 && beats.length !== captionCount);
+  const linesEdited = Boolean(stored?.lines_edited);
   const pictured = beats.filter((beat) => beat.online?.show);
   const ready = pictured.filter((beat) => beat.online?.media_url || beat.online?.move_url || beat.online?.note);
   const unfinishedScenes = pictured.filter((beat) => {
@@ -420,6 +432,53 @@ export function CompareTracks({
       else setNote(finished?.note || 'The graphic is on this line. Remotion will draw the move.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'The graphic could not be made.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function useRejectedPicture(index: number) {
+    setWorking(`accept-${index}`);
+    setNote('');
+    try {
+      const accepted = await api.compareTracks(project.id, { action: 'accept_rejected', index });
+      commitProject(accepted.project);
+      setWorking(`move-${index}`);
+      setNote('Using the selected picture. Drawing the animation with Remotion…');
+      const move = await api.compareTracks(project.id, { action: 'move', index });
+      commitProject(move.project);
+      const finished = pictureNote(move.compare as { beats?: CompareBeat[] }, index);
+      if (finished?.move_url) setNote('The picture and Remotion animation are now on this video.');
+      else setNote(finished?.note || 'The picture is on this line.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Could not apply this picture.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function discardRejectedPicture(index: number) {
+    setWorking(`discard-${index}`);
+    setNote('');
+    try {
+      const result = await api.compareTracks(project.id, { action: 'discard_rejected', index });
+      commitProject(result.project);
+      setNote('Rejected picture discarded.');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Could not discard this picture.');
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function setSceneLayout(index: number, overlayLayout: string) {
+    setWorking(`layout-${index}`);
+    setNote('');
+    try {
+      const result = await api.compareTracks(project.id, { action: 'layout', index, overlay_layout: overlayLayout });
+      commitProject(result.project);
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Could not update overlay layout.');
     } finally {
       setWorking('');
     }
@@ -675,7 +734,9 @@ export function CompareTracks({
       const result = await api.compareTracks(project.id, { action: 'merge', index });
       commitProject(result.project);
       setConfirmMerge(null);
-      setNote('These two scenes are now one. The spoken words stayed.');
+      setDismissedCutBanner(false);
+      setRetryKeepCuts(true);
+      setNote('These two scenes are now one. Click Rerun complete story above when you finish merging/dividing.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'These scenes could not be merged.');
     } finally {
@@ -690,7 +751,9 @@ export function CompareTracks({
       const result = await api.compareTracks(project.id, { action: 'divide', index, at_word: atWord });
       commitProject(result.project);
       setDividing(null);
-      setNote('This scene is now two. The spoken words stayed.');
+      setDismissedCutBanner(false);
+      setRetryKeepCuts(true);
+      setNote('This scene is now two. Click Rerun complete story above when you finish merging/dividing.');
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'This scene could not be divided.');
     } finally {
@@ -698,18 +761,29 @@ export function CompareTracks({
     }
   }
 
-  async function retry() {
+  function openRetryPanel(preferCuts: boolean) {
+    setRetryKeepCuts(preferCuts);
+    setConfirmRetry(true);
+  }
+
+  async function retry(overrideKeepCuts?: boolean) {
+    const keepCuts = overrideKeepCuts !== undefined ? overrideKeepCuts : retryKeepCuts;
     const guidance = retryGuidance.trim();
     setConfirmRetry(false);
+    setDismissedCutBanner(false);
     setRetryGuidance('');
     setWorking('retry');
-    setNote('Reading the talk again…');
+    setNote(keepCuts ? `Planning a complete story on your ${beats.length} edited scenes…` : 'Reading the talk again…');
     try {
-      const updated = await api.saveStoryline(project.id, { action: 'retry', ...(guidance ? { guidance } : {}) });
+      const updated = await api.saveStoryline(project.id, {
+        action: keepCuts ? 'rerun_cuts' : 'retry',
+        keep_cuts: keepCuts,
+        ...(guidance ? { guidance } : {}),
+      });
       onSaved({ ...updated, video_url: project.video_url });
       const making = Number((updated.ai_ingestion?.compare as { making?: number } | undefined)?.making || 0);
       if (making) {
-        setNote('This new story is still running. Making each picture…');
+        setNote(keepCuts ? `Rerunning the story on your ${beats.length} scenes. Making each picture…` : 'This new story is still running. Making each picture…');
         setWorking('');
         void watchScenes(updated.id);
       } else {
@@ -776,7 +850,12 @@ export function CompareTracks({
                 {working === 'retry_failed' ? 'Starting…' : `Retry failed scenes (${unfinishedScenes})`}
               </button>
             )}
-            <button type="button" disabled={busy || working !== '' || making > 0} onClick={() => setConfirmRetry(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
+            {making === 0 && linesEdited && selected?.id === activeId && (
+              <button type="button" disabled={busy || working !== ''} onClick={() => openRetryPanel(true)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-neutral-900 text-white hover:bg-neutral-800 disabled:opacity-50">
+                {working === 'retry' ? 'Rerunning…' : `Rerun story (${beats.length})`}
+              </button>
+            )}
+            <button type="button" disabled={busy || working !== '' || making > 0} onClick={() => openRetryPanel(hasCustomCuts)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-neutral-300 bg-white hover:bg-neutral-50 disabled:opacity-50">
               {working === 'retry' ? 'Trying again…' : making > 0 ? 'Still running…' : 'Try again'}
             </button>
             <button type="button" onClick={onClose} className="px-2 py-1 text-xs font-semibold rounded-md border border-neutral-200 hover:bg-neutral-50">Close</button>
@@ -818,18 +897,83 @@ export function CompareTracks({
             </div>
           </aside>
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
+            {linesEdited && !dismissedCutBanner && making === 0 && !confirmRetry && selected?.id === activeId && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-900">
+                      Lines edited · {beats.length} scenes{captionCount && captionCount !== beats.length ? ` (was ${captionCount})` : ''}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-neutral-900">Ready to rerun the complete story on your merged &amp; divided lines?</p>
+                  <p className="text-[11px] text-neutral-600">AI will re-plan the story, visual lock, pictures, and Remotion animations while keeping every merge and divide intact.</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || working !== ''}
+                    onClick={() => { void retry(true); }}
+                    className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {working === 'retry' ? 'Rerunning…' : 'Rerun complete story'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || working !== ''}
+                    onClick={() => openRetryPanel(true)}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    Add direction…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedCutBanner(true)}
+                    className="rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-500 hover:text-neutral-800"
+                  >
+                    Later
+                  </button>
+                </div>
+              </div>
+            )}
             {confirmRetry && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-2">
-                <p className="text-xs text-amber-950">Try again keeps this story and writes a stronger one tailored to your selected look. Each line that has a scene gets a new picture and animation.</p>
+              <div className="rounded-xl border border-neutral-300 bg-neutral-50 p-3.5 space-y-3 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-neutral-900">Rerun complete story</p>
+                    <p className="text-[11px] text-neutral-600 mt-0.5">Keeps your previous story saved in the sidebar and generates a new story, visual lock, pictures, and Remotion animations.</p>
+                  </div>
+                </div>
+                {hasCustomCuts && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRetryKeepCuts(true)}
+                      className={`rounded-lg border p-2.5 text-left transition ${retryKeepCuts ? 'border-neutral-900 bg-white ring-1 ring-neutral-900' : 'border-neutral-200 bg-white/70 hover:bg-white'}`}
+                    >
+                      <span className="block text-[11px] font-semibold text-neutral-900">Keep my merged &amp; divided scenes ({beats.length} lines)</span>
+                      <span className="mt-0.5 block text-[10px] text-neutral-500">Plans and renders the full story on your exact current cuts.</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRetryKeepCuts(false)}
+                      className={`rounded-lg border p-2.5 text-left transition ${!retryKeepCuts ? 'border-neutral-900 bg-white ring-1 ring-neutral-900' : 'border-neutral-200 bg-white/70 hover:bg-white'}`}
+                    >
+                      <span className="block text-[11px] font-semibold text-neutral-900">Reset to original captions ({captionCount || beats.length} lines)</span>
+                      <span className="mt-0.5 block text-[10px] text-neutral-500">Discards manual merges/divides and starts from the raw captions.</span>
+                    </button>
+                  </div>
+                )}
                 <input
                   value={retryGuidance}
                   onChange={(event) => setRetryGuidance(event.target.value)}
-                  placeholder="What should the new story improve? (optional — e.g. stronger opening visual, fewer scenes)"
-                  className="w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400"
+                  placeholder="Optional direction — e.g. stronger opening visual, 12-15 visual scenes, keep energy high"
+                  className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400"
                 />
-                <div className="flex gap-2">
-                  <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Write the story and the scenes</button>
-                  <button type="button" onClick={() => { setConfirmRetry(false); setRetryGuidance(''); }} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold">Cancel</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={working !== ''} onClick={() => { void retry(); }} className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50">
+                    {hasCustomCuts && retryKeepCuts ? `Rerun on these ${beats.length} scenes` : 'Write the story and the scenes'}
+                  </button>
+                  <button type="button" onClick={() => { setConfirmRetry(false); setRetryGuidance(''); }} className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-50">Cancel</button>
                 </div>
               </div>
             )}
@@ -951,13 +1095,45 @@ export function CompareTracks({
                   <div className="relative flex h-36 items-center justify-center overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
                     {media?.kind === 'move' && <video src={media.url} className="h-full w-full bg-white object-contain" muted playsInline controls />}
                     {media?.kind === 'picture' && <img src={media.url} alt="" className="h-full w-full bg-white object-contain" />}
-                    {!media && <p className="text-[11px] text-neutral-500">{drawingPicture || drawingMove ? 'Drawing…' : making > 0 && online.show && !(online.media_url || online.move_url || online.note) ? 'This scene is still being made.' : 'None yet'}</p>}
+                    {!media && online.rejected_media_url && (
+                      <img src={online.rejected_media_url} alt="Rejected preview" className="h-full w-full bg-white object-contain opacity-90" />
+                    )}
+                    {!media && !online.rejected_media_url && <p className="text-[11px] text-neutral-500">{drawingPicture || drawingMove ? 'Drawing…' : making > 0 && online.show && !(online.media_url || online.move_url || online.note) ? 'This scene is still being made.' : 'None yet'}</p>}
                     {(drawingPicture || drawingMove) && (
                       <p className="absolute bottom-1 left-1 right-1 rounded bg-white/90 px-2 py-0.5 text-[10px] text-neutral-700">
                         {drawingPicture ? 'Asking for the graphic…' : 'Drawing the animation…'}
                       </p>
                     )}
                   </div>
+                  {online.rejected_media_url && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 space-y-2">
+                      {media && (
+                        <img src={online.rejected_media_url} alt="Rejected preview" className="h-32 w-full rounded border border-amber-200 bg-white object-contain" />
+                      )}
+                      <p className="text-[11px] text-amber-900">
+                        <span className="font-semibold">Not applied automatically: </span>
+                        {online.rejected_reason || online.note || 'Did not match the selected look.'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={working !== '' || making > 0}
+                          onClick={() => { void useRejectedPicture(beat.index); }}
+                          className="rounded-md bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                        >
+                          {working === `accept-${beat.index}` || drawingMove ? 'Applying…' : 'Use this picture & animate'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={working !== '' || making > 0}
+                          onClick={() => { void discardRejectedPicture(beat.index); }}
+                          className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
+                        >
+                          {working === `discard-${beat.index}` ? 'Discarding…' : 'Discard'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -973,6 +1149,41 @@ export function CompareTracks({
                       </button>
                     )}
                   </div>
+                  {(media || online.show) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[10px] font-semibold text-neutral-500">Overlay:</span>
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'full_cutaway', label: 'Full screen' },
+                          { id: 'split_50_50', label: '50/50 split' },
+                          { id: 'floating_card', label: 'Floating card' },
+                        ] as const
+                      ).map((opt) => {
+                        const selectedMode = online.overlay_layout || 'auto';
+                        const active = selectedMode === opt.id;
+                        const resolvedLabel =
+                          opt.id === 'auto' && active && online.overlay_layout_resolved
+                            ? ` (${online.overlay_layout_resolved === 'full_cutaway' ? 'Full' : online.overlay_layout_resolved === 'split_50_50' ? '50/50' : online.overlay_layout_resolved === 'floating_card' ? 'Card' : 'Strip'})`
+                            : '';
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={working !== '' || making > 0}
+                            onClick={() => { void setSceneLayout(beat.index, opt.id); }}
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-40 ${
+                              active
+                                ? 'border-neutral-900 bg-neutral-900 text-white'
+                                : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'
+                            }`}
+                          >
+                            {opt.label}{resolvedLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {online.note && !drawingPicture && !drawingMove && <p className="text-xs text-neutral-700">{online.note}</p>}
                   {online.prompt && (
                     editingPrompt?.index === beat.index && editingPrompt.kind === 'look' ? (

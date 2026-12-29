@@ -1,10 +1,10 @@
 """Models for a story picture. A finish is a clip. Kinetic captions keep the spoken line.
 
 Story asks Gemini for the whole talk. Caption asks Qwen about one line. A generated look
-is a still from Gemini, then Cloudflare Flux, then Krea, then the free Flux backup. The
-animation is a move from Veo, then Krea, then a still move drawn from the On this line rows.
-A stock documentary look searches Pexels, then Pixabay, then Wikimedia. A generated look
-uses that search only when no still came back.
+is a still from Google Gemini (primary + backup image models across saved keys), then
+Cloudflare Flux, then the free Flux backup. Animations run on Remotion by default, with
+Google Gemini Veo and local FFmpeg as fallbacks. A stock documentary look searches Pexels,
+Pixabay, and Wikimedia, with Google Gemini as backup when no stock still comes back.
 """
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ def begin_picture_run() -> None:
         "cursor_missed": False,
         "gemini_image_error": "",
         "cloudflare_error": "",
-        "krea_error": "",
         "veo_error": "",
     })
 
@@ -50,11 +49,16 @@ STORY_MODELS = (
     "gemini-flash-latest",
 )
 CAPTION_MODEL = "Qwen/Qwen2.5-3B-Instruct"
-STILL_MODELS = ("gemini-3.1-flash-image", "gemini-2.5-flash-image")
+STILL_MODELS = (
+    "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3.1-flash-image-preview",
+    "gemini-3-pro-image",
+    "nano-banana-pro-preview",
+)
 FLUX_MODEL = "flux"
 CLOUDFLARE_STILL_MODEL = "@cf/black-forest-labs/flux-2-dev"
-KREA_STILL_MODEL = "krea/krea-3"
-KREA_MOVE_MODEL = "kling/kling-2.5"
 MOVE_MODELS = ("veo-3.1-generate-preview", "veo-2.0-generate-001")
 
 PAPER_STYLE = (
@@ -728,9 +732,9 @@ def assignment(look: str, finish: str, plan: str) -> dict:
     return {
         "plan": plan_model(plan),
         "still": STILL_MODELS[0] if drawn else "",
-        "still_fallback": list(STILL_MODELS[1:]) + [CLOUDFLARE_STILL_MODEL, KREA_STILL_MODEL, FLUX_MODEL] if drawn else [],
+        "still_fallback": list(STILL_MODELS[1:]) + [CLOUDFLARE_STILL_MODEL, FLUX_MODEL] if drawn else [],
         "move": MOVE_MODELS[0] if picture else "",
-        "move_fallback": list(MOVE_MODELS[1:]) + [KREA_MOVE_MODEL] if picture else [],
+        "move_fallback": list(MOVE_MODELS[1:]) if picture else [],
         "finish": finish_file(finish),
     }
 
@@ -836,7 +840,7 @@ def _gemini_still(prompt: str, output_path: Path, references=None) -> tuple:
             except Exception as exc:
                 if _limit(exc):
                     limited = True
-                    break
+                    continue
                 if _invalid_key(exc):
                     invalid = True
                     break
@@ -892,7 +896,7 @@ def _http():
 
 
 def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -> tuple:
-    """Gemini, then Cloudflare, then Krea, then the free backup."""
+    """Google Gemini (primary + backup image models across saved keys), then Cloudflare, then the free backup."""
     notes = []
     still, note = _gemini_still(prompt, dest / "still.png", references)
     if still:
@@ -900,10 +904,6 @@ def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -
     notes.append(note)
     cf_prompt = compact_still_prompt(prompt, look, limit=1200) if look else prompt
     still, note = _cloudflare_still(cf_prompt, dest / "still.png", references)
-    if still:
-        return still, ""
-    notes.append(note)
-    still, note = _krea_still(cf_prompt, dest / "still.jpg")
     if still:
         return still, ""
     notes.append(note)
@@ -997,173 +997,14 @@ def _cloudflare_bytes(response) -> bytes | None:
         return None
 
 
-def _krea_headers(key: str) -> dict:
-    return {"Authorization": f"Bearer {key}"}
-
-
-def _krea_still(prompt: str, output_path: Path) -> tuple:
-    run = _run_state()
-    if run and run.get("krea_error"):
-        return None, str(run["krea_error"])
-    key = _provider_key("KREA_API_KEY")
-    if not key:
-        return None, "No Krea key is saved."
-    url, note = _krea_job(
-        key,
-        "/generate/image/krea/krea-3",
-        {"prompt": prompt[:4000], "resolution": "1K", "aspect_ratio": "9:16"},
-        70,
-    )
-    if not url:
-        return None, note or "Krea did not return a picture."
-    raw, note = _download(url)
-    if not raw:
-        return None, note or "The Krea picture did not come back."
-    made = _write_still(output_path, raw)
-    made["model"] = KREA_STILL_MODEL
-    return made, ""
-
-
-def _krea_move(prompt: str, still_path, output_path: Path) -> dict:
-    run = _run_state()
-    if run and run.get("krea_error"):
-        return {"error": str(run["krea_error"])}
-    key = _provider_key("KREA_API_KEY")
-    if not key:
-        return {"error": "No Krea key is saved, so this line keeps the graphic."}
-    still = Path(still_path)
-    if not still.is_file():
-        return {"error": "The graphic is not ready, so Krea cannot animate it."}
-    image_url, note = _krea_upload(key, still)
-    if not image_url:
-        return {"error": note or "Krea did not take the picture."}
-    url, note = _krea_job(
-        key,
-        f"/generate/video/{KREA_MOVE_MODEL}",
-        {
-            "start_image": image_url,
-            "prompt": compact_move_prompt(prompt, 1500),
-            "duration": 5,
-            "aspect_ratio": "9:16",
-        },
-        150,
-    )
-    if not url:
-        return {"error": note or "Krea did not return an animation."}
-    raw, note = _download(url)
-    if not raw or len(raw) < 32:
-        return {"error": note or "The Krea animation did not come back."}
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(raw)
-    return {"path": str(output_path), "model": KREA_MOVE_MODEL}
-
-
-def _krea_upload(key: str, path: Path) -> tuple:
-    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-    try:
-        with path.open("rb") as handle:
-            response = _http().post(
-                "https://api.krea.ai/assets",
-                headers=_krea_headers(key),
-                files={"file": (path.name, handle, mime)},
-                data={"description": "Paper cut still"},
-                timeout=60,
-            )
-    except Exception:
-        return "", "Krea took too long to take the picture."
-    if response.status_code in {401, 403}:
-        msg = "The Krea key was not accepted."
-        run = _run_state()
-        if run is not None:
-            run["krea_error"] = msg
-        return "", msg
-    if response.status_code == 402:
-        msg = "The Krea account is over its limit."
-        run = _run_state()
-        if run is not None:
-            run["krea_error"] = msg
-        return "", msg
-    try:
-        url = response.json().get("image_url") or ""
-    except Exception:
-        url = ""
-    if not url:
-        return "", "Krea did not take the picture."
-    return url, ""
-
-
-def _krea_job(key: str, path: str, payload: dict, wait: int) -> tuple:
-    import time
-
-    try:
-        response = _http().post(
-            f"https://api.krea.ai{path}",
-            headers={**_krea_headers(key), "Content-Type": "application/json"},
-            json=payload,
-            timeout=45,
-        )
-    except Exception:
-        return "", "Krea took too long."
-    if response.status_code in {401, 403}:
-        msg = "The Krea key was not accepted."
-        run = _run_state()
-        if run is not None:
-            run["krea_error"] = msg
-        return "", msg
-    if response.status_code == 402:
-        msg = "The Krea account is over its limit."
-        run = _run_state()
-        if run is not None:
-            run["krea_error"] = msg
-        return "", msg
-    try:
-        job_id = response.json().get("job_id") or ""
-    except Exception:
-        job_id = ""
-    if response.status_code >= 400 or not job_id:
-        return "", "Krea did not start."
-    deadline = time.time() + wait
-    while time.time() < deadline:
-        try:
-            status = _http().get(f"https://api.krea.ai/jobs/{job_id}", headers=_krea_headers(key), timeout=30)
-            body = status.json()
-        except Exception:
-            time.sleep(2)
-            continue
-        state = str(body.get("status") or "")
-        if state == "completed":
-            urls = (body.get("result") or {}).get("urls") or []
-            if urls:
-                return urls[0], ""
-            return "", "Krea finished without a file."
-        if state in {"failed", "cancelled"}:
-            error = body.get("error") if isinstance(body.get("error"), dict) else {}
-            return "", str(error.get("message") or "Krea did not finish.")
-        time.sleep(2)
-    return "", "Krea took too long."
-
-
-def _download(url: str) -> tuple:
-    try:
-        response = _http().get(url, timeout=60)
-    except Exception:
-        return None, "The file took too long."
-    if response.status_code != 200 or not response.content:
-        return None, "The file did not come back."
-    return response.content, ""
-
-
 def animate(prompt: str, still_path, output_path: Path) -> dict:
-    """Veo on the saved Gemini keys, then Krea animating the still. Cloudflare makes pictures only."""
+    """Google Gemini Veo on the saved Gemini keys. Cloudflare makes pictures only."""
     if _under_test():
         return {"error": "The move is not asked during a test."}
     made = _veo_move(prompt, output_path, still_path)
     if made.get("path"):
         return made
-    krea = _krea_move(prompt, still_path, output_path)
-    if krea.get("path"):
-        return krea
-    return {"error": " ".join(part for part in (made.get("error"), krea.get("error")) if part)}
+    return {"error": made.get("error") or "The move did not come back, so this line keeps the graphic."}
 
 
 def paper_move_filter(rows, frames: int) -> str:

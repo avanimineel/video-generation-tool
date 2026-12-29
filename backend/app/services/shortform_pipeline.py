@@ -1073,13 +1073,38 @@ def _active_story_version(previous) -> dict | None:
     return next((item for item in versions if item.get("id") == active_id), versions[-1])
 
 
-def refresh_storyline(state, scenes: bool = True, guidance: str = ""):
+def _current_scene_lines(state) -> list:
+    """Return the user's current merged/divided scene lines if available, else original captions."""
+    ingestion = getattr(state, "ai_ingestion", None) if isinstance(getattr(state, "ai_ingestion", None), dict) else {}
+    compare = ingestion.get("compare") if isinstance(ingestion.get("compare"), dict) else {}
+    beats = compare.get("beats") if isinstance(compare.get("beats"), list) else []
+    if not beats:
+        storyline = ingestion.get("storyline") if isinstance(ingestion.get("storyline"), dict) else {}
+        active = _active_story_version(storyline)
+        beats = (active.get("beats") if isinstance(active, dict) else None) or storyline.get("beats") or []
+    rows = []
+    for beat in beats:
+        if not isinstance(beat, dict):
+            continue
+        text = " ".join(str(beat.get("text") or "").split())
+        if not text:
+            continue
+        rows.append({
+            "index": len(rows),
+            "start": float(beat.get("start") or 0),
+            "end": float(beat.get("end") or 0),
+            "text": text,
+        })
+    return rows if rows else _caption_lines(state)
+
+
+def refresh_storyline(state, scenes: bool = True, guidance: str = "", keep_cuts: bool = False):
     """Ask the selected model for a better story using the selected look and prior critique, then make each scene."""
     from app.services.compare_tracks import make_cast_anchors, place_made_scenes, produce_scenes, selected_look, store_readings
     from app.services.tactile_explainer import boards_from_model, critique_story, story_plan
 
     plan = picture_plan(state)
-    lines = _caption_lines(state)
+    lines = _current_scene_lines(state) if keep_cuts else _caption_lines(state)
     ingestion = getattr(state, "ai_ingestion", None) if isinstance(getattr(state, "ai_ingestion", None), dict) else {}
     previous = ingestion.get("storyline")
     compare_doc = ingestion.get("compare") if isinstance(ingestion.get("compare"), dict) else None
@@ -1115,7 +1140,7 @@ def refresh_storyline(state, scenes: bool = True, guidance: str = ""):
             boards["_cast"] = planned.get("cast")
         if planned.get("note"):
             boards["_note"] = planned.get("note")
-    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False)
+    store_readings(state, planned.get("story") or "", planned.get("why") or "", boards, save_version=False, lines=lines if keep_cuts else None)
     if scenes:
         make_cast_anchors(state)
         produce_scenes(state)

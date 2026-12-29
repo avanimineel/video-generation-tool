@@ -213,7 +213,29 @@ export const CanvasOverlay: React.FC<CanvasOverlayProps> = ({
         }
         if (graphic.template_id === 'authored_title') return null;
         if (graphic.template_id === 'look_effect') {
-          return <LookEffect key={graphic.id} effect={String(graphic.parameters.effect || 'film')} media={String(graphic.parameters.media_url || graphic.media_url || '')} move={String(graphic.parameters.move_url || '')} clip={String(graphic.parameters.clip_url || '')} start={Number(graphic.parameters.scene_start ?? graphic.start)} width={referenceWidth} height={referenceHeight} time={currentTime} overlayTop={Number(graphic.parameters.overlay_top ?? 0.04)} overlayHeight={Number(graphic.parameters.overlay_height ?? 0.22)} overlayWidth={Number(graphic.parameters.overlay_width ?? 0.88)} />;
+          return (
+            <LookEffect
+              key={graphic.id}
+              effect={String(graphic.parameters.effect || 'film')}
+              media={String(graphic.parameters.media_url || graphic.media_url || '')}
+              move={String(graphic.parameters.move_url || '')}
+              clip={String(graphic.parameters.clip_url || '')}
+              start={Number(graphic.parameters.scene_start ?? graphic.start)}
+              end={Number(graphic.parameters.scene_end ?? graphic.end)}
+              width={referenceWidth}
+              height={referenceHeight}
+              time={currentTime}
+              overlayLayout={String(graphic.parameters.overlay_layout || '')}
+              overlayTop={Number(graphic.parameters.overlay_top ?? 0.04)}
+              overlayHeight={Number(graphic.parameters.overlay_height ?? 0.22)}
+              overlayWidth={Number(graphic.parameters.overlay_width ?? 0.88)}
+              overlayRadius={Number(graphic.parameters.overlay_radius ?? 0)}
+              overlayBorder={String(graphic.parameters.overlay_border || '')}
+              overlayFit={String(graphic.parameters.overlay_fit || '')}
+              focusX={Number(graphic.parameters.focus_x ?? 0.5)}
+              focusY={Number(graphic.parameters.focus_y ?? 0.48)}
+            />
+          );
         }
 
         // Same camera maths as the export (burnin_renderer.camera_pose): scale, shift (fraction of frame), rotation.

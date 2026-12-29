@@ -345,9 +345,9 @@ def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=
             return cursor_json(prompt, schema, timeout=max(int(timeout or 75), 90), image_parts=image_parts)
         except Exception as exc:
             errors.append('cursor: ' + safe_error(exc))
-    if any_quota_hit:
-        # Gemini free-tier quotas are per-model: if primary model + Cursor failed, try alternate Gemini families.
-        for fallback_model in ('gemini-2.5-flash', 'gemini-2.5-flash-lite'):
+    if any_quota_hit or outage:
+        # Gemini free-tier quotas are per-model: try alternate Google Gemini backup families across all saved keys.
+        for fallback_model in ('gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest'):
             if fallback_model in models:
                 continue
             for key in keys:

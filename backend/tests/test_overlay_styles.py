@@ -209,3 +209,43 @@ def test_punch_in_adds_a_short_zoom_on_a_number():
     assert graphics[0].parameters["end_scale"] == 1.12
     assert graphics[0].parameters["motion_curve"] == "ease_out"
     assert graphics[0].parameters["motion_frames"] == 12
+
+
+def test_industry_overlay_layout_planner_and_paint_modes(tmp_path):
+    from PIL import Image
+    from app.services.overlay_styles import choose_overlay_layout, overlay_layout_box, paint_look_effect
+
+    assert choose_overlay_layout("flat_vector", scene_index=0, total_scenes=6, duration=4.5, subject="Reader and Audiobook") == "split_50_50"
+    assert choose_overlay_layout("cinematic", scene_index=0, total_scenes=6, duration=4.5, subject="Office") == "full_cutaway"
+    assert choose_overlay_layout("flat_vector", scene_index=2, total_scenes=6, duration=4.0, subject="Crossover Chart", prev_layout="split_50_50") == "full_cutaway"
+    assert choose_overlay_layout("flat_vector", scene_index=1, total_scenes=6, duration=1.5, subject="Reader and Scale", prev_layout="split_50_50") == "floating_card"
+    assert choose_overlay_layout("flat_vector", scene_index=3, total_scenes=6, duration=4.0, subject="Reader", prev_layout="split_50_50", preferred="full_cutaway") == "full_cutaway"
+
+    card_box = overlay_layout_box("floating_card", "flat_vector", (0.24, 0.50))
+    assert card_box["layout"] == "floating_card"
+    assert card_box["top"] >= 0.47
+    assert card_box["top"] + card_box["height"] <= 0.80
+    assert card_box["width"] == 0.62
+
+    still = tmp_path / "scene.png"
+    Image.new("RGB", (108, 192), (40, 120, 220)).save(still)
+    for mode, check_pt in (("full_cutaway", (10, 180)), ("split_50_50", (50, 40)), ("floating_card", (54, 120))):
+        box = overlay_layout_box(mode, "flat_vector", (0.24, 0.50))
+        canvas = Image.new("RGB", (108, 192), (10, 10, 10))
+        paint_look_effect(
+            canvas,
+            "flat_cartoon",
+            1.0,
+            {
+                "scene_start": 0.0,
+                "scene_end": 4.0,
+                "media_path": str(still),
+                "overlay_layout": box["layout"],
+                "overlay_top": box["top"],
+                "overlay_height": box["height"],
+                "overlay_width": box["width"],
+                "overlay_radius": box["radius"],
+                "overlay_border": box["border"],
+            },
+        )
+        assert canvas.getpixel(check_pt)[2] > 150

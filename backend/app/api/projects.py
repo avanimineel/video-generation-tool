@@ -153,6 +153,7 @@ class StorylineRequest(BaseModel):
     name: str = ""
     version_id: str = ""
     guidance: str = ""
+    keep_cuts: bool = False
 
 
 @router.post("/{project_id}/storyline")
@@ -183,10 +184,11 @@ async def update_storyline(project_id: str, req: StorylineRequest):
         return fill_story_run(project) if project else project
 
     try:
-        if action == "retry":
+        if action in {"retry", "rerun_cuts"}:
             if _scene_job_running(project_id):
                 raise HTTPException(status_code=409, detail="Pictures for this story are still being made.")
-            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False, guidance=str(req.guidance or "").strip()))
+            keep_cuts = bool(req.keep_cuts or action == "rerun_cuts")
+            await run_in_threadpool(lambda: refresh_storyline(state, scenes=False, guidance=str(req.guidance or "").strip(), keep_cuts=keep_cuts))
             from app.services.compare_tracks import drop_look_overlays
 
             drop_look_overlays(state)
@@ -251,7 +253,7 @@ async def update_storyline(project_id: str, req: StorylineRequest):
     project_manager.save_project(state)
     project = project_manager.get_project(project_id)
     making = ((getattr(project, "ai_ingestion", None) or {}).get("compare") or {}).get("making") if project else 0
-    if action in {"retry", "retry_failed"} and making:
+    if action in {"retry", "rerun_cuts", "retry_failed"} and making:
         _make_scenes_later(project_id)
     from app.services.shortform_pipeline import fill_story_run
 
@@ -409,6 +411,7 @@ class CompareRequest(BaseModel):
     at_word: int = 0
     prompt: str = ""
     animation_prompt: str = ""
+    overlay_layout: str = ""
 
 
 @router.post("/{project_id}/compare")
@@ -416,7 +419,7 @@ async def compare_tracks(project_id: str, req: CompareRequest):
     """Build both readings, mark a row, place the chosen pictures, or teach the next video."""
     from starlette.concurrency import run_in_threadpool
     from app.services.auto_jobs import active
-    from app.services.compare_tracks import apply_choices, build_compare, choose, divide_scene, drop_media, make_move, make_picture, merge_scenes, save_prompts, save_scene, teach
+    from app.services.compare_tracks import accept_rejected_picture, apply_choices, build_compare, choose, discard_rejected_picture, divide_scene, drop_media, make_move, make_picture, merge_scenes, save_prompts, save_scene, save_scene_layout, teach
 
     if active(project_id):
         raise HTTPException(status_code=409, detail="Automatic editing is running. Wait for it to finish, then compare again.")
@@ -473,8 +476,16 @@ async def compare_tracks(project_id: str, req: CompareRequest):
             await run_in_threadpool(divide_scene, state, req.index, req.at_word)
         elif action == "prompts":
             await run_in_threadpool(save_prompts, state, req.index, req.prompt, req.animation_prompt)
+        elif action == "accept_rejected":
+            await run_in_threadpool(accept_rejected_picture, state, req.index)
+            from app.services.compare_tracks import place_made_scenes
+            await run_in_threadpool(place_made_scenes, state)
+        elif action == "discard_rejected":
+            await run_in_threadpool(discard_rejected_picture, state, req.index)
+        elif action == "layout":
+            await run_in_threadpool(save_scene_layout, state, req.index, req.overlay_layout)
         else:
-            raise HTTPException(status_code=400, detail="Choose build, choose, scene, picture, move, delete, apply, teach, merge, divide, or prompts.")
+            raise HTTPException(status_code=400, detail="Choose build, choose, scene, picture, move, delete, apply, teach, merge, divide, prompts, accept_rejected, discard_rejected, or layout.")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     project_manager.save_project(state)

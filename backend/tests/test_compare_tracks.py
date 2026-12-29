@@ -1034,3 +1034,141 @@ def test_animation_prompt_keeps_directed_look_prompt_and_remotion_motion_plan(mo
     assert online["animation_prompt"].startswith(directed_text)
     assert "Remotion animation (Flat vector" in online["animation_prompt"]
     assert "Turnaround:" not in online["animation_prompt"]
+
+
+def test_rejected_picture_is_kept_for_preview_and_can_be_accepted_or_discarded(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *a, **k: {})
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.jpg"
+        Image.new("RGB", (32, 32), (180, 120, 90)).save(out)
+        return {"still": str(out), "model": "flux", "move": "", "move_model": "", "prompt": "flat vector scene"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    monkeypatch.setattr(
+        "app.services.compare_tracks.picture_reject_reason",
+        lambda path, look="": "The image looks like a 3D paper-craft render rather than flat vector.",
+    )
+    from pathlib import Path
+    from app.services.compare_tracks import accept_rejected_picture, discard_rejected_picture, make_picture, store_readings
+
+    state = _state("rejected-preview")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    store_readings(state, "Money vs life.", "Why.", {0: {"show": True, "characters": "Money", "action": "Hold"}}, save_version=True)
+
+    doc = make_picture(state, 0)
+    online = doc["beats"][0]["online"]
+    assert online["media_url"] == ""
+    assert online["rejected_media_url"].endswith("_candidate.jpg")
+    assert "3D paper-craft" in online["rejected_reason"]
+    candidate_path = Path(online["rejected_media_path"])
+    assert candidate_path.is_file()
+
+    # Accept the rejected picture
+    accepted = accept_rejected_picture(state, 0)
+    a_online = accepted["beats"][0]["online"]
+    assert a_online["media_url"].endswith("compare_0.jpg")
+    assert a_online["rejected_media_url"] == ""
+    assert not candidate_path.is_file()
+    assert Path(a_online["media_path"]).is_file()
+
+    # Reject again and discard
+    doc2 = make_picture(state, 0)
+    cand2 = Path(doc2["beats"][0]["online"]["rejected_media_path"])
+    assert cand2.is_file()
+    discarded = discard_rejected_picture(state, 0)
+    assert discarded["beats"][0]["online"]["rejected_media_url"] == ""
+    assert not cand2.is_file()
+
+
+def test_rerun_story_with_keep_cuts_preserves_merged_and_divided_lines(monkeypatch):
+    seen_lines = []
+
+    def fake_plan(lines, **kwargs):
+        seen_lines.append([row["text"] for row in lines])
+        return {
+            "story": "A cohesive story built on the edited cuts.",
+            "why": "Follows the exact merged and divided lines.",
+            "cast": [{"name": "guest", "look": "blue coat"}],
+            "boards": {
+                0: {"show": True, "characters": "guest", "action": "greet everyone", "motion": "wave", "label": "greet"},
+            },
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_plan)
+    from app.services.compare_tracks import divide_scene, merge_scenes, store_readings
+    from app.services.shortform_pipeline import refresh_storyline
+
+    state = _state("rerun-cuts")
+    store_readings(
+        state,
+        "Original story.",
+        "Original why.",
+        {0: {"show": True, "characters": "room", "action": "walk"}},
+        save_version=True,
+    )
+    assert state.ai_ingestion["compare"]["lines_edited"] is False
+
+    # Merge the two captions into one, then divide at word 4
+    merged = merge_scenes(state, 0)
+    assert len(merged["beats"]) == 1
+    assert merged["lines_edited"] is True
+    divided = divide_scene(state, 0, 4)
+    assert len(divided["beats"]) == 2
+    assert divided["lines_edited"] is True
+    custom_texts = [beat["text"] for beat in divided["beats"]]
+    assert custom_texts[0] == "when you walk into"
+    assert custom_texts[1].startswith("a room, greet")
+
+    # Rerun complete story keeping the user's merged/divided lines
+    refresh_storyline(state, scenes=False, keep_cuts=True)
+    assert seen_lines[-1] == custom_texts
+    new_compare = state.ai_ingestion["compare"]
+    assert [beat["text"] for beat in new_compare["beats"]] == custom_texts
+    assert new_compare["lines_edited"] is False
+    assert [beat["text"] for beat in state.ai_ingestion["storyline"]["beats"]] == custom_texts
+
+    # Rerun with keep_cuts=False resets to the original raw captions
+    refresh_storyline(state, scenes=False, keep_cuts=False)
+    assert seen_lines[-1] == [c.text for c in state.captions]
+    assert [beat["text"] for beat in state.ai_ingestion["compare"]["beats"]] == [c.text for c in state.captions]
+
+
+def test_place_made_scenes_assigns_industry_layouts_and_ignores_film_finish_block(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    from app.services.compare_tracks import place_made_scenes, save_scene_layout
+
+    p0 = tmp_path / "s0.png"
+    p1 = tmp_path / "s1.png"
+    p0.write_bytes(b"img0")
+    p1.write_bytes(b"img1")
+    film = SimpleNamespace(id="look_film_0", template_id="look_effect", start=0.0, end=2.2, parameters={"effect": "film", "look_overlay": True})
+    state = _state("layout-placement")
+    state.settings.overlay_styles = ["flat_cartoon", "film", "sfx"]
+    state.graphics = [film]
+    state.ai_ingestion = {
+        "compare": {
+            "look": "flat_vector",
+            "beats": [
+                {"index": 0, "start": 0.0, "end": 4.8, "text": "Two finance audiobooks", "online": {"show": True, "media_path": str(p0), "subject": "Reader and Audiobook"}},
+                {"index": 1, "start": 5.0, "end": 9.5, "text": "Here is the crossover chart", "online": {"show": True, "media_path": str(p1), "subject": "Crossover Chart"}},
+            ],
+        }
+    }
+    assert place_made_scenes(state) == 2
+    placed = [g for g in state.graphics if g.id.startswith("compare_")]
+    assert placed[0].start == 0.0
+    assert placed[0].end == 4.8
+    assert placed[0].parameters["overlay_layout"] == "split_50_50"
+    assert placed[1].parameters["overlay_layout"] == "full_cutaway"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["overlay_layout_resolved"] == "split_50_50"
+
+    # Per-scene override persists and immediately updates timeline graphic
+    save_scene_layout(state, 0, "floating_card")
+    updated = [g for g in state.graphics if g.id.startswith("compare_")]
+    assert updated[0].parameters["overlay_layout"] == "floating_card"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["overlay_layout"] == "floating_card"

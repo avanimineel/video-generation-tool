@@ -554,7 +554,7 @@ export const api = {
     return `${API_BASE}/media/${projectId}/download-mp4?subtitles_only=${subtitlesOnly}${saved}`;
   },
 
-  async compareTracks(projectId: string, body: { action: 'build' | 'choose' | 'scene' | 'picture' | 'move' | 'delete' | 'apply' | 'teach' | 'merge' | 'divide' | 'prompts'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string; at_word?: number; prompt?: string; animation_prompt?: string; rows?: { who: string; does: string; move: string; when: string; ink: string }[] }): Promise<{ project: ProjectState; compare: Record<string, unknown> }> {
+  async compareTracks(projectId: string, body: { action: 'build' | 'choose' | 'scene' | 'picture' | 'move' | 'delete' | 'apply' | 'teach' | 'merge' | 'divide' | 'prompts' | 'accept_rejected' | 'discard_rejected' | 'layout'; index?: number; section?: string; track?: string; subject?: string; picture_action?: string; motion?: string; words?: string; at_word?: number; prompt?: string; animation_prompt?: string; overlay_layout?: string; rows?: { who: string; does: string; move: string; when: string; ink: string }[] }): Promise<{ project: ProjectState; compare: Record<string, unknown> }> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/compare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -571,7 +571,7 @@ export const api = {
     return data;
   },
 
-  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'retry_failed' | 'cancel' | 'save' | 'open' | 'apply' | 'delete'; story?: string; why?: string; beats?: object[]; name?: string; version_id?: string; guidance?: string }): Promise<ProjectState> {
+  async saveStoryline(projectId: string, body: { action: 'update' | 'retry' | 'rerun_cuts' | 'retry_failed' | 'cancel' | 'save' | 'open' | 'apply' | 'delete'; story?: string; why?: string; beats?: object[]; name?: string; version_id?: string; guidance?: string; keep_cuts?: boolean }): Promise<ProjectState> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/storyline`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1216,7 +1216,7 @@ export const api = {
   },
 
   // --- Media & Stock Acquisition API ---
-  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; krea_saved?: boolean; gemini_api_key?: string; pexels_api_key?: string; pixabay_api_key?: string; cloudflare_account_id?: string; cloudflare_api_token?: string; krea_api_key?: string }> {
+  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; gemini_api_key?: string; pexels_api_key?: string; pixabay_api_key?: string; cloudflare_account_id?: string; cloudflare_api_token?: string }> {
     const res = await fetch(`${API_BASE}/media/providers/configuration`);
     if (!res.ok) throw new Error('Could not read saved provider configuration');
     return res.json();
@@ -1237,7 +1237,7 @@ export const api = {
     };
   },
 
-  async saveProviderKeys(keys: { pexels_api_key?: string; pixabay_api_key?: string; gemini_api_key?: string; cloudflare_api_token?: string; cloudflare_account_id?: string; krea_api_key?: string }): Promise<any> {
+  async saveProviderKeys(keys: { pexels_api_key?: string; pixabay_api_key?: string; gemini_api_key?: string; cloudflare_api_token?: string; cloudflare_account_id?: string }): Promise<any> {
     let res: Response;
     try {
       res = await fetch(`${API_BASE}/media/providers/keys`, {
