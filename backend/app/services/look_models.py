@@ -287,8 +287,8 @@ LOOK_DETAILS = {
         "turnaround": "A person or object is a glossy photo-cutout or zine cutout with a crisp white sticker outline and subtle paper drop shadow. Keep the same cutout face, outfit, sticker border, and tape accents in every scene.",
         "light": "Bright flat flatbed-scanner zine light with crisp layered paper drop shadows and glossy metallic sticker highlights.",
         "camera": "9:16. One cohesive mixed-media scrapbook composition centered cleanly for short-form framing, never a cluttered pile of unrelated scraps.",
-        "avoid": "No plain single cartoon, no corporate flat vector, no soft watercolor wash, no sprite sheet, no contact sheet, no grid of variations.",
-        "reject": "Reject a plain cartoon, a corporate flat vector poster, an un-cut plain photo, a grid, a contact sheet, or a picture with letters.",
+        "avoid": "No generic anime or doll portrait headshot, no plain single cartoon, no corporate flat vector, no soft watercolor wash, no sprite sheet, no contact sheet, no grid of variations.",
+        "reject": "Reject a generic anime or doll headshot portrait, a plain cartoon, a corporate flat vector poster, an un-cut plain photo, a grid, a contact sheet, or a picture with readable text captions.",
         "motion": "Keep the same mixed-media cutouts in choppy 8-10 fps stop-motion cadence: sticker-slap entrance, subtle handmade paper boil, tape strips landing on corners, and chrome/lime Y2K sparkles popping at the beat cue.",
         "references": "Wikimedia Commons and Openverse vintage Y2K paper textures, halftone scans, and cut-paper ephemera with keepable licenses. Behance, Dribbble, and Pinterest are mood only.",
     },
@@ -439,6 +439,7 @@ def build_visual_lock(story: str, beats: list | None = None, cast: list | None =
         '- "world": one short positive sentence (max 18 words) describing the shared background/lighting mood across all scenes.\n'
         '- "characters": an object mapping each exact character/object name above to a concrete, positive visual design '
         '(10 to 18 words each: specific outfit colors from the palette, silhouette, hair/shape, recognizable prop details). '
+        'Describe purely visual, iconic shapes and colors — NEVER specify written words, letters, labels, or numbers on signs, mats, books, shirts, or scrolls. '
         'NEVER use negative words (avoid "no", "not", "without", "photoreal", "3D" unless the look is cinematic or clay).'
     )
     schema = {
@@ -502,8 +503,8 @@ def direct_scene_prompt(subject: str, action: str, context: dict | None = None) 
         + (f"Scene action: {move}\n" if move else "")
         + (f"On this line (Who / Does / Move / When): {on_line}\n" if on_line else "")
         + "\nRules:\n"
-        "1. Write ONE strong, scroll-stopping visual metaphor that directly depicts the meaning of the spoken line AND the On this line characters/actions (e.g., for 'your money or your life', a banknote transforming into a golden hourglass/clock gears in the person's hands).\n"
-        "2. Length: 55 to 85 words total (under 580 characters). Begin directly with the Locked Style DNA medium and palette.\n"
+        "1. Write ONE strong, scroll-stopping visual metaphor that directly depicts the concrete action, props, and interaction of the spoken line AND the On this line rows in a clear medium or full-body environmental shot (show hands, objects, and setting — NEVER a generic static headshot staring at the camera).\n"
+        "2. Length: 55 to 85 words total (under 580 characters). Begin directly with the Locked Style DNA medium and palette. Keep every prop purely visual and iconic without written words, signage text, or numbers.\n"
         "3. Use 100% POSITIVE visual language only. NEVER write negative phrases or forbidden words like 'no text', 'no letters', 'no photoreal', 'no 3D', 'no grid', 'no watermark', 'no speech bubble', 'Before:', 'After:', or 'Reject:'. End with 'Single clean minimalist 9:16 vertical composition, text-free.'\n"
         "4. Return strict JSON: {\"image_prompt\": \"...\"}"
     )
@@ -942,7 +943,7 @@ def _http():
 
 
 def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -> tuple:
-    """Google Gemini (primary + backup image models across saved keys), then Cloudflare, then the free backup."""
+    """Google Gemini Image API -> Cloudflare Flux-2-dev -> Ultra Nano Banana (agy) -> Free Pollinations Flux."""
     notes = []
     still, note = _gemini_still(prompt, dest / "still.png", references)
     if still:
@@ -953,6 +954,14 @@ def _still(prompt: str, dest: Path, references, seed: int = 0, look: str = "") -
     if still:
         return still, ""
     notes.append(note)
+    # Try Google AI Ultra Nano Banana (headless agy image-generator) BEFORE degraded free Pollinations flux.
+    from app.services.nano_banana_pipeline import _agy_nano_banana_still
+
+    still, note = _agy_nano_banana_still(cf_prompt, dest / "still_ultra.png", references, look=look)
+    if still:
+        return still, ""
+    if note:
+        notes.append(note)
     flux_prompt = compact_still_prompt(prompt, look, limit=650) if look else compact_still_prompt(prompt, "", limit=650)
     still, note = _flux_still(flux_prompt, dest / "still.jpg", seed=seed)
     if still:

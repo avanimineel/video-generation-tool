@@ -137,3 +137,90 @@ def test_make_picture_uses_nano_banana_rescue_when_flux_is_rejected(monkeypatch,
     assert online["still_model"] == "nano-banana-pro-preview"
     assert online["media_url"].endswith("compare_0.png")
     assert online["rejected_media_url"] == ""
+
+
+def test_still_order_tries_headless_ultra_nano_banana_before_free_flux_with_503_breaker(monkeypatch, tmp_path):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+    from app.services import editorial_planner as ep
+    from app.services import look_models
+
+    monkeypatch.setenv("LOOK_MODELS_LIVE", "1")
+    monkeypatch.setenv("AGY_NANO_BANANA_LIVE", "1")
+    monkeypatch.setattr(ep, "agy_bin", lambda: "/usr/local/bin/agy")
+
+    order = []
+    monkeypatch.setattr(look_models, "_gemini_still", lambda *a, **k: (order.append("gemini") or None, "gemini 429"))
+    monkeypatch.setattr(look_models, "_cloudflare_still", lambda *a, **k: (order.append("cloudflare") or None, "cf 429"))
+
+    def fake_flux(prompt, output_path, seed=0):
+        order.append("flux")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"\xff\xd8" + b"x" * 1200)
+        return {"path": str(output_path), "model": look_models.FLUX_MODEL}, ""
+
+    monkeypatch.setattr(look_models, "_flux_still", fake_flux)
+
+    agy_calls = []
+
+    def fake_run(*args, **kwargs):
+        agy_calls.append(1)
+        order.append("agy_nano_banana")
+        payload = {"status": "SUCCESS", "response": "HTTP 503 No capacity available for model gemini-nano-banana-3"}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    look_models.begin_picture_run()
+    try:
+        # Beat 1 tries gemini -> cloudflare -> agy_nano_banana (trips 503 breaker) -> flux
+        look_models._still("Y2K mat", tmp_path / "b1", [], seed=1, look="y2k_scrapbook")
+        assert order == ["gemini", "cloudflare", "agy_nano_banana", "flux"]
+        assert len(agy_calls) == 1
+
+        # Beat 2 skips agy_nano_banana immediately because 503 circuit breaker tripped!
+        order.clear()
+        look_models._still("Y2K shoes", tmp_path / "b2", [], seed=2, look="y2k_scrapbook")
+        assert order == ["gemini", "cloudflare", "flux"]
+        assert len(agy_calls) == 1
+    finally:
+        look_models.end_picture_run()
+
+
+def test_last_resort_fallback_card_renders_and_stays_queued_for_upgrade(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.services import compare_tracks, nano_banana_pipeline as nbp
+
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setenv("LAST_RESORT_LIVE", "1")
+    monkeypatch.setenv("STILL_EXHAUSTED_FALLBACK", "look_card")
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "All providers 429"})
+    monkeypatch.setattr(compare_tracks, "find_online_scene", lambda *a, **k: {})
+
+    state = SimpleNamespace(
+        id="fallback-proj",
+        captions=[SimpleNamespace(start=0.0, end=3.0, text="Here are a few house rules.", translated_text="")],
+        graphics=[],
+        ai_ingestion={
+            "compare": {
+                "look": "y2k_scrapbook",
+                "story_online": "House rules.",
+                "beats": [{
+                    "index": 0,
+                    "start": 0.0,
+                    "end": 3.0,
+                    "text": "Here are a few house rules.",
+                    "online": {"show": True, "subject": "House Rules", "action": "Host introduces rules", "words": "House Rules", "look": "y2k_scrapbook"},
+                }],
+            }
+        },
+        settings=SimpleNamespace(overlay_styles=["y2k_scrapbook_scene", "sfx"], overlay_choice_made=True, picture_plan="story"),
+    )
+    doc = compare_tracks.make_picture(state, 0)
+    online = doc["beats"][0]["online"]
+    assert online["still_model"] == "fallback_card"
+    assert online["media_path"] and (tmp_path / "fallback-proj" / "assets").exists()
+    # Fallback card scenes stay upgradable in pending_nano_banana_scenes()
+    pending = nbp.pending_nano_banana_scenes(state)
+    assert len(pending) == 1 and pending[0]["index"] == 0

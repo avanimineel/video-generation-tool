@@ -1044,8 +1044,15 @@ def _asset_stem(state, index: int) -> str:
     return f"compare_{index}"
 
 
-def picture_reject_reason(path: str, look: str = "") -> str:
-    """Reject a still that has letters, a grid/contact sheet, or violates the selected look."""
+def picture_reject_reason(
+    path: str,
+    look: str = "",
+    *,
+    subject: str = "",
+    action: str = "",
+    spoken: str = "",
+) -> str:
+    """Reject a still that has letters, a grid/contact sheet, violates the selected look, or ignores the scene subject/action."""
     if _under_test() or not path:
         return ""
     from pathlib import Path
@@ -1063,6 +1070,19 @@ def picture_reject_reason(path: str, look: str = "") -> str:
             reject_rule = str(card.get("reject") or "")
         except Exception:
             pass
+    scene_bits = []
+    if subject:
+        scene_bits.append(f"Expected subject: {subject}.")
+    if action:
+        scene_bits.append(f"Expected action/props: {action}.")
+    if spoken:
+        scene_bits.append(f"Spoken line: {spoken}.")
+    scene_check = (
+        " " + " ".join(scene_bits)
+        + " Set wrong_subject true if the image is a generic disconnected portrait/headshot staring at the camera or completely misses the expected objects, props, or action."
+        if scene_bits
+        else ""
+    )
     try:
         import base64
         from app.services.editorial_planner import gemini_json
@@ -1070,10 +1090,11 @@ def picture_reject_reason(path: str, look: str = "") -> str:
         raw = file.read_bytes()
         prompt = (
             "Inspect this image as a strict visual quality gate. "
-            "Return JSON: {\"letters\": false, \"grid\": false, \"wrong_look\": false, \"reason\": \"\"}. "
-            "Set letters true if any text, letters, numbers, captions, or watermarks are visible. "
-            "Set grid true if it is a multi-panel grid, sprite sheet, contact sheet, or collage of variations instead of one single scene. "
+            "Return JSON: {\"letters\": false, \"grid\": false, \"wrong_look\": false, \"wrong_subject\": false, \"reason\": \"\"}. "
+            "Set letters true if readable text, words, captions, or watermarks are visible. "
+            "Set grid true if it is a multi-panel grid, sprite sheet, contact sheet, or grid of variations instead of one cohesive scene. "
             + (f"Selected look is {look_label}. {reject_rule} Set wrong_look true if the image violates this look." if look_label else "")
+            + scene_check
         )
         data = gemini_json(
             prompt,
@@ -1090,6 +1111,10 @@ def picture_reject_reason(path: str, look: str = "") -> str:
             reasons.append("multi-panel grid or contact sheet")
         if data.get("wrong_look") is True:
             reasons.append(str(data.get("reason") or f"does not match {look_label} look").strip())
+        if data.get("wrong_subject") is True:
+            detail = str(data.get("reason") or "does not show the requested scene subject or action").strip()
+            if detail not in reasons:
+                reasons.append(detail)
         return "; ".join(reasons)
     except Exception:
         return ""
@@ -1257,8 +1282,16 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if not online.get("subject"):
         online["subject"] = online.get("words") or ""
     online["show"] = True
+    prev_look = str(online.get("look") or "").strip()
+    prev_prompt_look = str(online.get("prompt_look") or "").strip()
     look = selected_look(state)
+    look_changed = bool(look and ((prev_look and prev_look != look) or (prev_prompt_look and prev_prompt_look != look)))
     online["look"] = look
+    if look_changed and not online.get("prompt_edited"):
+        online["prompt"] = ""
+        online["prompt_look"] = ""
+        if not online.get("animation_prompt_edited"):
+            online["animation_prompt"] = ""
     if look:
         _ensure_visual_lock(document, look)
     picture_context = _picture_context(document, beat, online)
@@ -1274,6 +1307,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             is_clean_directed = (
                 bool(existing_prompt)
                 and not supplied_changed
+                and not look_changed
+                and prev_prompt_look == look
                 and len(existing_prompt) <= 850
                 and not any(m in existing_prompt for m in ("Turnaround:", "Reject:", "Look: "))
             )
@@ -1288,6 +1323,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 if directed:
                     picture_context["prompt"] = directed
                     online["prompt"] = directed
+                    online["prompt_look"] = look
             if picture_context.get("prompt") and not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
                 from app.services.look_models import move_prompt
 
@@ -1379,13 +1415,23 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         )
     if made and made.get("prompt") and not online.get("prompt_edited"):
         online["prompt"] = made.get("prompt")
+    def _qa_check(still_path: str) -> str:
+        try:
+            return picture_reject_reason(
+                still_path,
+                look,
+                subject=str(online.get("subject") or online.get("words") or ""),
+                action=str(online.get("action") or ""),
+                spoken=str(beat.get("text") or ""),
+            )
+        except TypeError:
+            return picture_reject_reason(still_path, look)
+
     reject_reason = ""
     rejected_source = ""
     rejected_model = ""
     if made and made.get("still"):
-        reject_reason = picture_reject_reason(made.get("still"), look)
-        if not reject_reason and picture_has_letters(made.get("still")):
-            reject_reason = "visible letters or text"
+        reject_reason = _qa_check(made.get("still"))
         if reject_reason:
             rejected_source = str(made.get("still") or "")
             rejected_model = str(made.get("model") or "")
@@ -1405,9 +1451,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             seed=index + 51,
         )
         if retried and retried.get("still"):
-            retry_reject = picture_reject_reason(retried.get("still"), look)
-            if not retry_reject and picture_has_letters(retried.get("still")):
-                retry_reject = "visible letters or text"
+            retry_reject = _qa_check(retried.get("still"))
             if not retry_reject:
                 made = retried
                 reject_reason = ""
@@ -1425,9 +1469,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             nb_prompt = (made or {}).get("prompt") or online.get("prompt") or ""
             nb_still, _nb_note = nano_banana_still(nb_prompt, dest / "still_nb.png", picture_context.get("anchors"), look=look)
             if nb_still and nb_still.get("path"):
-                nb_reject = picture_reject_reason(nb_still["path"], look)
-                if not nb_reject and picture_has_letters(nb_still["path"]):
-                    nb_reject = "visible letters or text"
+                nb_reject = _qa_check(nb_still["path"])
                 if not nb_reject:
                     made = {
                         "still": nb_still["path"],
@@ -1454,29 +1496,72 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if backup and backup.get("still"):
         made = backup
     elif not made or not made.get("still"):
-        found = find_online_scene(
-            project_id,
-            scene_queries(online, beat.get("text") or ""),
-            "image",
-            scene_review_brief(online, beat.get("text") or ""),
-        )
-        if found.get("path"):
-            from pathlib import Path
+        from app.services.fallback_policy import still_exhausted_fallback
 
-            dest.mkdir(parents=True, exist_ok=True)
-            source = Path(found["path"])
-            still = dest / f"still{source.suffix or '.jpg'}"
-            still.write_bytes(source.read_bytes())
+        last_resort_mode = still_exhausted_fallback(look)
+        if last_resort_mode in {"stock_styled", "look_card"} or look_source(look) == "stock":
+            found = find_online_scene(
+                project_id,
+                scene_queries(online, beat.get("text") or ""),
+                "image",
+                scene_review_brief(online, beat.get("text") or ""),
+            )
+            if found.get("path"):
+                from pathlib import Path
+
+                dest.mkdir(parents=True, exist_ok=True)
+                source = Path(found["path"])
+                still = dest / f"still{source.suffix or '.jpg'}"
+                still.write_bytes(source.read_bytes())
+                made = {
+                    "still": str(still),
+                    "model": found.get("model") or "online",
+                    "move": "",
+                    "move_model": "",
+                    "prompt": (made or {}).get("prompt") or "",
+                    "note": found.get("note") or "",
+                }
+            elif made and made.get("model") == "flux":
+                made = {**(made or {}), "still": "", "model": ""}
+        # Universal Last-Resort Override (`look_card` or `stock_styled` with 0 stock hits):
+        # Never leave a live story with blank dead stretches when every online image provider fails.
+        import os as _os
+
+        allow_last_resort = (not _under_test()) or _os.getenv("LAST_RESORT_LIVE") == "1"
+        if (not made or not made.get("still")) and allow_last_resort and last_resort_mode in {"look_card", "stock_styled"}:
+            from app.services.fallback_policy import render_look_fallback_still
+
+            prev_rejected_still = str((made or {}).get("rejected_still") or "")
+            prev_rejected_reason = str((made or {}).get("rejected_reason") or "")
+            prev_rejected_model = str((made or {}).get("rejected_model") or "")
+            if prev_rejected_still:
+                from pathlib import Path
+
+                src_rej = Path(prev_rejected_still)
+                if src_rej.is_file():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    cand = dest.parent / f"{stem}_candidate{src_rej.suffix or '.jpg'}"
+                    if cand.resolve() != src_rej.resolve():
+                        cand.write_bytes(src_rej.read_bytes())
+                    online["rejected_media_path"] = str(cand)
+                    online["rejected_media_url"] = f"/api/media/{project_id}/asset/{cand.name}"
+                    online["rejected_model"] = prev_rejected_model
+                    online["rejected_reason"] = prev_rejected_reason
+            fallback_card = render_look_fallback_still(
+                dest / "fallback_card.png",
+                look=look,
+                subject=str(online.get("subject") or ""),
+                words=str(online.get("words") or ""),
+                spoken=str(beat.get("text") or ""),
+            )
             made = {
-                "still": str(still),
-                "model": found.get("model") or "online",
+                "still": fallback_card["path"],
+                "model": "fallback_card",
                 "move": "",
                 "move_model": "",
-                "prompt": (made or {}).get("prompt") or "",
-                "note": found.get("note") or "",
+                "prompt": (made or {}).get("prompt") or online.get("prompt") or "",
+                "note": "Fallback look card rendered because online image providers are at limit (queued for Nano Banana upgrade).",
             }
-        elif made and made.get("model") == "flux":
-            made = {**(made or {}), "still": "", "model": ""}
     if not made or not made.get("still"):
         kept_path = str(online.get("media_path") or "")
         kept_model = str(online.get("still_model") or "")
@@ -1528,12 +1613,13 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
         still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
+        is_fallback_card = (made.get("model") or "") == "fallback_card"
         kept = [
             (row.get("online") or {}).get("media_path")
             for row in document.get("beats") or []
             if (row.get("online") or {}).get("media_path")
         ]
-        if _same_graphic(still, kept):
+        if not is_fallback_card and _same_graphic(still, kept):
             still.unlink(missing_ok=True)
             if look_source(look) != "stock":
                 made = generate_paper_cut(
@@ -1546,7 +1632,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 )
             if made and made.get("still"):
                 still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
-        if not still.is_file() or _same_graphic(still, kept):
+        if not still.is_file() or (not is_fallback_card and _same_graphic(still, kept)):
             if still.is_file():
                 still.unlink(missing_ok=True)
             online["media_path"] = ""
@@ -1561,7 +1647,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["move_error"] = "Animation skipped because the duplicate backup still was discarded."
             online["note"] = dup_msg
         else:
-            _clear_rejected_candidate(state, online, settings)
+            if not is_fallback_card:
+                _clear_rejected_candidate(state, online, settings)
             online["media_path"] = str(still)
             online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
             online["move_path"] = move
@@ -1573,7 +1660,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 online["move_error"] = ""
             if not online.get("prompt_edited"):
                 online["prompt"] = made.get("prompt") or ""
-            online["note"] = ""
+            online["note"] = str(made.get("note") or "") if is_fallback_card else ""
     beat["online"] = online
     _remember(state, document)
     return document

@@ -27,74 +27,193 @@ def _under_test() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("LOOK_MODELS_LIVE") != "1"
 
 
+def _agy_nano_banana_still(prompt: str, output_path: Path, references=None, look: str = "") -> tuple:
+    """Invoke Google AI Ultra built-in `image-generator` (Nano Banana) headlessly via `/root/.local/bin/agy`.
+
+    Uses a per-run `agy_nano_banana_error` circuit breaker so transient HTTP 503 capacity errors
+    do not stall every beat in a batch run.
+    """
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("AGY_NANO_BANANA_LIVE") != "1":
+        return None, ""
+    if os.getenv("AGY_NANO_BANANA_ENABLED", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return None, ""
+    from app.services import look_models
+    from app.services.editorial_planner import agy_bin, json_from_model_text
+
+    run = look_models._run_state()
+    if run and run.get("agy_nano_banana_error"):
+        return None, str(run["agy_nano_banana_error"])
+    binary = agy_bin()
+    if not binary:
+        return None, "Antigravity CLI (agy) is not available for Ultra Nano Banana."
+
+    import re
+    import subprocess
+    import tempfile
+
+    clean_prompt = look_models.compact_still_prompt(prompt, look, limit=900) if look else " ".join(str(prompt or "").split())[:900]
+    refs = [str(Path(str(r))) for r in list(references or [])[:2] if r and Path(str(r)).is_file()]
+    ref_clause = f" Match the character, medium, and palette of reference image: {refs[0]}." if refs else ""
+    instruction = (
+        "Use the built-in image-generator subagent (Nano Banana) to generate ONE single 9:16 vertical still image "
+        f"for this brief: {clean_prompt}.{ref_clause} "
+        "Return ONLY strict JSON {\"path\": \"/absolute/path/to/generated/image\", \"error\": \"\"}. "
+        "If image-generator fails or returns 503/unavailable, return {\"path\": \"\", \"error\": \"<reason>\"}."
+    )
+    model = os.getenv("AGY_NANO_BANANA_HOST_MODEL", "gemini-helium-low").strip() or "gemini-helium-low"
+    timeout_sec = max(30, int(os.getenv("AGY_NANO_BANANA_TIMEOUT", "75") or 75))
+    cmd = [
+        binary,
+        "-p", instruction,
+        "--model", model,
+        "--mode", "accept-edits",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format", "json",
+        "--print-timeout", f"{timeout_sec}s",
+    ]
+    env = dict(os.environ)
+    if not env.get("HOME"):
+        env["HOME"] = "/root"
+    env.pop("GEMINI_API_KEY", None)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="agy-nb-") as cwd:
+            completed = subprocess.run(
+                cmd,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec + 15,
+            )
+    except subprocess.TimeoutExpired:
+        msg = "Ultra Nano Banana (agy) timed out."
+        if run is not None:
+            run["agy_nano_banana_error"] = msg
+        return None, msg
+    except Exception as exc:
+        return None, f"Ultra Nano Banana (agy) failed: {exc}"
+
+    raw_out = (completed.stdout or "").strip()
+    raw_err = (completed.stderr or "").strip()
+    text_reply = raw_out
+    try:
+        envelope = json_from_model_text(raw_out)
+        if isinstance(envelope, dict) and "response" in envelope:
+            text_reply = str(envelope.get("response") or "")
+    except Exception:
+        pass
+
+    candidate_path = ""
+    err_detail = ""
+    try:
+        parsed = json_from_model_text(text_reply)
+        if isinstance(parsed, dict):
+            candidate_path = str(parsed.get("path") or "").strip()
+            err_detail = str(parsed.get("error") or "").strip()
+    except Exception:
+        pass
+    if not candidate_path:
+        match = re.search(r"(/[^\s\"'<>]+\.(?:png|jpg|jpeg|webp))", text_reply, re.I)
+        if match:
+            candidate_path = match.group(1)
+
+    if candidate_path and Path(candidate_path).is_file() and Path(candidate_path).stat().st_size > 1000:
+        made = look_models._write_still(Path(output_path), Path(candidate_path).read_bytes())
+        made["model"] = "gemini-nano-banana-3"
+        return made, ""
+
+    combined = f"{err_detail} {text_reply} {raw_err}".lower()
+    if any(tok in combined for tok in ("503", "no capacity", "unavailable", "quota", "429", "rate limit", "authentication required")):
+        msg = "Ultra Nano Banana (gemini-nano-banana-3) is temporarily at capacity (503/limit)."
+        if run is not None:
+            run["agy_nano_banana_error"] = msg
+        return None, msg
+    return None, (err_detail or "Ultra Nano Banana did not return an image.")[:240]
+
+
 def nano_banana_still(prompt: str, output_path: Path, references=None, look: str = "") -> tuple:
-    """Try Google Nano Banana / Gemini image models directly as a fallback when free Flux fails or is rejected."""
-    if _under_test():
+    """Try Google Nano Banana / Gemini image API, then headless Ultra Nano Banana (`agy`), as fallback."""
+    if _under_test() and os.getenv("AGY_NANO_BANANA_LIVE") != "1":
         return None, ""
     from app.services import look_models
 
     run = look_models._run_state()
+    api_note = ""
     if run and run.get("gemini_image_error"):
-        return None, str(run["gemini_image_error"])
-    keys = look_models._google_keys()
-    if not keys:
-        return None, "No Google Gemini key is saved for Nano Banana."
-    try:
-        from google import genai
-        from google.genai import types
-    except Exception:
-        return None, "Google GenAI SDK is not available."
-
-    clean_prompt = look_models.compact_still_prompt(prompt, look, limit=1200) if look else " ".join(str(prompt or "").split())
-    contents = []
-    for ref in list(references or [])[:4]:
-        file = Path(str(ref))
-        if not file.is_file():
-            continue
-        mime = "image/jpeg" if file.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
-        try:
-            contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type=mime))
-        except Exception:
-            continue
-    contents.append(clean_prompt)
-
-    limited = False
-    invalid = False
-    for api_key in keys:
-        client = genai.Client(api_key=api_key)
-        for model in NANO_BANANA_MODELS:
+        api_note = str(run["gemini_image_error"])
+    else:
+        keys = look_models._google_keys()
+        if not keys:
+            api_note = "No Google Gemini key is saved for Nano Banana."
+        else:
             try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        response_modalities=["image"],
-                        image_config=types.ImageConfig(aspect_ratio="9:16"),
-                    ),
-                )
-            except Exception as exc:
-                if look_models._limit(exc):
-                    limited = True
-                    continue
-                if look_models._invalid_key(exc):
-                    invalid = True
-                    break
-                continue
-            for part in getattr(response, "parts", None) or []:
-                inline = getattr(part, "inline_data", None)
-                if not inline or not inline.data:
-                    continue
-                made = look_models._write_still(Path(output_path), inline.data)
-                made["model"] = model
-                return made, ""
-    if limited:
-        msg = "Nano Banana / Gemini image quota is over its limit on the saved key(s)."
-        if run is not None:
-            run["gemini_image_error"] = msg
-        return None, msg
-    if invalid:
-        return None, "The saved Gemini key was rejected by Nano Banana."
-    return None, "Nano Banana did not return a picture."
+                from google import genai
+                from google.genai import types
+            except Exception:
+                genai = None
+                types = None
+                api_note = "Google GenAI SDK is not available."
+            if genai and types:
+                clean_prompt = look_models.compact_still_prompt(prompt, look, limit=1200) if look else " ".join(str(prompt or "").split())
+                contents = []
+                for ref in list(references or [])[:4]:
+                    file = Path(str(ref))
+                    if not file.is_file():
+                        continue
+                    mime = "image/jpeg" if file.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+                    try:
+                        contents.append(types.Part.from_bytes(data=file.read_bytes(), mime_type=mime))
+                    except Exception:
+                        continue
+                contents.append(clean_prompt)
+
+                limited = False
+                invalid = False
+                for api_key in keys:
+                    client = genai.Client(api_key=api_key)
+                    for model in NANO_BANANA_MODELS:
+                        try:
+                            response = client.models.generate_content(
+                                model=model,
+                                contents=contents,
+                                config=types.GenerateContentConfig(
+                                    response_modalities=["image"],
+                                    image_config=types.ImageConfig(aspect_ratio="9:16"),
+                                ),
+                            )
+                        except Exception as exc:
+                            if look_models._limit(exc):
+                                limited = True
+                                continue
+                            if look_models._invalid_key(exc):
+                                invalid = True
+                                break
+                            continue
+                        for part in getattr(response, "parts", None) or []:
+                            inline = getattr(part, "inline_data", None)
+                            if not inline or not inline.data:
+                                continue
+                            made = look_models._write_still(Path(output_path), inline.data)
+                            made["model"] = model
+                            return made, ""
+                if limited:
+                    api_note = "Nano Banana / Gemini image quota is over its limit on the saved key(s)."
+                    if run is not None:
+                        run["gemini_image_error"] = api_note
+                elif invalid:
+                    api_note = "The saved Gemini key was rejected by Nano Banana."
+                else:
+                    api_note = "Nano Banana API did not return a picture."
+
+    # Automatic headless Ultra Nano Banana fallback via `agy` CLI (`image-generator`)
+    agy_made, agy_note = _agy_nano_banana_still(prompt, output_path, references=references, look=look)
+    if agy_made:
+        return agy_made, ""
+    combined_note = " ".join(part for part in (api_note, agy_note) if part).strip()
+    return None, combined_note or "Nano Banana did not return a picture."
 
 
 def _story_reference_image(document: dict, look: str) -> str:
@@ -141,7 +260,8 @@ def pending_nano_banana_scenes(state) -> list[dict]:
             continue
         media_path = str(online.get("media_path") or "")
         move_path = str(online.get("move_path") or "")
-        has_still = bool(media_path and Path(media_path).is_file()) or look == "kinetic"
+        is_fallback_card = str(online.get("still_model") or "") == "fallback_card"
+        has_still = (bool(media_path and Path(media_path).is_file()) and not is_fallback_card) or look == "kinetic"
         has_move = bool(move_path and Path(move_path).is_file())
         if has_still and has_move:
             continue

@@ -10,6 +10,13 @@ description: >-
 
 This skill completes any unfinished or rejected scenes on a project's active story using Antigravity's built-in **`image-generator` (Nano Banana)** + the app's **Remotion** renderer and **face-safe 4-mode overlay** placement.
 
+## Automatic Pipeline Fallback & Last-Resort Matrix
+
+1. **Inside `look_models._still()` (Automatic — Zero Manual Prompting):**
+   `Gemini Image API (429 breaker) -> Cloudflare Flux-2-dev (429 breaker) -> Headless Ultra Nano Banana (_agy_nano_banana_still via agy, 503 breaker, BEFORE free Flux) -> Free Pollinations Flux (strictly gated by 4-Gate Vision QA) -> Last-Resort Override`.
+2. **Last-Resort Override (`STILL_EXHAUSTED_FALLBACK`):**
+   If Gemini, Cloudflare, Ultra Nano Banana (`503`), and Free Flux all fail, `compare_tracks.make_picture()` automatically applies `stock_styled` (for `y2k_scrapbook`, `collage`, `cinematic`) or `look_card` (`render_look_fallback_still()` + Remotion, `still_model="fallback_card"`), while keeping those beats listed in `nano_banana_queue.json` so they can be upgraded to full AI stills anytime capacity returns (via this skill or via the `video-generation-pipeline` MCP tools `get_nano_banana_queue`, `generate_nano_banana_still`, `apply_scene_stills`).
+
 ## When to Run
 - A story run finishes with `needs_attention` or missing scenes because free Flux slowed down, timed out, or got rejected by vision QA.
 - A `backend/projects/<project_id>/nano_banana_queue.json` manifest exists (automatically written at the end of `produce_scenes()`).

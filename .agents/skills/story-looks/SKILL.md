@@ -42,9 +42,21 @@ Behance, Dribbble, and Pinterest are mood only. Current anime frames and film fr
 - A word eases out over 8 frames. A punch or a number eases to 1.12x in 12 frames.
 - The On this line rows create the move. A generic pan is the fallback only when the video model misses, and that fallback still keeps the selected look.
 
-## Shared reject check
+## Shared reject check (4-Gate Universal QA — ALL 13 Looks)
 
-Reject a still or a move when it is a grid, a sprite sheet, a contact sheet, a picture with letters, or the wrong look. A rejected picture stays off the video.
+Every generated still across ALL 13 looks passes a single strict 4-gate Vision QA check (`compare_tracks.picture_reject_reason`) before placement:
+1. **`letters`**: readable text, words, captions, or watermarks.
+2. **`grid`**: multi-panel grid, sprite sheet, contact sheet, or grid of variations instead of one cohesive scene.
+3. **`wrong_look`**: violates the selected look's card (e.g., generic anime/doll headshots on `Y2K scrapbook`, paper-craft photos on `Flat vector`, or plain photos on illustrated looks).
+4. **`wrong_subject`**: misses the scene's requested `subject`, `action`, props, or `spoken` meaning — explicitly rejecting generic disconnected portraits/headshots staring at the camera (a common failure mode of degraded free Flux endpoints).
+
+A rejected picture stays off the video, is shown as a reviewable candidate in Story, and is queued automatically into `nano_banana_queue.json` for Nano Banana (Ultra) rescue.
+
+## Shared visual-lock & action-first framing rules (ALL 13 Looks)
+
+- **Text-free Visual Lock (`build_visual_lock`)**: Character and prop descriptors must be 100% visual and iconic (shapes, silhouettes, colors, textures). NEVER specify written words, signage text, or numbers on welcome mats, signs, books, shirts, or scrolls — otherwise image models render text and trigger QA rejection.
+- **Action-first environmental framing (`direct_scene_prompt`)**: Every scene prompt must frame the concrete action, hands, props, and interaction in a medium or full-body shot — never a static centered portrait headshot staring at the camera.
+- **Prompt look invalidation (`compare_tracks.make_scene`)**: Always track `prompt_look` per scene. Whenever the selected look changes, clear and regenerate stale prompts from the prior look so prompts and Vision QA never mix two different looks.
 
 ## The thirteen looks
 
@@ -185,9 +197,9 @@ Reject a still or a move when it is a grid, a sprite sheet, a contact sheet, a p
 - Turnaround: a glossy photo-cutout or bold zine cutout with a white sticker outline and crisp paper drop shadow. Same cutout face, outfit, sticker border, and tape accents in every scene.
 - Light: bright flat flatbed-scanner / zine photocopy light with crisp layered paper drop shadows and glossy metallic sticker highlights.
 - Camera: 9:16, one cohesive mixed-media composition centered cleanly for short-form framing, never a cluttered pile of unrelated scraps.
-- Motion: choppy 8–10 fps stop-motion cadence (`y2k_zine` in Remotion): `sticker_slap` overshoot entrance, subtle handmade paper boil jitter, animated corner masking/chrome tape strips, and chrome/acid-lime/cyber-pink 4-point sparkles popping at `cueAtPct`.
+- Motion: choppy 8–10 fps stop-motion cadence (`y2k_zine` in Remotion): staggered multi-layer entrance (ripped neon backing scrap → hero white-bordered cutout `sticker_slap` overshoot + handmade paper boil → staggered corner chrome/pink tape strips → beat-cued draw-on cyan marker scribble + chrome/acid-lime/cyber-pink 4-point sparkles).
 - References: Wikimedia Commons and Openverse vintage Y2K paper textures, halftone scans, and cut-paper ephemera with keepable licenses. Behance, Dribbble, and Pinterest are mood only.
-- Reject: plain cartoon, corporate flat vector poster, plain un-cut photo, grid, contact sheet, letters.
+- Reject: generic anime or doll headshot portrait, plain cartoon, corporate flat vector poster, plain un-cut photo, grid, contact sheet, readable text captions.
 
 Each picture is one scene. A grid, a sprite sheet, or a contact sheet of variations is not the look.
 
@@ -199,6 +211,22 @@ Each picture is one scene. A grid, a sprite sheet, or a contact sheet of variati
 - Stock review: `scene_review_brief` asks for the action and the selected look.
 - Training: a promoted look file stores `style` and `brief`. Paper cut also stores the reference pictures.
 - Cursor still: the reply draws the selected look from the prompt. It does not ask for cream paper on every look.
+
+## Complete Fallback & Last-Resort Override Matrix (ALL 13 Looks)
+
+The canonical runtime policy lives in `backend/app/services/fallback_policy.py` and is exposed to any AI agent over MCP (`pipeline://fallbacks`, `get_fallback_policy`).
+
+1. **Creative LLMs (Story / Visual Lock / Prompt Director / Motion Cards):**
+   Ultra Claude 5.5 via headless `agy` (`claude-opus-5-5-medium` → `claude-sonnet-5-5-medium` → `claude-sonnet-5-5-low`) → Ultra Gemini Neon (`gemini-4-neon-medium`) → direct HTTP Gemini API (`gemini-3-flash-preview` / `gemini-2.5-flash`) → Cursor SDK → deterministic local fallback (`local_story_plan` / `compact_still_prompt` / `default_motion`).
+2. **Still Generation (11 Generated Picture Looks):**
+   Gemini Image API (6 models × saved keys, per-run `429` breaker) → Cloudflare Flux-2-dev (per-run `429` breaker) → **Automatic Headless Ultra Nano Banana (`_agy_nano_banana_still` via `agy`, per-run `503` breaker, BEFORE free Flux)** → Free Pollinations `flux` (strictly gated by 4-Gate Vision QA) → 4-Gate QA rescue (1 tightened retry → Nano Banana rescue).
+3. **Stock Documentary (`stock`):** Pexels → Pixabay → Wikimedia Commons → Gemini/Nano Banana.
+4. **Vision QA:** Direct HTTP `gemini-2.5-flash` (1 call checking `letters`, `grid`, `wrong_look`, `wrong_subject`; fail-open on API outage).
+5. **Animation (ALL 13 Looks):** Local Remotion (`ANIMATION_ENGINE=remotion`, \$0, 1080×1920) → Veo (only when `ANIMATION_ENGINE=veo`) → Local FFmpeg `animate_paper_still()` → Static still + CSS ease.
+6. **Universal Last-Resort Override (`STILL_EXHAUSTED_FALLBACK`) when ALL image providers fail:**
+   - **Photo-cutout looks (`y2k_scrapbook`, `collage`, `cinematic`):** default `stock_styled` (Pexels → Pixabay photo wrapped in the look's Remotion animation, falling back to `look_card` if stock returns 0 items).
+   - **All other generated looks:** default `look_card` (`render_look_fallback_still()` 1080×1920 look-matched card animated by Remotion, tagged `still_model="fallback_card"`, and queued in `nano_banana_queue.json` for later AI upgrade).
+   - **Conservative override (`STILL_EXHAUSTED_FALLBACK=speaker_punch`):** stays cleanly on speaker with 12-frame punch-in + kinetic captions.
 
 ## Do not
 

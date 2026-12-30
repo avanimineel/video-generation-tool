@@ -549,31 +549,69 @@ function SceneStill({track}: {track: Track}) {
   const wipeRight = reveal === 'wipe' ? interpolate(local, [0, Math.min(span - 2, Math.max(14, inn * 2))], [100, 0], ease) : 0;
 
   const picture = track.move || track.media;
-  const insetPad = frameStyle === 'y2k_zine' ? 28 : frameStyle === 'comic_ink' ? 22 : frameStyle === 'paper_card' ? 18 : 0;
+  const insetPad = frameStyle === 'y2k_zine' ? 42 : frameStyle === 'comic_ink' ? 22 : frameStyle === 'paper_card' ? 18 : 0;
 
-  const tapeStart = Math.min(span - 2, Math.max(2, Math.round(inn * 0.6)));
-  const tapeScale = isY2k ? interpolate(local, [tapeStart, tapeStart + 4], [1.28, 1], ease) : 1;
-  const tapeOpacity = isY2k ? interpolate(local, [tapeStart, tapeStart + 3], [0, 0.92], ease) : 0;
+  // Multi-layer staggered entrances for Y2K mixed-media scrapbook
+  const backingScale = isY2k ? interpolate(local, [0, 4], [1.14, 1], ease) : 1;
+  const backingOpacity = isY2k ? interpolate(local, [0, 3], [0, 1], ease) : 0;
+  const backingRot = isY2k ? -3.2 + [-0.5, 0.4, -0.3, 0.5][stepIndex % 4] : 0;
+  const cardDelay = isY2k ? 2 : 0;
+  const cardLocal = Math.max(0, local - cardDelay);
+  const cardScale = isY2k
+    ? Math.max(0.92, interpolate(cardLocal, [0, Math.max(2, Math.round(inn * 0.5)), inn], [1.18, 0.97, 1.0], ease) + cuePulse)
+    : scale;
+  const cardRot = isY2k ? interpolate(cardLocal, [0, inn], [-4.5, 0.8], ease) + boilRot * 0.7 : 0;
+  const cardOpacity = isY2k ? interpolate(cardLocal, [0, 3], [0, 1], ease) : opacity;
+
+  const tapeLeftStart = Math.min(span - 2, Math.max(4, Math.round(inn * 0.65)));
+  const tapeRightStart = Math.min(span - 2, tapeLeftStart + 3);
+  const tapeLeftScale = isY2k ? interpolate(local, [tapeLeftStart, tapeLeftStart + 4], [1.32, 1], ease) : 1;
+  const tapeLeftOpacity = isY2k ? interpolate(local, [tapeLeftStart, tapeLeftStart + 3], [0, 0.94], ease) : 0;
+  const tapeRightScale = isY2k ? interpolate(local, [tapeRightStart, tapeRightStart + 4], [1.32, 1], ease) : 1;
+  const tapeRightOpacity = isY2k ? interpolate(local, [tapeRightStart, tapeRightStart + 3], [0, 0.94], ease) : 0;
   const sparkleScale = isY2k
-    ? interpolate(local, [Math.max(0, cueFrame - 2), cueFrame + 2, cueFrame + 6], [0, 1.18, 1], ease)
+    ? interpolate(local, [Math.max(0, cueFrame - 2), cueFrame + 2, cueFrame + 6], [0, 1.24, 1], ease)
     : 0;
-  const sparkleSpin = isY2k ? [-10, 8, -6, 12][stepIndex % 4] : 0;
+  const sparkleSpin = isY2k ? [-12, 10, -8, 14][stepIndex % 4] : 0;
+  const scribbleDraw = isY2k
+    ? interpolate(local, [Math.max(0, cueFrame - 4), Math.min(span - 1, cueFrame + 10)], [320, 0], ease)
+    : 320;
+  const gridShift = isY2k ? [0, 2, -2, 1][stepIndex % 4] : 0;
 
   return (
     <AbsoluteFill
       style={{
         backgroundColor: bg,
         backgroundImage: isY2k
-          ? 'linear-gradient(rgba(20,20,24,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(20,20,24,0.06) 1px, transparent 1px)'
+          ? 'linear-gradient(rgba(20,20,24,0.08) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(20,20,24,0.08) 1.5px, transparent 1.5px)'
           : undefined,
-        backgroundSize: isY2k ? '48px 48px' : undefined,
+        backgroundSize: isY2k ? '44px 44px' : undefined,
+        backgroundPosition: isY2k ? `${gridShift}px ${-gridShift}px` : undefined,
         overflow: 'hidden',
       }}
     >
+      {/* Layer 1 (Y2K only): Ripped neon cyber-pink & acid-lime torn magazine backing scrap */}
+      {isY2k ? (
+        <AbsoluteFill style={{padding: 28, opacity: backingOpacity, pointerEvents: 'none'}}>
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              background: 'linear-gradient(155deg, #FF3EA5 0%, #FF3EA5 48%, #C8FF00 48%, #C8FF00 100%)',
+              border: '3px solid #141418',
+              boxShadow: '12px 14px 0 rgba(20,20,24,0.85)',
+              clipPath: 'polygon(1% 2%, 22% 0%, 49% 2%, 77% 0%, 99% 2%, 98% 28%, 100% 56%, 98% 84%, 99% 99%, 71% 98%, 43% 100%, 16% 98%, 0% 99%, 2% 72%, 0% 42%, 2% 16%)',
+              transform: `rotate(${backingRot.toFixed(2)}deg) scale(${backingScale.toFixed(3)})`,
+            }}
+          />
+        </AbsoluteFill>
+      ) : null}
+
+      {/* Layer 2: Hero Cutout / Scene Frame */}
       <AbsoluteFill
         style={{
           padding: insetPad,
-          opacity,
+          opacity: cardOpacity,
           clipPath: reveal === 'wipe' ? `inset(0 ${wipeRight.toFixed(1)}% 0 0)` : undefined,
         }}
       >
@@ -586,20 +624,21 @@ function SceneStill({track}: {track: Track}) {
             background: bg,
             border:
               frameStyle === 'y2k_zine'
-                ? '12px solid #FFFFFF'
+                ? '14px solid #FFFFFF'
                 : frameStyle === 'comic_ink'
                   ? '12px solid #111111'
                   : frameStyle === 'paper_card'
                     ? '2px solid rgba(30,30,30,0.12)'
                     : undefined,
-            outline: frameStyle === 'y2k_zine' ? '3px solid #141418' : undefined,
-            borderRadius: frameStyle === 'y2k_zine' ? 8 : frameStyle === 'paper_card' ? 14 : 0,
+            outline: frameStyle === 'y2k_zine' ? '3.5px solid #141418' : undefined,
+            borderRadius: frameStyle === 'y2k_zine' ? 6 : frameStyle === 'paper_card' ? 14 : 0,
             boxShadow:
               frameStyle === 'y2k_zine'
-                ? '10px 12px 0 rgba(20,20,24,0.88)'
+                ? '12px 14px 0 rgba(20,20,24,0.92)'
                 : frameStyle === 'paper_card' || frameStyle === 'soft_shadow'
                   ? '0 22px 54px rgba(30,30,30,0.22)'
                   : undefined,
+            transform: isY2k ? `scale(${cardScale.toFixed(4)}) rotate(${cardRot.toFixed(2)}deg)` : undefined,
           }}
         >
           {picture ? (
@@ -620,9 +659,9 @@ function SceneStill({track}: {track: Track}) {
                 position: 'absolute',
                 inset: 0,
                 pointerEvents: 'none',
-                backgroundImage: 'radial-gradient(rgba(20,20,24,0.12) 1.2px, transparent 1.2px)',
-                backgroundSize: '14px 14px',
-                opacity: 0.22,
+                backgroundImage: 'radial-gradient(rgba(20,20,24,0.14) 1.3px, transparent 1.3px)',
+                backgroundSize: '12px 12px',
+                opacity: 0.24,
               }}
             />
           ) : null}
@@ -648,78 +687,107 @@ function SceneStill({track}: {track: Track}) {
           ) : null}
         </div>
 
+        {/* Layer 3 & 4 (Y2K only): Staggered corner tape strips, animated marker scribble, and 4-point chrome/neon sparkles */}
         {isY2k ? (
           <>
-            {/* Top-left translucent masking / cyber-chrome tape strip */}
             <div
               style={{
                 position: 'absolute',
-                top: 10,
-                left: 16,
-                width: 170,
-                height: 46,
-                background: 'linear-gradient(135deg, rgba(217,222,232,0.88), rgba(255,255,255,0.72), rgba(0,212,255,0.32))',
-                border: '2px solid rgba(20,20,24,0.55)',
-                boxShadow: '3px 4px 0 rgba(20,20,24,0.35)',
-                opacity: tapeOpacity,
-                transform: `rotate(-24deg) scale(${tapeScale.toFixed(3)})`,
+                top: 16,
+                left: 14,
+                width: 196,
+                height: 52,
+                background: 'linear-gradient(135deg, rgba(217,222,232,0.92), rgba(255,255,255,0.76), rgba(0,212,255,0.42))',
+                border: '2.5px solid rgba(20,20,24,0.75)',
+                boxShadow: '4px 5px 0 rgba(20,20,24,0.45)',
+                opacity: tapeLeftOpacity,
+                transform: `rotate(-26deg) scale(${tapeLeftScale.toFixed(3)})`,
                 pointerEvents: 'none',
               }}
             />
-            {/* Top-right cyber-pink / cream zine tape strip */}
             <div
               style={{
                 position: 'absolute',
-                top: 14,
-                right: 14,
-                width: 160,
-                height: 44,
-                background: 'linear-gradient(135deg, rgba(255,62,165,0.78), rgba(255,255,255,0.75))',
-                border: '2px solid rgba(20,20,24,0.55)',
-                boxShadow: '3px 4px 0 rgba(20,20,24,0.35)',
-                opacity: tapeOpacity,
-                transform: `rotate(22deg) scale(${tapeScale.toFixed(3)})`,
+                top: 22,
+                right: 12,
+                width: 186,
+                height: 48,
+                background: 'linear-gradient(135deg, rgba(255,62,165,0.84), rgba(255,255,255,0.75))',
+                border: '2.5px solid rgba(20,20,24,0.75)',
+                boxShadow: '4px 5px 0 rgba(20,20,24,0.45)',
+                opacity: tapeRightOpacity,
+                transform: `rotate(24deg) scale(${tapeRightScale.toFixed(3)})`,
                 pointerEvents: 'none',
               }}
             />
-            {/* Animated Y2K 4-point chrome & acid-lime sparkles popping at cueFrame */}
+            {/* Hand-drawn Y2K cyan/pink marker scribble swoop drawing on at cueFrame */}
+            <svg
+              width="320"
+              height="90"
+              viewBox="0 0 320 90"
+              fill="none"
+              style={{
+                position: 'absolute',
+                bottom: 54,
+                right: 36,
+                pointerEvents: 'none',
+                filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.85))',
+              }}
+            >
+              <path
+                d="M12 64 C 78 24, 152 82, 224 34 C 258 14, 286 24, 306 16"
+                stroke="#00D4FF"
+                strokeWidth="12"
+                strokeLinecap="round"
+                strokeDasharray="320"
+                strokeDashoffset={scribbleDraw}
+              />
+              <path
+                d="M12 64 C 78 24, 152 82, 224 34 C 258 14, 286 24, 306 16"
+                stroke="#141418"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeDasharray="320"
+                strokeDashoffset={scribbleDraw}
+              />
+            </svg>
             {sparkleScale > 0.02 ? (
               <>
                 <div
                   style={{
                     position: 'absolute',
-                    top: 84,
-                    right: 48,
+                    top: 96,
+                    right: 46,
                     transform: `scale(${sparkleScale.toFixed(3)}) rotate(${sparkleSpin}deg)`,
-                    filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.85))',
+                    filter: 'drop-shadow(4px 5px 0 rgba(20,20,24,0.9))',
                     pointerEvents: 'none',
                   }}
                 >
-                  <Y2kSparkle size={78} fill="#C8FF00" />
+                  <Y2kSparkle size={92} fill="#C8FF00" />
                 </div>
                 <div
                   style={{
                     position: 'absolute',
-                    bottom: 88,
-                    left: 44,
-                    transform: `scale(${(sparkleScale * 0.88).toFixed(3)}) rotate(${-sparkleSpin}deg)`,
-                    filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.85))',
+                    bottom: 102,
+                    left: 42,
+                    transform: `scale(${(sparkleScale * 0.9).toFixed(3)}) rotate(${-sparkleSpin}deg)`,
+                    filter: 'drop-shadow(4px 5px 0 rgba(20,20,24,0.9))',
                     pointerEvents: 'none',
                   }}
                 >
-                  <Y2kSparkle size={64} fill="#FF3EA5" />
+                  <Y2kSparkle size={74} fill="#FF3EA5" />
                 </div>
                 <div
                   style={{
                     position: 'absolute',
-                    top: 152,
-                    right: 120,
-                    transform: `scale(${(sparkleScale * 0.65).toFixed(3)}) rotate(${sparkleSpin * 1.4}deg)`,
-                    filter: 'drop-shadow(2px 3px 0 rgba(20,20,24,0.75))',
+                    top: 176,
+                    right: 128,
+                    transform: `scale(${(sparkleScale * 0.68).toFixed(3)}) rotate(${sparkleSpin * 1.4}deg)`,
+                    filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.8))',
                     pointerEvents: 'none',
                   }}
                 >
-                  <Y2kSparkle size={42} fill="#00D4FF" />
+                  <Y2kSparkle size={48} fill="#00D4FF" />
                 </div>
               </>
             ) : null}

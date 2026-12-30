@@ -161,3 +161,36 @@ def test_studio_claude_engine_falls_back_to_agy_binary(monkeypatch):
     monkeypatch.setattr(studio_agents.shutil, "which", lambda name: None)
     monkeypatch.setattr(ep, "agy_bin", lambda: "/root/.local/bin/agy")
     assert studio_agents.claude_bin() == "/root/.local/bin/agy"
+
+
+def test_picture_reject_reason_enforces_4_gate_subject_and_action_qa(monkeypatch, tmp_path):
+    from app.services import compare_tracks
+
+    img = tmp_path / "portrait_slop.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    seen = {}
+
+    def fake_gemini(prompt, timeout=25, image_parts=None, max_requests=2):
+        seen["prompt"] = prompt
+        return {
+            "letters": False,
+            "grid": False,
+            "wrong_look": False,
+            "wrong_subject": True,
+            "reason": "Generic anime headshot staring at camera; missing sneakers and entryway action.",
+        }
+
+    monkeypatch.setattr(compare_tracks, "_under_test", lambda: False)
+    monkeypatch.setattr(ep, "gemini_json", fake_gemini)
+    reason = compare_tracks.picture_reject_reason(
+        str(img),
+        "y2k_scrapbook",
+        subject="Host and Guest",
+        action="Guest stepping inside wearing sneakers while Host smiles",
+        spoken="You don't have to take your shoes off in our home.",
+    )
+    assert "wrong_subject" in seen["prompt"]
+    assert "Host and Guest" in seen["prompt"]
+    assert "sneakers" in seen["prompt"]
+    assert "Generic anime headshot" in reason
+
