@@ -74,6 +74,12 @@ RESOURCES: list[dict[str, Any]] = [
         "description": "Workflow for completing unfinished/rejected story scenes with Nano Banana (Ultra) stills and Remotion animations.",
         "mimeType": "text/markdown",
     },
+    {
+        "uri": "pipeline://roadmap/veed-parity",
+        "name": "Future Roadmap: VEED.io Parity PRD, Skills & 9-Agent MCP Plan",
+        "description": "Saved future implementation blueprint (FR-01..FR-12, 10 new skills, 9-agent MCP plan, Phases 1-4).",
+        "mimeType": "text/markdown",
+    },
 ]
 
 TOOLS: list[dict[str, Any]] = [
@@ -288,6 +294,8 @@ def read_resource(uri: str) -> dict[str, Any]:
         return {"uri": uri, "mimeType": "text/markdown", "text": _read_skill_text(".agents/skills/shot-direction/SKILL.md")}
     if uri == "pipeline://skills/nano-banana-finish":
         return {"uri": uri, "mimeType": "text/markdown", "text": _read_skill_text(".agents/skills/nano-banana-finish/SKILL.md")}
+    if uri == "pipeline://roadmap/veed-parity":
+        return {"uri": uri, "mimeType": "text/markdown", "text": _read_skill_text("docs/roadmap/VEED_PARITY_PRD_AND_MCP_PLAN.md")}
     raise KeyError(f"Unknown resource URI: {uri}")
 
 
