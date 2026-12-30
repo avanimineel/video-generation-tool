@@ -32,6 +32,7 @@ def test_mcp_initialize_lists_tools_resources_and_prompts():
         "apply_scene_stills",
         "generate_nano_banana_still",
         "render_fallback_look_card",
+        "stylize_stock_for_look",
     } <= tool_names
 
     res_resp = handle_jsonrpc({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
@@ -189,4 +190,28 @@ def test_mcp_render_fallback_look_card_and_generate_nano_banana_still(monkeypatc
     nb_data = nb_res["result"]["structuredContent"]
     assert nb_data["success"] is True
     assert nb_data["model"] == "gemini-nano-banana-3"
+
+    raw_photo = tmp_path / "pexels_sneakers.jpg"
+    Image.new("RGB", (600, 900), (60, 120, 180)).save(raw_photo)
+    out_styled = tmp_path / "y2k_styled.png"
+    st_res = handle_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": 122,
+        "method": "tools/call",
+        "params": {
+            "name": "stylize_stock_for_look",
+            "arguments": {"photo_path": str(raw_photo), "output_path": str(out_styled), "look_id": "y2k_scrapbook"},
+        },
+    })
+    st_data = st_res["result"]["structuredContent"]
+    assert st_data["mode"] == "stock_styled"
+    assert out_styled.is_file()
+    assert Image.open(out_styled).size == (1080, 1920)
+
+    from app.services.compare_tracks import scene_queries, scene_review_brief
+    qs = scene_queries({"subject": "Takeout Box and Nice Plates", "action": "Takeout Box pours noodles onto a gold-rimmed plate " * 4}, "the nice plates, even if it's just for takeout.")
+    assert qs and all(len(q) <= 85 for q in qs)
+    brief = scene_review_brief({"look": "y2k_scrapbook", "subject": "Nice Plates"}, "the nice plates", photo_only=True)
+    assert "Approve only when the picture is in the selected look" not in brief
+    assert "real photograph" in brief
 

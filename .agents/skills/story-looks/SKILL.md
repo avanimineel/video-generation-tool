@@ -224,7 +224,7 @@ The canonical runtime policy lives in `backend/app/services/fallback_policy.py` 
 4. **Vision QA:** Direct HTTP `gemini-2.5-flash` (1 call checking `letters`, `grid`, `wrong_look`, `wrong_subject`; fail-open on API outage).
 5. **Animation (ALL 13 Looks):** Local Remotion (`ANIMATION_ENGINE=remotion`, \$0, 1080×1920) → Veo (only when `ANIMATION_ENGINE=veo`) → Local FFmpeg `animate_paper_still()` → Static still + CSS ease.
 6. **Universal Last-Resort Override (`STILL_EXHAUSTED_FALLBACK`) when ALL image providers fail:**
-   - **Photo-cutout looks (`y2k_scrapbook`, `collage`, `cinematic`):** default `stock_styled` (Pexels → Pixabay photo wrapped in the look's Remotion animation, falling back to `look_card` if stock returns 0 items).
+   - **Photo-cutout looks (`y2k_scrapbook`, `collage`, `cinematic`):** default `stock_styled` (Pexels → Pixabay photo scored with `photo_only=True` and concise `<= 85`-char queries, composited via `stylize_stock_for_look()` into a 1080×1920 Y2K magazine cutout / Collage cutout / Cinematic grade, then animated by Remotion — falling back to `look_card` only if stock returns 0 items).
    - **All other generated looks:** default `look_card` (`render_look_fallback_still()` 1080×1920 look-matched card animated by Remotion, tagged `still_model="fallback_card"`, and queued in `nano_banana_queue.json` for later AI upgrade).
    - **Conservative override (`STILL_EXHAUSTED_FALLBACK=speaker_punch`):** stays cleanly on speaker with 12-frame punch-in + kinetic captions.
 

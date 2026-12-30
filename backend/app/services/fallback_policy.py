@@ -302,6 +302,11 @@ def _load_font(size: int):
     from PIL import ImageFont
 
     candidates = (
+        "/usr/share/fonts/cantarell/Cantarell-ExtraBold.otf",
+        "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
+        "/usr/share/fonts/adobe-source-code-pro/SourceCodePro-Black.otf",
+        "/usr/share/fonts/adobe-source-code-pro/SourceCodePro-Bold.otf",
+        "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -316,7 +321,7 @@ def _load_font(size: int):
     return ImageFont.load_default()
 
 
-def _wrap_lines(text: str, max_chars: int = 18, max_lines: int = 4) -> list[str]:
+def _wrap_lines(text: str, max_chars: int = 16, max_lines: int = 4) -> list[str]:
     words = " ".join(str(text or "").split()).split()
     if not words:
         return []
@@ -334,6 +339,171 @@ def _wrap_lines(text: str, max_chars: int = 18, max_lines: int = 4) -> list[str]
     if current and len(lines) < max_lines:
         lines.append(current)
     return lines[:max_lines]
+
+
+def _draw_four_point_star(draw, cx: int, cy: int, radius: int, fill, outline=(20, 20, 24, 255), shadow=True):
+    inner = max(4, int(radius * 0.24))
+    pts = [
+        (cx, cy - radius), (cx + inner, cy - inner), (cx + radius, cy), (cx + inner, cy + inner),
+        (cx, cy + radius), (cx - inner, cy + inner), (cx - radius, cy), (cx - inner, cy - inner),
+    ]
+    if shadow:
+        spts = [(x + 6, y + 8) for x, y in pts]
+        draw.polygon(spts, fill=(20, 20, 24, 180))
+    draw.polygon(pts, fill=fill, outline=outline)
+
+
+def _draw_tape_strip(canvas, center: tuple[int, int], angle: float, size: tuple[int, int], fill: tuple[int, int, int, int]):
+    from PIL import Image, ImageDraw
+
+    w, h = size
+    tape = Image.new("RGBA", (w + 16, h + 16), (0, 0, 0, 0))
+    tdraw = ImageDraw.Draw(tape)
+    # Subtle serrated zine tape edges
+    pts = [(8, 8)]
+    for x in range(18, w + 4, 18):
+        pts.append((x, 6 if (x // 18) % 2 == 0 else 10))
+    pts.append((w + 8, 8))
+    pts.append((w + 8, h + 8))
+    for x in range(w, 12, -18):
+        pts.append((x, h + 10 if (x // 18) % 2 == 0 else h + 6))
+    pts.append((8, h + 8))
+    tdraw.polygon(pts, fill=fill, outline=(20, 20, 24, 110))
+    rotated = tape.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    x0 = int(center[0] - rotated.width / 2)
+    y0 = int(center[1] - rotated.height / 2)
+    canvas.alpha_composite(rotated, (x0, y0))
+
+
+def _torn_rect_points(x0: int, y0: int, x1: int, y1: int, jitter: int = 12, step: int = 54) -> list[tuple[int, int]]:
+    pts = []
+    idx = 0
+    for x in range(x0, x1, step):
+        pts.append((x, y0 + (jitter if idx % 2 == 0 else -jitter // 2)))
+        idx += 1
+    for y in range(y0, y1, step):
+        pts.append((x1 + (jitter if idx % 2 == 0 else -jitter // 2), y))
+        idx += 1
+    for x in range(x1, x0, -step):
+        pts.append((x, y1 + (jitter if idx % 2 == 0 else -jitter // 2)))
+        idx += 1
+    for y in range(y1, y0, -step):
+        pts.append((x0 + (jitter if idx % 2 == 0 else -jitter // 2), y))
+        idx += 1
+    return pts
+
+
+def stylize_stock_for_look(
+    photo_path,
+    output_path,
+    look: str = "y2k_scrapbook",
+    *,
+    subject: str = "",
+    words: str = "",
+) -> dict[str, Any]:
+    """Composite a real stock photograph into an authentic look-styled 1080x1920 artwork (Y2K scrapbook cutout, collage, or cinematic)."""
+    from pathlib import Path
+    from PIL import Image, ImageDraw, ImageEnhance, ImageOps
+
+    src = Path(str(photo_path))
+    if not src.is_file():
+        raise FileNotFoundError(f"Stock photo not found: {src}")
+    look_id = str(look or "y2k_scrapbook").strip().lower() or "y2k_scrapbook"
+    width, height = 1080, 1920
+    photo = Image.open(src).convert("RGB")
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    tilt_sign = -1.0 if (sum(src.name.encode("utf-8")) % 2 == 0) else 1.0
+
+    if look_id == "y2k_scrapbook":
+        # Glossy magazine pop on the real photo
+        photo = ImageEnhance.Color(photo).enhance(1.18)
+        photo = ImageEnhance.Contrast(photo).enhance(1.08)
+        canvas = Image.new("RGBA", (width, height), (243, 239, 230, 255))
+        draw = ImageDraw.Draw(canvas)
+
+        # Off-white graph-paper grid + subtle halftone corner dots
+        for x in range(0, width, 44):
+            draw.line([(x, 0), (x, height)], fill=(222, 217, 207, 255), width=2)
+        for y in range(0, height, 44):
+            draw.line([(0, y), (width, y)], fill=(222, 217, 207, 255), width=2)
+        for gx in range(28, width, 26):
+            for gy in range(28, 300, 26):
+                draw.ellipse([gx - 2, gy - 2, gx + 2, gy + 2], fill=(20, 20, 24, 34))
+
+        # Ripped neon cyber-pink & acid-lime magazine backing scraps
+        pink_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        pdraw = ImageDraw.Draw(pink_layer)
+        ppts = _torn_rect_points(88, 285, 996, 1595, jitter=16, step=60)
+        pdraw.polygon([(x + 16, y + 18) for x, y in ppts], fill=(20, 20, 24, 215))
+        pdraw.polygon(ppts, fill=(255, 62, 165, 255), outline=(20, 20, 24, 255))
+        canvas.alpha_composite(pink_layer.rotate(-3.8 * tilt_sign, resample=Image.Resampling.BICUBIC))
+
+        lime_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        ldraw = ImageDraw.Draw(lime_layer)
+        lpts = _torn_rect_points(112, 335, 976, 1545, jitter=14, step=56)
+        ldraw.polygon([(x + 14, y + 16) for x, y in lpts], fill=(20, 20, 24, 195))
+        ldraw.polygon(lpts, fill=(200, 255, 0, 255), outline=(20, 20, 24, 255))
+        canvas.alpha_composite(lime_layer.rotate(2.8 * tilt_sign, resample=Image.Resampling.BICUBIC))
+
+        # Real photo as thick white die-cut sticker card with offset shadow
+        pw, ph = 816, 1140
+        fitted = ImageOps.fit(photo, (pw, ph), method=Image.Resampling.LANCZOS)
+        pad = 24
+        card = Image.new("RGBA", (pw + pad * 2 + 24, ph + pad * 2 + 28), (0, 0, 0, 0))
+        cdraw = ImageDraw.Draw(card)
+        # Hard graphic zine drop shadow
+        cdraw.rounded_rectangle([18, 22, pw + pad * 2 + 18, ph + pad * 2 + 22], radius=16, fill=(20, 20, 24, 230))
+        # Thick white die-cut sticker border
+        cdraw.rounded_rectangle([4, 4, pw + pad * 2 + 4, ph + pad * 2 + 4], radius=16, fill=(255, 255, 255, 255), outline=(20, 20, 24, 255), width=5)
+        card.paste(fitted, (pad + 4, pad + 4))
+        tilted_card = card.rotate(2.2 * tilt_sign, resample=Image.Resampling.BICUBIC, expand=True)
+        cx0 = (width - tilted_card.width) // 2
+        cy0 = (height - tilted_card.height) // 2 - 20
+        canvas.alpha_composite(tilted_card, (cx0, cy0))
+
+        # Translucent chrome/cyan & pink masking tape strips over corners
+        _draw_tape_strip(canvas, (210, 355), -28 * tilt_sign, (230, 62), (217, 222, 232, 205))
+        _draw_tape_strip(canvas, (875, 1485), -24 * tilt_sign, (230, 62), (255, 62, 165, 175))
+        _draw_tape_strip(canvas, (860, 360), 26 * tilt_sign, (190, 54), (0, 212, 255, 165))
+
+        # 4-point chrome / lime / cyber-pink Y2K star stickers + cyan marker accent
+        top_draw = ImageDraw.Draw(canvas)
+        _draw_four_point_star(top_draw, 905, 480, 64, (200, 255, 0, 255))
+        _draw_four_point_star(top_draw, 165, 1440, 56, (255, 62, 165, 255))
+        _draw_four_point_star(top_draw, 835, 565, 34, (0, 212, 255, 255))
+        _draw_four_point_star(top_draw, 195, 520, 38, (217, 222, 232, 255))
+
+        canvas.convert("RGB").save(out, format="PNG")
+    elif look_id == "collage":
+        canvas = Image.new("RGBA", (width, height), (239, 230, 214, 255))
+        fitted = ImageOps.fit(photo, (840, 1180), method=Image.Resampling.LANCZOS)
+        pad = 28
+        card = Image.new("RGBA", (840 + pad * 2 + 20, 1180 + pad * 2 + 20), (0, 0, 0, 0))
+        cdraw = ImageDraw.Draw(card)
+        cdraw.rectangle([16, 18, 840 + pad * 2 + 16, 1180 + pad * 2 + 18], fill=(42, 38, 34, 115))
+        cdraw.rectangle([4, 4, 840 + pad * 2 + 4, 1180 + pad * 2 + 4], fill=(255, 255, 255, 255))
+        card.paste(fitted, (pad + 4, pad + 4))
+        tilted = card.rotate(2.0 * tilt_sign, resample=Image.Resampling.BICUBIC, expand=True)
+        canvas.alpha_composite(tilted, ((width - tilted.width) // 2, (height - tilted.height) // 2))
+        _draw_tape_strip(canvas, (220, 340), -25 * tilt_sign, (220, 58), (232, 215, 168, 210))
+        _draw_tape_strip(canvas, (860, 1540), -22 * tilt_sign, (220, 58), (232, 215, 168, 210))
+        canvas.convert("RGB").save(out, format="PNG")
+    elif look_id == "cinematic":
+        fitted = ImageOps.fit(photo, (width, height), method=Image.Resampling.LANCZOS)
+        fitted = ImageEnhance.Contrast(fitted).enhance(1.12)
+        fitted = ImageEnhance.Color(fitted).enhance(0.95)
+        fitted.save(out, format="PNG")
+    else:
+        ImageOps.fit(photo, (width, height), method=Image.Resampling.LANCZOS).save(out, format="PNG")
+
+    return {
+        "path": str(out),
+        "look": look_id,
+        "mode": "stock_styled",
+        "source_photo": str(src),
+    }
 
 
 def render_look_fallback_still(
@@ -360,63 +530,69 @@ def render_look_fallback_still(
     ink_rgb = (245, 242, 236) if dark_bg else (22, 24, 28)
 
     width, height = 1080, 1920
-    canvas = Image.new("RGB", (width, height), bg_rgb)
+    canvas = Image.new("RGBA", (width, height), (*bg_rgb, 255))
     draw = ImageDraw.Draw(canvas)
 
     if look_id == "y2k_scrapbook":
-        # Graph-paper grid + cyber pink & acid lime torn-paper accents + chrome stars + sticker card
-        for x in range(0, width, 48):
-            draw.line([(x, 0), (x, height)], fill=(224, 219, 210), width=2)
-        for y in range(0, height, 48):
-            draw.line([(0, y), (width, y)], fill=(224, 219, 210), width=2)
-        draw.polygon([(90, 460), (1010, 420), (980, 1460), (70, 1500)], fill=(255, 62, 165), outline=(20, 20, 24))
-        draw.polygon([(120, 500), (970, 540), (940, 1420), (100, 1380)], fill=(200, 255, 0), outline=(20, 20, 24))
-        draw.rectangle([140, 580, 940, 1340], fill=(255, 255, 255), outline=(20, 20, 24), width=10)
-        # 4-point chrome / cyan stars
-        for cx, cy, r, fill in ((210, 520, 46, (0, 212, 255)), (880, 1390, 54, (200, 255, 0)), (870, 510, 34, (255, 62, 165))):
-            pts = [
-                (cx, cy - r), (cx + r // 4, cy - r // 4), (cx + r, cy), (cx + r // 4, cy + r // 4),
-                (cx, cy + r), (cx - r // 4, cy + r // 4), (cx - r, cy), (cx - r // 4, cy - r // 4),
-            ]
-            draw.polygon(pts, fill=fill, outline=(20, 20, 24))
+        for x in range(0, width, 44):
+            draw.line([(x, 0), (x, height)], fill=(222, 217, 207, 255), width=2)
+        for y in range(0, height, 44):
+            draw.line([(0, y), (width, y)], fill=(222, 217, 207, 255), width=2)
+        ppts = _torn_rect_points(84, 410, 996, 1510, jitter=16, step=64)
+        draw.polygon([(x + 14, y + 16) for x, y in ppts], fill=(20, 20, 24, 220))
+        draw.polygon(ppts, fill=(255, 62, 165, 255), outline=(20, 20, 24, 255))
+        lpts = _torn_rect_points(112, 455, 968, 1465, jitter=14, step=60)
+        draw.polygon(lpts, fill=(200, 255, 0, 255), outline=(20, 20, 24, 255))
+        draw.rounded_rectangle([146, 540, 938, 1380], radius=16, fill=(255, 255, 255, 255), outline=(20, 20, 24, 255), width=6)
+        _draw_tape_strip(canvas, (220, 520), -26, (210, 56), (217, 222, 232, 210))
+        _draw_tape_strip(canvas, (860, 1385), -22, (210, 56), (0, 212, 255, 175))
+        draw = ImageDraw.Draw(canvas)
+        _draw_four_point_star(draw, 890, 525, 58, (0, 212, 255, 255))
+        _draw_four_point_star(draw, 185, 1375, 54, (255, 62, 165, 255))
+        _draw_four_point_star(draw, 840, 1280, 36, (200, 255, 0, 255))
         ink_rgb = (20, 20, 24)
     elif look_id in {"paper_cut", "collage"}:
-        draw.rounded_rectangle([96, 480, 984, 1440], radius=36, fill=(224, 215, 200))
-        draw.rounded_rectangle([84, 462, 972, 1422], radius=36, fill=(255, 255, 255), outline=accent_rgb, width=8)
-        draw.rectangle([140, 530, 916, 562], fill=(59, 110, 156))
-        draw.rectangle([140, 1310, 540, 1342], fill=(229, 184, 59))
+        draw.rounded_rectangle([96, 480, 984, 1440], radius=36, fill=(224, 215, 200, 255))
+        draw.rounded_rectangle([84, 462, 972, 1422], radius=36, fill=(255, 255, 255, 255), outline=(*accent_rgb, 255), width=8)
+        draw.rectangle([140, 530, 916, 562], fill=(59, 110, 156, 255))
+        draw.rectangle([140, 1310, 540, 1342], fill=(229, 184, 59, 255))
     elif look_id == "comic":
-        draw.rectangle([60, 420, 1020, 1500], fill=(244, 240, 230), outline=(17, 17, 17), width=16)
-        draw.polygon([(76, 436), (1004, 436), (1004, 620), (76, 700)], fill=(215, 38, 61))
-        draw.polygon([(76, 1320), (1004, 1240), (1004, 1484), (76, 1484)], fill=(29, 78, 137))
+        draw.rectangle([60, 420, 1020, 1500], fill=(244, 240, 230, 255), outline=(17, 17, 17, 255), width=16)
+        draw.polygon([(76, 436), (1004, 436), (1004, 620), (76, 700)], fill=(215, 38, 61, 255))
+        draw.polygon([(76, 1320), (1004, 1240), (1004, 1484), (76, 1484)], fill=(29, 78, 137, 255))
     elif look_id == "whiteboard":
-        draw.rounded_rectangle([90, 500, 990, 1420], radius=24, fill=(255, 255, 255), outline=(43, 108, 176), width=8)
-        draw.line([(160, 1280), (920, 1280)], fill=(197, 48, 48), width=10)
+        draw.rounded_rectangle([90, 500, 990, 1420], radius=24, fill=(255, 255, 255, 255), outline=(43, 108, 176, 255), width=8)
+        draw.line([(160, 1280), (920, 1280)], fill=(197, 48, 48, 255), width=10)
     else:
-        card_fill = (32, 42, 56) if dark_bg else (255, 255, 255)
-        draw.rounded_rectangle([92, 500, 988, 1420], radius=34, fill=card_fill, outline=accent_rgb, width=8)
-        draw.rectangle([160, 590, 340, 612], fill=accent_rgb)
+        card_fill = (32, 42, 56, 255) if dark_bg else (255, 255, 255, 255)
+        draw.rounded_rectangle([92, 500, 988, 1420], radius=34, fill=card_fill, outline=(*accent_rgb, 255), width=8)
+        draw.rectangle([160, 590, 340, 612], fill=(*accent_rgb, 255))
 
-    headline = " ".join(str(words or subject or spoken or look_label(look_id)).split())
-    lines = _wrap_lines(headline, max_chars=16, max_lines=4)
-    title_font = _load_font(74)
+    headline = " ".join(str(words or subject or spoken or look_label(look_id)).split()).upper() if look_id == "y2k_scrapbook" else " ".join(str(words or subject or spoken or look_label(look_id)).split())
+    lines = _wrap_lines(headline, max_chars=14, max_lines=4)
+    title_font = _load_font(84)
     sub_font = _load_font(34)
 
-    y_cursor = 730
-    for line in lines:
+    total_h = len(lines) * 108
+    y_cursor = max(620, 940 - total_h // 2)
+    for idx, line in enumerate(lines):
         bbox = draw.textbbox((0, 0), line, font=title_font)
         tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
-        draw.text(((width - tw) // 2, y_cursor), line, fill=ink_rgb, font=title_font)
-        y_cursor += max(88, th + 24)
+        x_pos = (width - tw) // 2
+        if look_id == "y2k_scrapbook":
+            # Highlighter ransom-strip behind alternating lines
+            pill_bg = (200, 255, 0, 255) if idx % 2 == 0 else (0, 212, 255, 235)
+            draw.rectangle([x_pos - 22, y_cursor - 6, x_pos + tw + 22, y_cursor + 92], fill=pill_bg, outline=(20, 20, 24, 255), width=4)
+        draw.text((x_pos, y_cursor), line, fill=(*ink_rgb, 255), font=title_font)
+        y_cursor += 112
 
     tag = f"{look_label(look_id).upper()} · VISUAL CARD"
     tbbox = draw.textbbox((0, 0), tag, font=sub_font)
-    draw.text(((width - (tbbox[2] - tbbox[0])) // 2, 1210), tag, fill=accent_rgb, font=sub_font)
+    draw.text(((width - (tbbox[2] - tbbox[0])) // 2, 1265), tag, fill=(*accent_rgb, 255), font=sub_font)
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out, format="PNG")
+    canvas.convert("RGB").save(out, format="PNG")
     return {
         "path": str(out),
         "model": "fallback_card",

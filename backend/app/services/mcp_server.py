@@ -250,6 +250,21 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["look_id", "output_path"],
         },
     },
+    {
+        "name": "stylize_stock_for_look",
+        "description": "Composite any real stock photograph into an authentic 1080x1920 look-styled artwork (Y2K scrapbook magazine cutout with graph paper, ripped neon backing, white sticker border, masking tape & 4-point chrome stars; Collage parchment cutout; or Cinematic grade).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "photo_path": {"type": "string", "description": "Absolute path to source photograph."},
+                "output_path": {"type": "string", "description": "Absolute output PNG path."},
+                "look_id": {"type": "string", "default": "y2k_scrapbook"},
+                "subject": {"type": "string", "default": ""},
+                "words": {"type": "string", "default": ""},
+            },
+            "required": ["photo_path", "output_path"],
+        },
+    },
 ]
 
 PROMPTS: list[dict[str, Any]] = [
@@ -491,6 +506,17 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
             subject=str(args.get("subject") or ""),
             words=str(args.get("words") or ""),
             spoken=str(args.get("spoken") or ""),
+        )
+
+    if name == "stylize_stock_for_look":
+        from app.services.fallback_policy import stylize_stock_for_look
+
+        return stylize_stock_for_look(
+            str(args.get("photo_path") or ""),
+            str(args.get("output_path") or ""),
+            look=str(args.get("look_id") or "y2k_scrapbook"),
+            subject=str(args.get("subject") or ""),
+            words=str(args.get("words") or ""),
         )
 
     raise KeyError(f"Unknown tool: {name}")

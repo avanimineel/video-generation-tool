@@ -77,6 +77,7 @@ For **Claude Desktop** or external machines using Streamable HTTP, add:
 - `apply_scene_stills(project_id, stills_by_index, render_remotion=True)` — Attach generated stills, render look-matched Remotion MP4s, and place face-safe overlays.
 - `generate_nano_banana_still(prompt, output_path, look_id, reference_paths=[])` — Live Nano Banana still generator (Gemini API → headless Ultra `agy` `image-generator` with 503 circuit breaker).
 - `render_fallback_look_card(look_id, output_path, subject, words, spoken)` — Deterministic 1080×1920 look-matched fallback card PNG (`STILL_EXHAUSTED_FALLBACK=look_card`) for any of the 13 looks.
+- `stylize_stock_for_look(photo_path, output_path, look_id, subject, words)` — Composite any real stock photo into a 1080×1920 Y2K scrapbook magazine cutout, Collage parchment cutout, or Cinematic still (`STILL_EXHAUSTED_FALLBACK=stock_styled`).
 
 ### Prompts (Reusable Playbooks)
 - `direct_story_scene(look_id, spoken, subject?, action?)`

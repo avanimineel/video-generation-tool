@@ -985,21 +985,42 @@ def scene_queries(online: dict, spoken: str) -> list:
     lowered = spoken.lower()
     if lowered.startswith("number "):
         plain = " ".join(spoken.split()[2:]).lstrip(", ")
+    # Extract clean short photographic keywords (<= 60 chars) so Pexels & Pixabay (< 100 char limit) return crisp matches
+    import re as _re
+    _stop = {
+        "the", "and", "for", "with", "that", "this", "from", "your", "our", "have", "into", "onto",
+        "just", "very", "here", "there", "when", "they", "them", "what", "which", "about", "because",
+        "dont", "don't", "youre", "you're", "thats", "that's", "we're", "host", "guest", "visitor",
+        "character", "paper", "cutout", "sticker", "chrome", "border", "scrapbook", "zine", "rule", "number",
+    }
+    kw_tokens = [
+        w for w in _re.findall(r"[A-Za-z][A-Za-z'-]{2,}", f"{subject} {online.get('words') or ''} {plain}")
+        if w.lower() not in _stop
+    ]
+    short_kw = " ".join(dict.fromkeys(kw_tokens[:5]))[:60].strip()
+
+    def _cap(q: str, limit: int = 85) -> str:
+        q = " ".join(str(q or "").split()).strip()
+        if len(q) <= limit:
+            return q
+        return q[:limit].rsplit(" ", 1)[0].strip()
+
     queries = []
     for item in (
         action_query,
+        short_kw,
         plain,
         spoken,
         " ".join(part for part in (subject, brief) if part) or brief,
         " ".join(part for part in (subject, action) if part),
     ):
-        item = " ".join(item.split())
+        item = _cap(item, 85)
         if item and item not in queries:
             queries.append(item)
     return queries[:5]
 
 
-def scene_review_brief(online: dict, spoken: str) -> str:
+def scene_review_brief(online: dict, spoken: str, *, photo_only: bool = False) -> str:
     """The visible action the picture or clip has to show."""
     online = online or {}
     parts = []
@@ -1017,6 +1038,14 @@ def scene_review_brief(online: dict, spoken: str) -> str:
     action = "; ".join(parts)
     spoken = " ".join(str(spoken or "").split())
     look = str(online.get("look") or "").strip()
+    if photo_only:
+        subject = " ".join(str(online.get("subject") or online.get("words") or "").split())
+        return " ".join(part for part in (
+            f"Subject: {subject}." if subject else "",
+            f"Action: {action}." if action else "",
+            f"Spoken line: {spoken}." if spoken else "",
+            "Approve any crisp, high-quality real photograph that clearly depicts the objects, people, or setting of this line (it will be stylized into a mixed-media cutout afterwards).",
+        ) if part)
     look_line = ""
     if look:
         from app.services.look_models import look_brief
@@ -1500,22 +1529,37 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
 
         last_resort_mode = still_exhausted_fallback(look)
         if last_resort_mode in {"stock_styled", "look_card"} or look_source(look) == "stock":
+            use_photo_stylize = last_resort_mode == "stock_styled" and look_source(look) != "stock"
             found = find_online_scene(
                 project_id,
                 scene_queries(online, beat.get("text") or ""),
                 "image",
-                scene_review_brief(online, beat.get("text") or ""),
+                scene_review_brief(online, beat.get("text") or "", photo_only=use_photo_stylize),
             )
             if found.get("path"):
                 from pathlib import Path
 
                 dest.mkdir(parents=True, exist_ok=True)
                 source = Path(found["path"])
-                still = dest / f"still{source.suffix or '.jpg'}"
-                still.write_bytes(source.read_bytes())
+                if use_photo_stylize:
+                    from app.services.fallback_policy import stylize_stock_for_look
+
+                    styled = stylize_stock_for_look(
+                        source,
+                        dest / "still_styled.png",
+                        look=look,
+                        subject=str(online.get("subject") or ""),
+                        words=str(online.get("words") or ""),
+                    )
+                    still = Path(styled["path"])
+                    model_tag = f"{found.get('model') or 'stock'}_styled"
+                else:
+                    still = dest / f"still{source.suffix or '.jpg'}"
+                    still.write_bytes(source.read_bytes())
+                    model_tag = found.get("model") or "online"
                 made = {
                     "still": str(still),
-                    "model": found.get("model") or "online",
+                    "model": model_tag,
                     "move": "",
                     "move_model": "",
                     "prompt": (made or {}).get("prompt") or "",
