@@ -458,20 +458,44 @@ function Moved({track, children}: {track: Track; children: React.ReactNode}) {
   return <AbsoluteFill style={pose}>{children}</AbsoluteFill>;
 }
 
+function Y2kSparkle({size, fill, stroke = '#141418'}: {size: number; fill: string; stroke?: string}) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
+      <path
+        d="M32 2C34 21 43 30 62 32C43 34 34 43 32 62C30 43 21 34 2 32C21 30 30 21 32 2Z"
+        fill={fill}
+        stroke={stroke}
+        strokeWidth="3.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function SceneStill({track}: {track: Track}) {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const motion = track.motion;
   const span = Math.max(2, track.durationInFrames);
   const look = (track.look || motion?.look || track.effect || 'flat_vector').toLowerCase();
-  const cadence = motion?.cadenceFps || (look === 'paper_cut' || look === 'collage' ? 12 : look === 'comic' || look === 'anime' || look === 'clay' || look === 'cinematic' ? 24 : 30);
+  const isY2k = look === 'y2k_scrapbook' || look === 'y2k_scrapbook_scene' || (motion?.frameStyle || '').toLowerCase() === 'y2k_zine';
+  const cadence = motion?.cadenceFps || (
+    isY2k ? 10 : look === 'paper_cut' || look === 'collage' ? 12 : look === 'comic' || look === 'anime' || look === 'clay' || look === 'cinematic' ? 24 : 30
+  );
   const step = Math.max(1, Math.round(fps / Math.max(6, Math.min(30, cadence))));
   const local = step > 1 ? Math.floor(frame / step) * step : frame;
+  const stepIndex = Math.floor(frame / Math.max(1, step));
 
-  const inn = Math.min(Math.max(4, motion?.inFrames || 10), Math.max(4, Math.floor(span * 0.45)));
-  const reveal = (motion?.reveal || (look === 'whiteboard' ? 'wipe' : look === 'comic' || look === 'anime' ? 'panel' : look === 'watercolor' || look === 'cinematic' || look === 'stock' ? 'fade' : 'pop')).toLowerCase();
-  const frameStyle = (motion?.frameStyle || (look === 'comic' ? 'comic_ink' : look === 'paper_cut' || look === 'collage' ? 'paper_card' : look === 'cinematic' ? 'vignette' : 'clean')).toLowerCase();
-  const bg = motion?.bg || (look === 'whiteboard' ? '#FFFFFF' : look === 'paper_cut' ? '#F5F0E6' : look === 'cinematic' ? '#1C2430' : '#F4F1EA');
+  const inn = Math.min(Math.max(4, motion?.inFrames || (isY2k ? 6 : 10)), Math.max(4, Math.floor(span * 0.45)));
+  const reveal = (motion?.reveal || (
+    isY2k ? 'sticker_slap' : look === 'whiteboard' ? 'wipe' : look === 'comic' || look === 'anime' ? 'panel' : look === 'watercolor' || look === 'cinematic' || look === 'stock' ? 'fade' : 'pop'
+  )).toLowerCase();
+  const frameStyle = (motion?.frameStyle || (
+    isY2k ? 'y2k_zine' : look === 'comic' ? 'comic_ink' : look === 'paper_cut' || look === 'collage' ? 'paper_card' : look === 'cinematic' ? 'vignette' : 'clean'
+  )).toLowerCase();
+  const bg = motion?.bg || (
+    isY2k ? '#F3EFE6' : look === 'whiteboard' ? '#FFFFFF' : look === 'paper_cut' ? '#F5F0E6' : look === 'cinematic' ? '#1C2430' : '#F4F1EA'
+  );
 
   const startScale = motion?.scale?.[0] ?? 1.0;
   const endScale = motion?.scale?.[1] ?? (motion?.during === 'hold' ? startScale : 1.07);
@@ -479,13 +503,17 @@ function SceneStill({track}: {track: Track}) {
   const focusY = Math.max(0.2, Math.min(0.8, motion?.focusY ?? 0.5));
   const panX = motion?.panX ?? 0;
   const panY = motion?.panY ?? (motion?.drift ?? -16);
-  const tiltDeg = motion?.tiltDeg ?? 0;
+  const tiltDeg = motion?.tiltDeg ?? (isY2k ? 2.2 : 0);
   const cuePct = Math.max(0.15, Math.min(0.85, motion?.cueAtPct ?? 0.35));
   const cueFrame = Math.max(inn + 1, Math.min(span - 3, Math.round(span * cuePct)));
 
   const enterProgress = interpolate(local, [0, inn], [0, 1], ease);
   const baseScale = interpolate(local, [0, span - 1], [startScale, endScale], ease);
-  const popOffset = reveal === 'pop' ? interpolate(local, [0, inn], [-0.05, 0], ease) : 0;
+  const popOffset = reveal === 'pop'
+    ? interpolate(local, [0, inn], [-0.05, 0], ease)
+    : reveal === 'sticker_slap'
+      ? interpolate(local, [0, Math.max(2, Math.round(inn * 0.5)), inn], [0.16, -0.02, 0], ease)
+      : 0;
   const cuePulse = interpolate(
     local,
     [Math.max(0, cueFrame - 6), cueFrame, Math.min(span - 1, cueFrame + 10)],
@@ -494,20 +522,54 @@ function SceneStill({track}: {track: Track}) {
   );
   const scale = Math.max(0.92, baseScale + popOffset + cuePulse);
 
-  const riseY = motion?.enter === 'cut' ? 0 : interpolate(local, [0, inn], [motion?.enter === 'rise' ? 28 : 10, 0], ease);
-  const moveX = interpolate(local, [0, span - 1], [0, panX], ease);
-  const moveY = riseY + interpolate(local, [0, span - 1], [0, panY], ease);
-  const rotate = look === 'paper_cut' || look === 'collage'
-    ? Math.sin((local / Math.max(1, fps)) * Math.PI * 1.1) * (tiltDeg || 1.0)
-    : interpolate(local, [0, span - 1], [0, tiltDeg], ease);
-  const opacity = motion?.enter === 'cut' ? 1 : enterProgress;
+  const boilRot = isY2k ? [-1.1, 0.9, -0.6, 1.2][stepIndex % 4] : 0;
+  const boilX = isY2k ? [-3, 2, 3, -2][stepIndex % 4] : 0;
+  const boilY = isY2k ? [2, -3, 1, -2][stepIndex % 4] : 0;
+  const slapTilt = reveal === 'sticker_slap'
+    ? interpolate(local, [0, Math.max(2, Math.round(inn * 0.55)), inn], [-4.5, 1.8, 0], ease)
+    : 0;
+
+  const riseY = motion?.enter === 'cut'
+    ? 0
+    : reveal === 'sticker_slap'
+      ? interpolate(local, [0, inn], [-26, 0], ease)
+      : interpolate(local, [0, inn], [motion?.enter === 'rise' ? 28 : 10, 0], ease);
+  const moveX = interpolate(local, [0, span - 1], [0, panX], ease) + boilX;
+  const moveY = riseY + interpolate(local, [0, span - 1], [0, panY], ease) + boilY;
+  const rotate = isY2k
+    ? slapTilt + boilRot + interpolate(local, [0, span - 1], [-tiltDeg * 0.35, tiltDeg * 0.35], ease)
+    : look === 'paper_cut' || look === 'collage'
+      ? Math.sin((local / Math.max(1, fps)) * Math.PI * 1.1) * (tiltDeg || 1.0)
+      : interpolate(local, [0, span - 1], [0, tiltDeg], ease);
+  const opacity = motion?.enter === 'cut'
+    ? 1
+    : reveal === 'sticker_slap'
+      ? interpolate(local, [0, Math.max(2, Math.min(4, inn))], [0, 1], ease)
+      : enterProgress;
   const wipeRight = reveal === 'wipe' ? interpolate(local, [0, Math.min(span - 2, Math.max(14, inn * 2))], [100, 0], ease) : 0;
 
   const picture = track.move || track.media;
-  const insetPad = frameStyle === 'comic_ink' ? 22 : frameStyle === 'paper_card' ? 18 : 0;
+  const insetPad = frameStyle === 'y2k_zine' ? 28 : frameStyle === 'comic_ink' ? 22 : frameStyle === 'paper_card' ? 18 : 0;
+
+  const tapeStart = Math.min(span - 2, Math.max(2, Math.round(inn * 0.6)));
+  const tapeScale = isY2k ? interpolate(local, [tapeStart, tapeStart + 4], [1.28, 1], ease) : 1;
+  const tapeOpacity = isY2k ? interpolate(local, [tapeStart, tapeStart + 3], [0, 0.92], ease) : 0;
+  const sparkleScale = isY2k
+    ? interpolate(local, [Math.max(0, cueFrame - 2), cueFrame + 2, cueFrame + 6], [0, 1.18, 1], ease)
+    : 0;
+  const sparkleSpin = isY2k ? [-10, 8, -6, 12][stepIndex % 4] : 0;
 
   return (
-    <AbsoluteFill style={{background: bg, overflow: 'hidden'}}>
+    <AbsoluteFill
+      style={{
+        backgroundColor: bg,
+        backgroundImage: isY2k
+          ? 'linear-gradient(rgba(20,20,24,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(20,20,24,0.06) 1px, transparent 1px)'
+          : undefined,
+        backgroundSize: isY2k ? '48px 48px' : undefined,
+        overflow: 'hidden',
+      }}
+    >
       <AbsoluteFill
         style={{
           padding: insetPad,
@@ -522,9 +584,22 @@ function SceneStill({track}: {track: Track}) {
             overflow: 'hidden',
             position: 'relative',
             background: bg,
-            border: frameStyle === 'comic_ink' ? '12px solid #111111' : frameStyle === 'paper_card' ? '2px solid rgba(30,30,30,0.12)' : undefined,
-            borderRadius: frameStyle === 'paper_card' ? 14 : 0,
-            boxShadow: frameStyle === 'paper_card' || frameStyle === 'soft_shadow' ? '0 22px 54px rgba(30,30,30,0.22)' : undefined,
+            border:
+              frameStyle === 'y2k_zine'
+                ? '12px solid #FFFFFF'
+                : frameStyle === 'comic_ink'
+                  ? '12px solid #111111'
+                  : frameStyle === 'paper_card'
+                    ? '2px solid rgba(30,30,30,0.12)'
+                    : undefined,
+            outline: frameStyle === 'y2k_zine' ? '3px solid #141418' : undefined,
+            borderRadius: frameStyle === 'y2k_zine' ? 8 : frameStyle === 'paper_card' ? 14 : 0,
+            boxShadow:
+              frameStyle === 'y2k_zine'
+                ? '10px 12px 0 rgba(20,20,24,0.88)'
+                : frameStyle === 'paper_card' || frameStyle === 'soft_shadow'
+                  ? '0 22px 54px rgba(30,30,30,0.22)'
+                  : undefined,
           }}
         >
           {picture ? (
@@ -536,6 +611,18 @@ function SceneStill({track}: {track: Track}) {
                 objectFit: 'cover',
                 transformOrigin: `${(focusX * 100).toFixed(1)}% ${(focusY * 100).toFixed(1)}%`,
                 transform: `translate(${moveX.toFixed(1)}px, ${moveY.toFixed(1)}px) scale(${scale.toFixed(4)}) rotate(${rotate.toFixed(2)}deg)`,
+              }}
+            />
+          ) : null}
+          {isY2k ? (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                backgroundImage: 'radial-gradient(rgba(20,20,24,0.12) 1.2px, transparent 1.2px)',
+                backgroundSize: '14px 14px',
+                opacity: 0.22,
               }}
             />
           ) : null}
@@ -560,6 +647,84 @@ function SceneStill({track}: {track: Track}) {
             />
           ) : null}
         </div>
+
+        {isY2k ? (
+          <>
+            {/* Top-left translucent masking / cyber-chrome tape strip */}
+            <div
+              style={{
+                position: 'absolute',
+                top: 10,
+                left: 16,
+                width: 170,
+                height: 46,
+                background: 'linear-gradient(135deg, rgba(217,222,232,0.88), rgba(255,255,255,0.72), rgba(0,212,255,0.32))',
+                border: '2px solid rgba(20,20,24,0.55)',
+                boxShadow: '3px 4px 0 rgba(20,20,24,0.35)',
+                opacity: tapeOpacity,
+                transform: `rotate(-24deg) scale(${tapeScale.toFixed(3)})`,
+                pointerEvents: 'none',
+              }}
+            />
+            {/* Top-right cyber-pink / cream zine tape strip */}
+            <div
+              style={{
+                position: 'absolute',
+                top: 14,
+                right: 14,
+                width: 160,
+                height: 44,
+                background: 'linear-gradient(135deg, rgba(255,62,165,0.78), rgba(255,255,255,0.75))',
+                border: '2px solid rgba(20,20,24,0.55)',
+                boxShadow: '3px 4px 0 rgba(20,20,24,0.35)',
+                opacity: tapeOpacity,
+                transform: `rotate(22deg) scale(${tapeScale.toFixed(3)})`,
+                pointerEvents: 'none',
+              }}
+            />
+            {/* Animated Y2K 4-point chrome & acid-lime sparkles popping at cueFrame */}
+            {sparkleScale > 0.02 ? (
+              <>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 84,
+                    right: 48,
+                    transform: `scale(${sparkleScale.toFixed(3)}) rotate(${sparkleSpin}deg)`,
+                    filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.85))',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <Y2kSparkle size={78} fill="#C8FF00" />
+                </div>
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 88,
+                    left: 44,
+                    transform: `scale(${(sparkleScale * 0.88).toFixed(3)}) rotate(${-sparkleSpin}deg)`,
+                    filter: 'drop-shadow(3px 4px 0 rgba(20,20,24,0.85))',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <Y2kSparkle size={64} fill="#FF3EA5" />
+                </div>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 152,
+                    right: 120,
+                    transform: `scale(${(sparkleScale * 0.65).toFixed(3)}) rotate(${sparkleSpin * 1.4}deg)`,
+                    filter: 'drop-shadow(2px 3px 0 rgba(20,20,24,0.75))',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <Y2kSparkle size={42} fill="#00D4FF" />
+                </div>
+              </>
+            ) : null}
+          </>
+        ) : null}
       </AbsoluteFill>
     </AbsoluteFill>
   );

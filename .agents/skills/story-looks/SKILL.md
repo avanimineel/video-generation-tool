@@ -1,7 +1,7 @@
 ---
 name: story-looks
 description: >-
-  Shared details for the twelve story looks. Use before making a still, an
+  Shared details for the thirteen story looks. Use before making a still, an
   animation, a cast picture, a stock review, or a look-training file, and before
   changing Choose look.
 ---
@@ -46,7 +46,7 @@ Behance, Dribbble, and Pinterest are mood only. Current anime frames and film fr
 
 Reject a still or a move when it is a grid, a sprite sheet, a contact sheet, a picture with letters, or the wrong look. A rejected picture stays off the video.
 
-## The twelve looks
+## The thirteen looks
 
 ### Paper cut
 
@@ -177,6 +177,17 @@ Reject a still or a move when it is a grid, a sprite sheet, a contact sheet, a p
 - Motion: keep the same painting. Ease out, then hold.
 - References: Wikimedia and Openverse watercolor scans with a keepable license.
 - Reject: hard vector, photo, paper cutout, grid, letters.
+
+### Y2K scrapbook
+
+- Palette: zine paper `#F3EFE6`, sticker edge `#FFFFFF`, cyber pink `#FF3EA5`, acid lime `#C8FF00`, electric cyan `#00D4FF`, metallic silver `#D9DEE8`, marker ink `#141418`.
+- Draw: one Y2K mixed-media scrapbook collage scene. Cut-out figures with crisp white sticker borders, ripped glossy magazine scraps, masking tape strips, chrome 4-point star stickers, and bold marker doodles on textured zine paper.
+- Turnaround: a glossy photo-cutout or bold zine cutout with a white sticker outline and crisp paper drop shadow. Same cutout face, outfit, sticker border, and tape accents in every scene.
+- Light: bright flat flatbed-scanner / zine photocopy light with crisp layered paper drop shadows and glossy metallic sticker highlights.
+- Camera: 9:16, one cohesive mixed-media composition centered cleanly for short-form framing, never a cluttered pile of unrelated scraps.
+- Motion: choppy 8–10 fps stop-motion cadence (`y2k_zine` in Remotion): `sticker_slap` overshoot entrance, subtle handmade paper boil jitter, animated corner masking/chrome tape strips, and chrome/acid-lime/cyber-pink 4-point sparkles popping at `cueAtPct`.
+- References: Wikimedia Commons and Openverse vintage Y2K paper textures, halftone scans, and cut-paper ephemera with keepable licenses. Behance, Dribbble, and Pinterest are mood only.
+- Reject: plain cartoon, corporate flat vector poster, plain un-cut photo, grid, contact sheet, letters.
 
 Each picture is one scene. A grid, a sprite sheet, or a contact sheet of variations is not the look.
 

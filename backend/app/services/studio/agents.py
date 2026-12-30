@@ -20,7 +20,10 @@ CLAUDE_TIMEOUT = int(os.getenv('STUDIO_CLAUDE_TIMEOUT', '1500'))
 
 def claude_bin():
     found = shutil.which('claude') or str(Path.home() / '.local/bin/claude')
-    return found if Path(found).exists() else None
+    if Path(found).exists():
+        return found
+    from app.services.editorial_planner import agy_bin
+    return agy_bin()
 
 
 def available():
@@ -53,19 +56,28 @@ fix every problem it prints, look at check/sheet.png and improve until it prints
 
 def _claude(folder, prompt):
     binary = claude_bin()
-    if not binary: raise RuntimeError('Claude Code is not installed on this computer (the `claude` command was not found).')
+    if not binary: raise RuntimeError('Neither Claude Code (`claude`) nor Antigravity CLI (`agy`) was found on this computer.')
     env = dict(os.environ)
-    env.pop('ANTHROPIC_API_KEY', None)  # Use the person's Claude Code sign-in, not a paid API key.
-    tools = 'Read,Write,Edit,Bash(python3 check_film),Bash(python3 check_film *)'
-    run = subprocess.run([binary, '-p', prompt, '--allowedTools', tools, '--permission-mode', 'acceptEdits', '--output-format', 'json'],
-                         cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=CLAUDE_TIMEOUT)
+    env.pop('ANTHROPIC_API_KEY', None)  # Use the person's Claude Code or Ultra sign-in, not a paid API key.
+    is_agy = Path(binary).name == 'agy'
+    if is_agy:
+        env.pop('GEMINI_API_KEY', None)
+        if not env.get('HOME'):
+            env['HOME'] = '/root'
+        model = os.getenv('STUDIO_AGY_MODEL', 'claude-sonnet-5-5-high').strip() or 'claude-sonnet-5-5-high'
+        cmd = [binary, '-p', prompt, '--model', model, '--mode', 'accept-edits', '--output-format', 'json', '--print-timeout', f'{CLAUDE_TIMEOUT}s']
+    else:
+        tools = 'Read,Write,Edit,Bash(python3 check_film),Bash(python3 check_film *)'
+        cmd = [binary, '-p', prompt, '--allowedTools', tools, '--permission-mode', 'acceptEdits', '--output-format', 'json']
+    run = subprocess.run(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=CLAUDE_TIMEOUT + 30)
     (Path(folder) / 'agent.log').write_text((run.stdout or '')[-20000:] + '\n' + (run.stderr or '')[-4000:])
     if run.returncode != 0:
         detail = (run.stderr or run.stdout or '').strip()[-400:]
-        raise RuntimeError(f'Claude Code stopped with an error: {detail or run.returncode}')
+        raise RuntimeError(f'Claude engine stopped with an error: {detail or run.returncode}')
     try:
         result = json.loads(run.stdout)
-        if result.get('is_error'): raise RuntimeError(f"Claude Code could not finish: {str(result.get('result'))[:400]}")
+        if result.get('is_error') or (is_agy and str(result.get('status') or '').upper() not in {'', 'SUCCESS'}):
+            raise RuntimeError(f"Claude engine could not finish: {str(result.get('error') or result.get('result'))[:400]}")
     except json.JSONDecodeError:
         pass
 

@@ -1,5 +1,5 @@
 ---
-description: Shared details for the twelve story looks. Load on every session; deepen via skill story-looks.
+description: Shared details for the thirteen story looks. Load on every session; deepen via skill story-looks.
 alwaysApply: true
 ---
 
@@ -9,7 +9,8 @@ Before making a still, an animation, a cast picture, a stock review, or a look-t
 
 ## Invariants
 
-- Choose look is the pipeline input. The twelve looks are paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, and watercolor. The story, mapped cast, and On this line rows stay the same. Only the drawing changes.
+- Choose look is the pipeline input. The thirteen looks are paper cut, flat vector, kinetic captions, whiteboard, stock documentary, 3D clay, anime, comic, collage, infographic, cinematic, watercolor, and Y2K scrapbook. The story, mapped cast, and On this line rows stay the same. Only the drawing changes.
+- `Y2K scrapbook` (`y2k_scrapbook` / `y2k_scrapbook_scene`) uses mixed-media cutouts, white sticker borders, ripped magazine edges, tape, and Y2K chrome/neon doodles, animated in Remotion `y2k_zine` mode at choppy 10 fps stop-motion cadence with `sticker_slap` entrance, subtle paper boil, corner tape strips, and beat-cued 4-point sparkles. Legacy retired `scrapbook` stays retired and separate.
 - `look_brief` is the shared look card: drawing, locked palette, turnaround, light, camera, what to avoid, reject check, motion, and reference sources. The still prompt, the animation prompt, the cast picture, and the stock review all send that card.
 - Each picture is one scene in the selected look. A grid, a sprite sheet, a contact sheet, or a picture with letters is rejected and stays off the video.
 - Motion eases out, then holds. A word takes 8 frames. A punch or a number takes 12 frames. The On this line rows create the move.

@@ -41,6 +41,7 @@ LOOK_OVERLAY_TOKENS: dict[str, dict[str, object]] = {
     "cinematic": {"border": "#C4A574", "radius": 14, "prefer_full": True},
     "watercolor": {"border": "#8C7D6B", "radius": 20, "prefer_full": False},
     "kinetic": {"border": "#F5E642", "radius": 12, "prefer_full": False},
+    "y2k_scrapbook": {"border": "#FF3EA5", "radius": 8, "prefer_full": False},
 }
 
 _DATA_METAPHOR_WORDS = (
@@ -103,6 +104,19 @@ def choose_overlay_layout(
     return "split_50_50"
 
 
+def split_speaker_focus_y(head_band=None) -> float:
+    """Vertical object-position / ImageOps.fit centering (0..1) that keeps the speaker's full head centered in the bottom 50% split."""
+    if not head_band:
+        return 0.35
+    head_top, head_bottom = float(head_band[0]), float(head_band[1])
+    face_center = (head_top + head_bottom) / 2.0
+    # In a 50%-tall cover crop of a 9:16 video, visible source Y is [0.5*p, 0.5*p + 0.5].
+    # Place face_center ~42% down inside the bottom half and keep at least 4% headroom above head_top.
+    centered = (face_center - 0.21) / 0.5
+    headroom_cap = max(0.0, (head_top - 0.04) / 0.5)
+    return round(max(0.0, min(1.0, min(centered, headroom_cap))), 3)
+
+
 def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
     """Compute safe-zone 9:16 box geometry and styling for an industry overlay mode."""
     mode = str(layout or "split_50_50").strip().lower()
@@ -120,6 +134,7 @@ def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
             "radius": 0,
             "border": "",
             "fit": "cover",
+            "speaker_focus_y": split_speaker_focus_y(head_band),
         }
     if mode == "split_50_50":
         return {
@@ -131,19 +146,20 @@ def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
             "radius": 0,
             "border": border,
             "fit": "cover",
+            "speaker_focus_y": split_speaker_focus_y(head_band),
         }
     if mode == "floating_card":
-        # Respect Reels/Shorts/TikTok safe zones (x: 6%-84%, y: 10%-79%) and keep clear of speaker's face.
+        # Respect Reels/Shorts/TikTok safe zones (x: 6%-84%, y: 8%-79%) and strictly clear the speaker's face.
         top = 0.49
         height = 0.30
         if head_band:
             head_top, head_bottom = float(head_band[0]), float(head_band[1])
-            if head_top >= 0.36:
-                top = 0.10
-                height = min(0.31, max(0.24, head_top - 0.12))
+            if head_top >= 0.36 or head_bottom > 0.58:
+                top = 0.08
+                height = min(0.31, max(0.20, head_top - 0.10))
             else:
-                top = min(0.54, max(head_bottom + 0.02, 0.47))
-                height = max(0.24, min(0.32, 0.79 - top))
+                top = min(0.58, max(head_bottom + 0.02, 0.48))
+                height = max(0.20, min(0.31, 0.79 - top))
         return {
             "layout": "floating_card",
             "top": round(top, 3),
@@ -153,6 +169,7 @@ def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
             "radius": radius,
             "border": border,
             "fit": "cover",
+            "speaker_focus_y": split_speaker_focus_y(head_band),
         }
     legacy = paper_overlay_box(head_band)
     return {
@@ -164,6 +181,7 @@ def overlay_layout_box(layout: str, look: str = "", head_band=None) -> dict:
         "radius": 10,
         "border": border,
         "fit": "contain",
+        "speaker_focus_y": split_speaker_focus_y(head_band),
     }
 
 # One reusable move. A punch or a word arrives on an ease-out, then holds.
@@ -322,6 +340,7 @@ OVERLAYS: List[Dict[str, object]] = [
     {"id": "infographic_scene", "label": "Infographic", "detail": "Icons and labeled diagrams drawn from the story line.", "recommended": ("finance", "business", "education", "medical")},
     {"id": "cinematic_scene", "label": "Cinematic", "detail": "Photoreal scenes with film light, drawn from the story line.", "recommended": ("general", "business", "real_estate")},
     {"id": "watercolor_scene", "label": "Watercolor", "detail": "Soft painted scenes drawn from the story line.", "recommended": ("general", "education")},
+    {"id": "y2k_scrapbook_scene", "label": "Y2K scrapbook", "detail": "Y2K mixed-media cutouts, ripped magazine edges, chrome stickers, tape, and marker doodles from the story line.", "recommended": ("general", "education", "fitness", "sports")},
 ]
 
 LOOK_ORDER = (
@@ -384,7 +403,7 @@ def recommended_ids(domain: str | None) -> List[str]:
     return [row["id"] for row in styles_for_domain(domain) if row["recommended"]]
 
 
-# Twelve looks. Each picture look draws the story line, then moves. Kinetic captions keep the spoken words.
+# Thirteen looks. Each picture look draws the story line, then moves. Kinetic captions keep the spoken words.
 LOOKS: List[Dict[str, object]] = [
     {"id": "paper_cut", "label": "Paper cut", "detail": "The story line eases on as paper, then holds. The words stay what was said.", "primary": "paper_purple", "styles": ["paper_purple", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
     {"id": "flat_vector", "label": "Flat vector", "detail": "The story line is drawn as clean cartoon shapes, then moved.", "primary": "flat_cartoon", "styles": ["flat_cartoon", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
@@ -398,6 +417,7 @@ LOOKS: List[Dict[str, object]] = [
     {"id": "infographic", "label": "Infographic", "detail": "The story line is drawn as icons and labeled diagrams, then moved.", "primary": "infographic_scene", "styles": ["infographic_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
     {"id": "cinematic", "label": "Cinematic", "detail": "The story line is drawn as a photoreal scene with film light, then moved.", "primary": "cinematic_scene", "styles": ["cinematic_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
     {"id": "watercolor", "label": "Watercolor", "detail": "The story line is painted as a soft watercolor scene, then moved.", "primary": "watercolor_scene", "styles": ["watercolor_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
+    {"id": "y2k_scrapbook", "label": "Y2K scrapbook", "detail": "The story line is arranged as Y2K mixed-media cutouts, torn zine scraps, tape, and stickers, then animated in choppy stop-motion.", "primary": "y2k_scrapbook_scene", "styles": ["y2k_scrapbook_scene", "sfx"], "club": "picture", "motion": "both", "source": "generate"},
 ]
 
 
@@ -979,6 +999,13 @@ def paint_look_effect(image, effect: str, t: float, parameters=None):
         layer.paste(fitted, (0, 0), fitted)
     elif parameters.get("media_path") and layout == "split_50_50":
         split_h = max(8, int(height * float(parameters.get("overlay_height") or 0.50)))
+        bottom_h = max(8, height - split_h)
+        speaker_focus_y = max(0.0, min(1.0, float(parameters.get("speaker_focus_y") if parameters.get("speaker_focus_y") is not None else 0.35)))
+        # True 50/50 split: reframe the speaker into the bottom half centered on their face so the top half NEVER overlaps their head.
+        speaker_bottom = ImageOps.fit(image.copy().convert("RGBA"), (width, bottom_h), method=Image.Resampling.LANCZOS, centering=(0.5, speaker_focus_y))
+        reframed = Image.new("RGBA", (width, height), (244, 241, 234, 255))
+        reframed.paste(speaker_bottom, (0, split_h))
+        image.paste(reframed.convert(image.mode))
         fitted = ImageOps.fit(plate.copy(), (width, split_h), method=Image.Resampling.LANCZOS, centering=(focus_x, focus_y))
         border = str(parameters.get("overlay_border") or "#1F2933")
         seam_h = max(3, int(height * 0.0025))

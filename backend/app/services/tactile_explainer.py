@@ -525,12 +525,12 @@ def local_story_plan(lines: list) -> dict:
 
 
 def _call_story_llm(prompt: str, *, timeout: int = 90, temperature: float = 0.2):
-    from app.services.editorial_planner import gemini_json
+    from app.services.editorial_planner import ultra_json
 
     try:
-        return gemini_json(prompt, timeout=timeout, temperature=temperature)
+        return ultra_json(prompt, stage="story", timeout=timeout, temperature=temperature)
     except TypeError:
-        return gemini_json(prompt, timeout=timeout)
+        return ultra_json(prompt, stage="story", timeout=timeout)
 
 
 def _unpack_story_reply(data, lines: list) -> dict:

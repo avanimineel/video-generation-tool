@@ -7,7 +7,7 @@ def test_each_look_and_finish_names_its_model_and_clip():
     finishes = [item["id"] for item in FINISHES]
     assert looks == [
         "paper_cut", "flat_vector", "kinetic", "whiteboard", "stock", "clay",
-        "anime", "comic", "collage", "infographic", "cinematic", "watercolor",
+        "anime", "comic", "collage", "infographic", "cinematic", "watercolor", "y2k_scrapbook",
     ]
     for finish in finishes:
         story = assignment("paper_cut", finish, "story")
@@ -516,3 +516,8 @@ def test_compact_still_prompt_strips_rulebook_and_negative_triggers():
     assert "3d shading" not in cleaned.lower()
     # Already concise custom prompts stay intact
     assert compact_still_prompt("Clean 2D flat-vector scene of a golden hourglass banknote.", "flat_vector") == "Clean 2D flat-vector scene of a golden hourglass banknote."
+    # Y2K scrapbook positive-only Style DNA has no negative trigger words
+    y2k_dna = style_dna("y2k_scrapbook")
+    assert "Y2K mixed-media scrapbook" in y2k_dna
+    assert "#FF3EA5" in y2k_dna and "#C8FF00" in y2k_dna
+    assert "no photoreal" not in y2k_dna.lower() and "no 3d" not in y2k_dna.lower()

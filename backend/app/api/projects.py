@@ -497,6 +497,19 @@ async def compare_tracks(project_id: str, req: CompareRequest):
     return {"project": project, "compare": (project.ai_ingestion or {}).get("compare") or {}}
 
 
+@router.get("/{project_id}/nano-banana-queue")
+async def get_nano_banana_queue(project_id: str):
+    """List unfinished or rejected scenes ready for the Nano Banana (Ultra) + Remotion finish step."""
+    from app.services.nano_banana_pipeline import export_nano_banana_queue, pending_nano_banana_scenes
+
+    state = project_manager.get_project(project_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Project not found")
+    export_nano_banana_queue(state)
+    scenes = pending_nano_banana_scenes(state)
+    return {"project_id": project_id, "pending_count": len(scenes), "scenes": scenes}
+
+
 class RemotionRequest(BaseModel):
     action: str = "still"
 

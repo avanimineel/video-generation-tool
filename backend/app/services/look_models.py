@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextvars
+import json
 import os
 import time
 from pathlib import Path
@@ -107,6 +108,11 @@ LOOK_STYLES = {
     "watercolor": (
         "Soft watercolor painting with visible wash and paper grain. "
         "No letters, no numbers, no captions, no watermark."
+    ),
+    "y2k_scrapbook": (
+        "Y2K mixed-media scrapbook collage with cut-out subjects on crisp white sticker borders, "
+        "ripped glossy magazine paper edges, masking tape strips, chrome 4-point star stickers, and bold marker doodles "
+        "on textured off-white zine paper. No letters, no numbers, no captions, no watermark."
     ),
     "kinetic": (
         "The spoken word moves, then holds. A number eases to 1.12x, then holds. "
@@ -273,6 +279,19 @@ LOOK_DETAILS = {
         "motion": "Keep the same watercolor painting. Ease out, then hold.",
         "references": "Wikimedia and Openverse watercolor scans with a keepable license.",
     },
+    "y2k_scrapbook": {
+        "label": "Y2K scrapbook",
+        "source": "generate",
+        "palette": "Zine paper #F3EFE6, sticker edge #FFFFFF, cyber pink #FF3EA5, acid lime #C8FF00, electric cyan #00D4FF, metallic silver #D9DEE8, marker ink #141418.",
+        "draw": "One Y2K mixed-media scrapbook collage scene of the named characters and objects: cut-out figures with crisp white sticker borders, ripped magazine paper scraps, translucent tape strips, chrome 4-point star stickers, and bold marker doodles.",
+        "turnaround": "A person or object is a glossy photo-cutout or zine cutout with a crisp white sticker outline and subtle paper drop shadow. Keep the same cutout face, outfit, sticker border, and tape accents in every scene.",
+        "light": "Bright flat flatbed-scanner zine light with crisp layered paper drop shadows and glossy metallic sticker highlights.",
+        "camera": "9:16. One cohesive mixed-media scrapbook composition centered cleanly for short-form framing, never a cluttered pile of unrelated scraps.",
+        "avoid": "No plain single cartoon, no corporate flat vector, no soft watercolor wash, no sprite sheet, no contact sheet, no grid of variations.",
+        "reject": "Reject a plain cartoon, a corporate flat vector poster, an un-cut plain photo, a grid, a contact sheet, or a picture with letters.",
+        "motion": "Keep the same mixed-media cutouts in choppy 8-10 fps stop-motion cadence: sticker-slap entrance, subtle handmade paper boil, tape strips landing on corners, and chrome/lime Y2K sparkles popping at the beat cue.",
+        "references": "Wikimedia Commons and Openverse vintage Y2K paper textures, halftone scans, and cut-paper ephemera with keepable licenses. Behance, Dribbble, and Pinterest are mood only.",
+    },
 }
 
 
@@ -333,6 +352,13 @@ LOOK_STYLE_DNA = {
     "watercolor": (
         "Soft hand-painted watercolor illustration on warm textured cotton paper (#F6F1E7), translucent washes of "
         "muted blue (#7FA3B5), dusty rose (#C9847A), warm ochre (#C4A15A), and gentle sepia ink (#4A4038), 9:16 vertical."
+    ),
+    "y2k_scrapbook": (
+        "Y2K mixed-media scrapbook zine collage on textured off-white graph-paper ground (#F3EFE6), "
+        "bold cut-out characters and props with crisp white sticker borders (#FFFFFF), ripped glossy magazine edges, "
+        "translucent masking tape strips, holographic chrome 4-point star stickers (#D9DEE8), cyber pink (#FF3EA5), "
+        "acid lime (#C8FF00), and electric cyan (#00D4FF) marker doodle accents, tactile layered paper drop shadows, "
+        "energetic handmade 2000s zine aesthetic, 9:16 vertical."
     ),
     "kinetic": (
         "Bold minimalist kinetic typography motion frame with crisp high-contrast highlight (#F5E642), "
@@ -415,10 +441,18 @@ def build_visual_lock(story: str, beats: list | None = None, cast: list | None =
         '(10 to 18 words each: specific outfit colors from the palette, silhouette, hair/shape, recognizable prop details). '
         'NEVER use negative words (avoid "no", "not", "without", "photoreal", "3D" unless the look is cinematic or clay).'
     )
+    schema = {
+        "type": "object",
+        "properties": {
+            "world": {"type": "string"},
+            "characters": {"type": "object", "additionalProperties": {"type": "string"}},
+        },
+        "required": ["world", "characters"],
+    }
     try:
-        from app.services.editorial_planner import gemini_json
+        from app.services.editorial_planner import ultra_json
 
-        raw = gemini_json(prompt)
+        raw = ultra_json(prompt, stage="director", schema=schema, timeout=60)
     except Exception:
         return lock
     if not isinstance(raw, dict):
@@ -473,15 +507,27 @@ def direct_scene_prompt(subject: str, action: str, context: dict | None = None) 
         "3. Use 100% POSITIVE visual language only. NEVER write negative phrases or forbidden words like 'no text', 'no letters', 'no photoreal', 'no 3D', 'no grid', 'no watermark', 'no speech bubble', 'Before:', 'After:', or 'Reject:'. End with 'Single clean minimalist 9:16 vertical composition, text-free.'\n"
         "4. Return strict JSON: {\"image_prompt\": \"...\"}"
     )
+    schema = {
+        "type": "object",
+        "properties": {"image_prompt": {"type": "string"}},
+        "required": ["image_prompt"],
+    }
     try:
-        from app.services.editorial_planner import gemini_json
+        from app.services.editorial_planner import ultra_json
 
-        raw = gemini_json(prompt)
+        raw = ultra_json(prompt, stage="director", schema=schema, timeout=60)
     except Exception:
         return ""
     if not isinstance(raw, dict):
         return ""
     directed = " ".join(str(raw.get("image_prompt") or raw.get("prompt") or "").split()).strip()
+    if directed.startswith("{") and directed.endswith("}"):
+        try:
+            nested = json.loads(directed)
+            if isinstance(nested, dict):
+                directed = " ".join(str(nested.get("image_prompt") or nested.get("prompt") or "").split()).strip()
+        except Exception:
+            pass
     if len(directed) < 35:
         return ""
     return directed[:800]
@@ -1082,17 +1128,22 @@ def _flux_still(prompt: str, output_path: Path, seed: int = 0) -> tuple:
     if not seed:
         seed = sum(output_path.as_posix().encode()) % 100000 or 1
     url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&nologo=true&seed={int(seed)}"
+    run = _run_state()
+    in_batch = bool(run is not None or _PICTURE_RUN)
+    max_attempts = 2 if in_batch else 4
+    timeout_sec = 30 if in_batch else 45
     response = None
-    for attempt in range(4):
+    for attempt in range(max_attempts):
         try:
-            response = requests.get(url, timeout=45)
+            response = requests.get(url, timeout=timeout_sec)
         except Exception:
-            if attempt < 3:
-                time.sleep(8)
+            if attempt < max_attempts - 1:
+                time.sleep(4 if in_batch else 8)
                 continue
             return None, "The backup picture service took too long."
-        if response.status_code in {402, 403, 429, 503} and attempt < 3:
-            time.sleep(_flux_wait(response) if response.status_code in {402, 403, 429} else 8)
+        if response.status_code in {402, 403, 429, 503} and attempt < max_attempts - 1:
+            wait = _flux_wait(response) if response.status_code in {402, 403, 429} else 6
+            time.sleep(min(wait, 15) if in_batch else wait)
             continue
         break
     if response is None:

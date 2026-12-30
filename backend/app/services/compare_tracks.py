@@ -414,6 +414,12 @@ def _produce_indexes(state, indexes, after=None, should_cancel=None) -> int:
                 after()
             except Exception:
                 pass
+    try:
+        from app.services.nano_banana_pipeline import export_nano_banana_queue
+
+        export_nano_banana_queue(state)
+    except Exception:
+        pass
     return made
 
 
@@ -1412,6 +1418,29 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 rejected_source = str(retried.get("still") or rejected_source)
                 rejected_model = str(retried.get("model") or rejected_model)
     if reject_reason:
+        # Automatic Nano Banana API rescue when free Flux/Cloudflare was rejected by vision QA.
+        if look_source(look) != "stock":
+            from app.services.nano_banana_pipeline import nano_banana_still
+
+            nb_prompt = (made or {}).get("prompt") or online.get("prompt") or ""
+            nb_still, _nb_note = nano_banana_still(nb_prompt, dest / "still_nb.png", picture_context.get("anchors"), look=look)
+            if nb_still and nb_still.get("path"):
+                nb_reject = picture_reject_reason(nb_still["path"], look)
+                if not nb_reject and picture_has_letters(nb_still["path"]):
+                    nb_reject = "visible letters or text"
+                if not nb_reject:
+                    made = {
+                        "still": nb_still["path"],
+                        "model": nb_still.get("model") or "nano-banana-pro-preview",
+                        "move": "",
+                        "move_model": "",
+                        "prompt": nb_prompt,
+                        "note": "",
+                    }
+                    reject_reason = ""
+                    rejected_source = ""
+                    rejected_model = ""
+    if reject_reason:
         made = {
             **(made or {}),
             "still": "",
@@ -1468,6 +1497,12 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 online["rejected_model"] = rejected_by
                 online["rejected_reason"] = rejected_why
         if kept_path and kept_model not in {"", "flux"} and not picture_has_letters(kept_path):
+            reason = (
+                f"Rejected generated picture ({rejected_why})."
+                if rejected_why and online.get("rejected_media_url")
+                else ((made or {}).get("error") or "The new picture did not come back.")
+            )
+            online["still_error"] = reason
             online["note"] = (
                 f"Rejected generated picture ({rejected_why}). Preview shown below if you want to use it; current picture stays."
                 if rejected_why and online.get("rejected_media_url")
@@ -1480,6 +1515,13 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["move_path"] = ""
             online["move_url"] = ""
             online["move_model"] = ""
+            still_err = (
+                f"Rejected generated picture ({rejected_why})."
+                if rejected_why and online.get("rejected_media_url")
+                else ((made or {}).get("error") or "No picture was returned by the image providers.")
+            )
+            online["still_error"] = still_err
+            online["move_error"] = "Animation skipped because the static picture was not created."
             if rejected_why and online.get("rejected_media_url"):
                 online["note"] = f"Rejected generated picture ({rejected_why}). Preview shown below — choose Use this picture to apply it anyway."
             else:
@@ -1511,10 +1553,13 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["media_url"] = ""
             online["move_path"] = ""
             online["move_url"] = ""
-            online["note"] = " ".join(part for part in (
+            dup_msg = " ".join(part for part in (
                 (made or {}).get("note"),
                 "The backup returned the same graphic as another line, so this line stays on the speaker.",
             ) if part)
+            online["still_error"] = dup_msg
+            online["move_error"] = "Animation skipped because the duplicate backup still was discarded."
+            online["note"] = dup_msg
         else:
             _clear_rejected_candidate(state, online, settings)
             online["media_path"] = str(still)
@@ -1523,6 +1568,9 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
             online["move_url"] = move_url
             online["still_model"] = made.get("model") or ""
             online["move_model"] = made.get("move_model") or ""
+            online["still_error"] = ""
+            if move:
+                online["move_error"] = ""
             if not online.get("prompt_edited"):
                 online["prompt"] = made.get("prompt") or ""
             online["note"] = ""
@@ -1569,6 +1617,8 @@ def accept_rejected_picture(state, index: int) -> dict:
     online["move_path"] = ""
     online["move_url"] = ""
     online["move_model"] = ""
+    online["still_error"] = ""
+    online["move_error"] = ""
     online["note"] = "Using the reviewed picture. Drawing the animation next."
     beat["online"] = online
     _remember(state, document)
@@ -1846,6 +1896,7 @@ def make_move(state, index: int) -> dict:
     look = str(online.get("look") or selected_look(state))
     if look != "kinetic" and not online.get("media_path"):
         online["note"] = "The graphic is not ready yet."
+        online["move_error"] = "Static picture is not created yet, so animation could not run."
         beat["online"] = online
         _remember(state, document)
         return document
@@ -1920,12 +1971,14 @@ def make_move(state, index: int) -> dict:
         online["move_path"] = move
         online["move_url"] = move_url
         online["move_model"] = rendered.get("model") or "online"
+        online["move_error"] = ""
         online["note"] = "The move is on this line."
     else:
         online["move_path"] = ""
         online["move_url"] = ""
         online["move_model"] = ""
         detail = rendered.get("error") or "The move did not come back."
+        online["move_error"] = detail
         online["note"] = f"The cloud story is on this line. {detail}"
     beat["online"] = online
     _remember(state, document)
@@ -2159,6 +2212,8 @@ def _place_ready(state, ready: list, document: dict):
                 "overlay_radius": box["radius"],
                 "overlay_border": box["border"],
                 "overlay_fit": box["fit"],
+                "speaker_focus_y": box.get("speaker_focus_y", 0.35),
+                **({"speaker_head_top": round(float(band[0]), 3), "speaker_head_bottom": round(float(band[1]), 3)} if band else {}),
                 "focus_x": round(focus_x, 2),
                 "focus_y": round(focus_y, 2),
             },

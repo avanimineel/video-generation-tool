@@ -25,6 +25,8 @@ interface Reading {
   overlay_layout_resolved?: string;
   still_model?: string;
   move_model?: string;
+  still_error?: string;
+  move_error?: string;
   cloud_story?: string;
   motion_card?: { enter?: string; during?: string; scale?: number[]; model?: string };
   look?: string;
@@ -126,6 +128,7 @@ const LOOK_LABELS: Record<string, string> = {
   infographic: 'Infographic',
   cinematic: 'Cinematic',
   watercolor: 'Watercolor',
+  y2k_scrapbook: 'Y2K scrapbook',
 };
 
 function lookName(version: StoryVersion | undefined, project: ProjectState, activeId: string) {
@@ -146,6 +149,7 @@ function lookName(version: StoryVersion | undefined, project: ProjectState, acti
     infographic_scene: 'infographic',
     cinematic_scene: 'cinematic',
     watercolor_scene: 'watercolor',
+    y2k_scrapbook_scene: 'y2k_scrapbook',
   };
   for (const style of styles) {
     const id = primary[style];
@@ -1134,6 +1138,45 @@ export function CompareTracks({
                       </div>
                     </div>
                   )}
+                  {!drawingPicture && !drawingMove && (() => {
+                    const isKinetic = online.look === 'kinetic';
+                    const hasStill = Boolean(online.media_url) || isKinetic;
+                    const hasMove = Boolean(online.move_url);
+                    if (hasStill && hasMove) return null;
+                    const hasBrief = Boolean((online.rows && online.rows.length) || online.subject || online.action || online.words);
+                    const isSpeakerOnly = !online.show && !hasStill && !hasMove;
+                    const stillReason = hasStill
+                      ? ''
+                      : isSpeakerOnly
+                      ? `Stayed on the speaker (${online.reason && online.reason !== 'On the speaker.' ? online.reason : 'conversational or continuation line — click Edit to add a scene'}).`
+                      : online.still_error
+                      || (online.rejected_reason ? `Rejected by quality check: ${online.rejected_reason}` : '')
+                      || (online.note && online.note !== 'The move is on this line.' ? online.note : '')
+                      || (making > 0 ? 'Queued — still generating this scene…' : !hasBrief ? 'No characters or action set yet — click Edit to fill "On this line".' : 'Not generated yet — click "Make the picture and the animation" or "Retry failed scenes".');
+                    const moveReason = hasMove
+                      ? ''
+                      : isSpeakerOnly
+                      ? 'No scene assigned on this line.'
+                      : online.move_error
+                      || (!hasStill ? 'Waiting for the static picture first (Remotion animates the still once created).' : (making > 0 ? 'Queued — waiting for Remotion animation render…' : (online.note && online.note !== 'The move is on this line.' ? online.note : 'Animation not rendered yet — click "Make the picture and the animation" to render with Remotion.')));
+                    const isProblem = !isSpeakerOnly && making === 0;
+                    return (
+                      <div className={`rounded-md border px-2.5 py-2 space-y-1 text-[11px] ${isProblem ? 'border-amber-200 bg-amber-50/70 text-amber-950' : 'border-neutral-200 bg-neutral-50 text-neutral-600'}`}>
+                        {!hasStill && (
+                          <p>
+                            <span className="font-semibold">Static not created: </span>
+                            {stillReason}
+                          </p>
+                        )}
+                        {!hasMove && (
+                          <p>
+                            <span className="font-semibold">Animation not created: </span>
+                            {moveReason}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

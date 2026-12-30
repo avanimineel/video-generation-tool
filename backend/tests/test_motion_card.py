@@ -133,3 +133,18 @@ def test_gemini_motion_writes_look_aware_remotion_card_when_live(monkeypatch):
     assert paper_card["frameStyle"] == "paper_card"
     wb_card = card_module.default_motion(90, look="whiteboard")
     assert wb_card["reveal"] == "wipe"
+    y2k_card = card_module.default_motion(90, look="y2k_scrapbook")
+    assert y2k_card["cadenceFps"] == 10
+    assert y2k_card["reveal"] == "sticker_slap"
+    assert y2k_card["frameStyle"] == "y2k_zine"
+    assert y2k_card["bg"] == "#F3EFE6"
+    assert card_module.look_motion_preset("y2k_scrapbook_scene")["frameStyle"] == "y2k_zine"
+    cleaned_y2k = clean_motion(
+        {"enter": "rise", "during": "push", "inFrames": 6, "outFrames": 4, "scale": [1.0, 1.08], "drift": -12, "cadenceFps": 10, "reveal": "sticker_slap"},
+        60,
+        "gemini-2.5-flash",
+        look="y2k_scrapbook",
+    )
+    assert cleaned_y2k["cadenceFps"] == 10
+    assert cleaned_y2k["reveal"] == "sticker_slap"
+    assert cleaned_y2k["frameStyle"] == "y2k_zine"

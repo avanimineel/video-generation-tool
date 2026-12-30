@@ -267,6 +267,193 @@ def cursor_json(prompt, schema=None, timeout=120, image_parts=None, model=None):
     return json_from_model_text(getattr(result, 'result', ''))
 
 
+AGY_STAGE_MODELS = {
+    'story': 'claude-opus-5-5-medium',
+    'director': 'claude-sonnet-5-5-medium',
+    'motion': 'claude-sonnet-5-5-low',
+    'translation': 'claude-sonnet-5-5-low',
+}
+AGY_FALLBACK_MODEL = 'gemini-4-neon-medium'
+_AGY_COOLDOWN_LOCK = threading.Lock()
+_AGY_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def reset_agy_circuit_breaker() -> None:
+    """Clear per-family Antigravity CLI cooldown state (used by tests or fresh manual retries)."""
+    with _AGY_COOLDOWN_LOCK:
+        _AGY_COOLDOWN_UNTIL.clear()
+
+
+def _agy_family(model: str) -> str:
+    low = str(model or '').strip().lower()
+    if 'claude' in low:
+        return 'claude'
+    return 'gemini'
+
+
+def _agy_in_cooldown(model: str) -> bool:
+    family = _agy_family(model)
+    with _AGY_COOLDOWN_LOCK:
+        return time.monotonic() < _AGY_COOLDOWN_UNTIL.get(family, 0.0)
+
+
+def _trip_agy_cooldown(model: str, seconds: float = 180.0) -> None:
+    family = _agy_family(model)
+    with _AGY_COOLDOWN_LOCK:
+        _AGY_COOLDOWN_UNTIL[family] = max(_AGY_COOLDOWN_UNTIL.get(family, 0.0), time.monotonic() + float(seconds))
+
+
+def agy_bin() -> str | None:
+    """Locate the Antigravity CLI (`agy`) binary, including systemd services whose PATH omits ~/.local/bin."""
+    import shutil
+
+    if os.getenv('AGY_ENABLED', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return None
+    candidates = [
+        os.getenv('AGY_BIN', '').strip(),
+        shutil.which('agy') or '',
+        str(Path.home() / '.local' / 'bin' / 'agy'),
+        '/root/.local/bin/agy',
+    ]
+    for path in candidates:
+        if path and Path(path).is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def agy_stage_model(stage: str = 'director') -> str:
+    key = str(stage or 'director').strip().lower()
+    env_map = {
+        'story': 'AGY_STORY_MODEL',
+        'director': 'AGY_DIRECTOR_MODEL',
+        'motion': 'AGY_MOTION_MODEL',
+        'translation': 'AGY_TRANSLATION_MODEL',
+    }
+    env_name = env_map.get(key)
+    if env_name and os.getenv(env_name, '').strip():
+        return os.getenv(env_name, '').strip()
+    return AGY_STAGE_MODELS.get(key, AGY_STAGE_MODELS['director'])
+
+
+def _run_agy_cli(binary: str, prompt: str, model: str, schema=None, timeout: int = 90) -> dict:
+    import subprocess
+
+    timeout_sec = max(15, int(timeout or 90))
+    cmd = [
+        binary,
+        '-p', prompt,
+        '--model', model,
+        '--output-format', 'json',
+        '--disable-slash-commands',
+        '--print-timeout', f'{timeout_sec}s',
+    ]
+    if schema:
+        cmd.extend(['--json-schema', json.dumps(schema)])
+    env = dict(os.environ)
+    if not env.get('HOME'):
+        env['HOME'] = '/root'
+    # Never let a personal GEMINI_API_KEY override Ultra third-party Claude routing inside agy.
+    env.pop('GEMINI_API_KEY', None)
+    with tempfile.TemporaryDirectory(prefix='agy-json-') as cwd:
+        completed = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec + 15,
+        )
+    stdout = (completed.stdout or '').strip()
+    stderr = (completed.stderr or '').strip()
+    if completed.returncode != 0:
+        detail = safe_error(stderr or stdout or f'exit {completed.returncode}')
+        raise RuntimeError(f'agy ({model}) failed: {detail}')
+    envelope = json_from_model_text(stdout)
+    status = str(envelope.get('status') or '').upper()
+    if status and status != 'SUCCESS':
+        detail = safe_error(envelope.get('error') or envelope.get('response') or status)
+        raise RuntimeError(f'agy ({model}) status {status}: {detail}')
+    structured = envelope.get('structured_output')
+    if isinstance(structured, dict):
+        return structured
+    return json_from_model_text(str(envelope.get('response') or ''))
+
+
+def _is_agy_quota_or_auth_error(detail: str) -> bool:
+    low = str(detail or '').lower()
+    return any(
+        token in low
+        for token in (
+            'quota', 'rate limit', 'limit reached', 'resource_exhausted', '429',
+            'authentication required', 'not authenticated', 'unauthorized', '401', '403',
+            'model not available', 'unavailable', 'exhausted',
+        )
+    )
+
+
+def agy_json(prompt, schema=None, timeout=90, model=None, fallback_model=None):
+    """Run one headless Antigravity CLI prompt under the signed-in Ultra account (Claude -> Ultra Gemini fallback)."""
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('AGY_JSON_LIVE') != '1':
+        raise RuntimeError('agy_json disabled during unit tests.')
+    binary = agy_bin()
+    if not binary:
+        raise RuntimeError('Antigravity CLI (agy) is not installed.')
+    primary = (model or agy_stage_model('director')).strip()
+    backup = (fallback_model if fallback_model is not None else os.getenv('AGY_FALLBACK_MODEL', AGY_FALLBACK_MODEL)).strip()
+    candidates = [m for m in dict.fromkeys([primary, backup]) if m]
+    errors = []
+    for candidate in candidates:
+        if _agy_in_cooldown(candidate):
+            errors.append(f'{candidate}: skipped (cooldown)')
+            continue
+        try:
+            return _run_agy_cli(binary, prompt, candidate, schema=schema, timeout=timeout)
+        except Exception as exc:
+            msg = safe_error(exc)
+            errors.append(msg)
+            if _is_agy_quota_or_auth_error(msg):
+                _trip_agy_cooldown(candidate, 180.0)
+    raise RuntimeError(' | '.join(errors) or 'Antigravity CLI failed.')
+
+
+def ultra_json_with_meta(prompt, *, stage='director', schema=None, timeout=90, temperature=0.2, model=None):
+    """Route creative JSON tasks to Google AI Ultra Claude via `agy`, falling back seamlessly to `gemini_json`."""
+    routing_on = os.getenv('ULTRA_CLAUDE_ROUTING', '1').strip().lower() not in {'0', 'false', 'off', 'no'}
+    under_test = bool(os.getenv('PYTEST_CURRENT_TEST')) and os.getenv('AGY_JSON_LIVE') != '1'
+    if routing_on and not under_test and agy_bin():
+        primary = (model or agy_stage_model(stage)).strip()
+        backup = os.getenv('AGY_FALLBACK_MODEL', AGY_FALLBACK_MODEL).strip()
+        for candidate in [m for m in dict.fromkeys([primary, backup]) if m]:
+            if _agy_in_cooldown(candidate):
+                continue
+            try:
+                data = _run_agy_cli(agy_bin(), prompt, candidate, schema=schema, timeout=timeout)
+                if isinstance(data, dict):
+                    return data, candidate
+            except Exception as exc:
+                if _is_agy_quota_or_auth_error(str(exc)):
+                    _trip_agy_cooldown(candidate, 180.0)
+    try:
+        data = gemini_json(prompt, schema=schema, timeout=timeout, temperature=temperature)
+    except TypeError:
+        data = gemini_json(prompt, schema=schema, timeout=timeout)
+    return data, 'gemini-2.5-flash'
+
+
+def ultra_json(prompt, *, stage='director', schema=None, timeout=90, temperature=0.2, model=None):
+    """Convenience wrapper returning only the parsed JSON dict from `ultra_json_with_meta`."""
+    data, _ = ultra_json_with_meta(
+        prompt,
+        stage=stage,
+        schema=schema,
+        timeout=timeout,
+        temperature=temperature,
+        model=model,
+    )
+    return data
+
+
 def gemini_json(prompt, schema=None, timeout=75, image_parts=None, max_requests=None, temperature=0.2):
     from app.core.config import provider_keys
 

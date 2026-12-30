@@ -12,7 +12,7 @@ from typing import Any
 MOTION_MODEL = "claude-sonnet-5-5"
 ENTERS = ("rise", "settle", "cut")
 DURINGS = ("push", "drift", "hold")
-REVEALS = ("none", "wipe", "fade", "pop", "panel")
+REVEALS = ("none", "wipe", "fade", "pop", "panel", "sticker_slap")
 EASE = "ease_out"
 
 LOOK_MOTION_PRESETS: dict[str, dict[str, Any]] = {
@@ -27,6 +27,7 @@ LOOK_MOTION_PRESETS: dict[str, dict[str, Any]] = {
     "infographic": {"cadenceFps": 30, "reveal": "pop", "frameStyle": "clean", "bg": "#F4F7FB", "tiltDeg": 0.0},
     "cinematic": {"cadenceFps": 24, "reveal": "fade", "frameStyle": "vignette", "bg": "#1C2430", "tiltDeg": 0.0},
     "watercolor": {"cadenceFps": 30, "reveal": "fade", "frameStyle": "soft_wash", "bg": "#F6F1E7", "tiltDeg": 0.5},
+    "y2k_scrapbook": {"cadenceFps": 10, "reveal": "sticker_slap", "frameStyle": "y2k_zine", "bg": "#F3EFE6", "tiltDeg": 2.2},
     "kinetic": {"cadenceFps": 30, "reveal": "none", "frameStyle": "clean", "bg": "#111111", "tiltDeg": 0.0},
 }
 
@@ -39,8 +40,12 @@ def look_motion_preset(look: str = "") -> dict[str, Any]:
         key = "flat_vector"
     elif key in {"stock_scene"}:
         key = "stock"
+    elif key in {"y2k_scrapbook_scene", "y2k"}:
+        key = "y2k_scrapbook"
     elif key in {"kinetic_typography", "kinetic_captions"}:
         key = "kinetic"
+    elif key.endswith("_scene"):
+        key = key[:-6]
     return dict(LOOK_MOTION_PRESETS.get(key) or LOOK_MOTION_PRESETS["flat_vector"])
 
 
@@ -171,8 +176,8 @@ def clean_motion(raw: Any, duration_frames: int, model: str, look: str = "") -> 
     reveal = str(raw.get("reveal") or preset["reveal"]).strip().lower()
     if reveal not in REVEALS:
         reveal = preset["reveal"]
-    cadence = int(_clamp(raw.get("cadenceFps"), 10, 30, preset["cadenceFps"]))
-    if cadence not in {12, 24, 30}:
+    cadence = int(_clamp(raw.get("cadenceFps"), 8, 30, preset["cadenceFps"]))
+    if cadence not in {8, 10, 12, 24, 30}:
         cadence = preset["cadenceFps"]
     return {
         "enter": enter,
@@ -232,12 +237,51 @@ def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: 
         "panX: integer -48 to 48 (horizontal camera glide in px; 0 if centered)\n"
         "panY: integer -40 to 40 (vertical camera glide in px)\n"
         "tiltDeg: -2.0 to 2.0 (gentle rotation degrees; 0 for flat_vector/whiteboard)\n"
-        "reveal: none, wipe, fade, pop, or panel\n"
+        "reveal: none, wipe, fade, pop, panel, or sticker_slap\n"
         "cueAtPct: 0.2 to 0.8 (moment in the line where emphasis peaks)\n"
         "ease: ease_out\n"
-        "Examples: walking across is rise + drift with panX 36; holding an object in hands is rise + push focused on focusY 0.58; whiteboard drawing uses reveal wipe.\n"
+        "Examples: walking across is rise + drift with panX 36; holding an object in hands is rise + push focused on focusY 0.58; whiteboard drawing uses reveal wipe; y2k_scrapbook uses reveal sticker_slap with tiltDeg 2.0.\n"
         "Keep the spoken words. Do not add a sentence."
     )
+
+
+_MOTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "enter": {"type": "string"},
+        "during": {"type": "string"},
+        "exit": {"type": "string"},
+        "inFrames": {"type": "integer"},
+        "outFrames": {"type": "integer"},
+        "scale": {"type": "array", "items": {"type": "number"}},
+        "drift": {"type": "integer"},
+        "focusX": {"type": "number"},
+        "focusY": {"type": "number"},
+        "panX": {"type": "integer"},
+        "panY": {"type": "integer"},
+        "tiltDeg": {"type": "number"},
+        "reveal": {"type": "string"},
+        "cueAtPct": {"type": "number"},
+        "ease": {"type": "string"},
+    },
+    "required": ["enter", "during", "inFrames", "outFrames", "scale", "drift"],
+}
+
+
+def _ultra_motion(prompt: str, duration_frames: int, look: str = "") -> dict[str, Any] | None:
+    """Use Ultra Claude Sonnet 5.5 (via agy) with automatic Gemini fallback to write a look-aware Remotion motion card."""
+    try:
+        from app.services.editorial_planner import agy_bin, agy_json, agy_stage_model
+
+        if not agy_bin():
+            return None
+        model = agy_stage_model("motion")
+        parsed = agy_json(prompt, schema=_MOTION_SCHEMA, timeout=45, model=model)
+    except Exception:
+        return None
+    if isinstance(parsed, str):
+        parsed = _json_object(parsed)
+    return clean_motion(parsed, duration_frames, model, look=look)
 
 
 def _gemini_motion(prompt: str, duration_frames: int, look: str = "") -> dict[str, Any] | None:
@@ -282,13 +326,16 @@ def write_motion(
     duration_frames: int = 30,
     story: str = "",
 ) -> dict[str, Any]:
-    """Write a look-aware Remotion motion card. Uses Gemini in live runs; falls back cleanly to look defaults."""
+    """Write a look-aware Remotion motion card. Uses Ultra Claude Sonnet 5.5 -> Gemini -> look defaults."""
     frames = max(int(duration_frames or 30), 8)
     if _under_test():
         return default_motion(frames, look=look)
     prompt = _prompt(spoken, action, subject, look, frames, story)
-    prefer_gemini = (not os.getenv("PYTEST_CURRENT_TEST")) or os.getenv("MOTION_CARD_LIVE") == "1"
-    if prefer_gemini:
+    prefer_live = (not os.getenv("PYTEST_CURRENT_TEST")) or os.getenv("MOTION_CARD_LIVE") == "1"
+    if prefer_live:
+        card = _ultra_motion(prompt, frames, look=look)
+        if card:
+            return card
         card = _gemini_motion(prompt, frames, look=look)
         if card:
             return card
