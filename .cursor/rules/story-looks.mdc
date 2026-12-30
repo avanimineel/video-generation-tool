@@ -5,7 +5,10 @@ alwaysApply: true
 
 # Story looks (always on)
 
-Before making a still, an animation, a cast picture, a stock review, or a look-training file, read `.agents/skills/story-looks/SKILL.md`.
+Before making a still, an animation, a cast picture, a stock review, or a look-training file, read `.agents/skills/story-looks/SKILL.md` AND load the **single matching 1-Pager Look Bible** at `.agents/skills/story-looks/references/<look_id>.md` (or MCP resource `pipeline://looks/<look_id>/one-pager`) for the active look.
+
+## Quick Decision Index (Progressive Disclosure — Load 1-Pager On Demand)
+- `paper_cut` (12fps `paper_card`, warm stories) · `flat_vector` (30fps `clean`, frameworks/books) · `kinetic` (30fps 8f/12f local typography) · `whiteboard` (30fps `wipe`, step-by-step teaching) · `stock` (30fps `fade`, Pexels→Pixabay→Wikimedia proof) · `clay` (24fps `soft_shadow`, playful habits) · `anime` (24fps `panel`, dramatic growth) · `comic` (24fps `comic_ink`, punchy hooks/comedy) · `collage` (12fps `paper_card`, `stock_styled` Vox essays) · `infographic` (30fps `clean`, data/charts) · `cinematic` (24fps `vignette`, `stock_styled` 35mm film) · `watercolor` (30fps `soft_wash`, gentle/poetic) · `y2k_scrapbook` (10fps 4-layer `y2k_zine`, `stock_styled` viral lifestyle cutouts).
 
 ## Invariants
 

@@ -64,10 +64,12 @@ For **Claude Desktop** or external machines using Streamable HTTP, add:
 | `pipeline://skills/story-looks` | `.agents/skills/story-looks/SKILL.md` |
 | `pipeline://skills/shot-direction` | `.agents/skills/shot-direction/SKILL.md` |
 | `pipeline://skills/nano-banana-finish` | `.agents/skills/nano-banana-finish/SKILL.md` |
+| `pipeline://roadmap/veed-parity` | Saved VEED.io Parity PRD, Skills & 9-Agent MCP Roadmap |
+| `pipeline://looks/<look_id>/one-pager` *(×13)* | On-demand 1-Pager Look Bible for each of the 13 Story Looks (web references, 60/30/10 palette, Style DNA, Remotion/SFX recipe, 4-Gate QA rubric, fallback rule, decision scorecard) |
 
 ### Tools (Executable Studio Primitives)
 - `list_story_looks()` — List all 13 looks with Remotion cadence, frameStyle, border token, and last-resort fallback.
-- `get_look_spec(look_id)` — Complete spec for one look (`y2k_scrapbook`, `paper_cut`, `flat_vector`, etc.).
+- `get_look_spec(look_id, include_one_pager=False)` — Complete spec for one look (`y2k_scrapbook`, `paper_cut`, `flat_vector`, etc.), optionally including its full 1-Pager Look Bible Markdown.
 - `get_fallback_policy(stage="all", look_id="")` — Ordered fallback chain + resolved last-resort override rule.
 - `plan_overlay_layout(look_id, ...)` — Exact face-safe 9:16 layout box and `speaker_focus_y` reframe coordinate.
 - `build_scene_prompt(look_id, subject, action, spoken, ...)` — Positive-only 60–90w image prompt + matching Remotion animation prompt.

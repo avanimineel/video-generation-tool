@@ -37,7 +37,7 @@ def test_mcp_initialize_lists_tools_resources_and_prompts():
 
     res_resp = handle_jsonrpc({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
     uris = {r["uri"] for r in res_resp["result"]["resources"]}
-    assert {"pipeline://looks", "pipeline://fallbacks", "pipeline://rules/overlay", "pipeline://rules/qa"} <= uris
+    assert {"pipeline://looks", "pipeline://fallbacks", "pipeline://rules/overlay", "pipeline://rules/qa", "pipeline://looks/y2k_scrapbook/one-pager", "pipeline://looks/paper_cut/one-pager"} <= uris
 
     prompts_resp = handle_jsonrpc({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"})
     pnames = {p["name"] for p in prompts_resp["result"]["prompts"]}
@@ -98,11 +98,26 @@ def test_mcp_tools_return_consistent_13_looks_fallbacks_overlay_and_motion():
 
 
 def test_mcp_resources_and_prompts_read_cleanly():
-    for res in RESOURCES:
+    from app.services.mcp_server import _all_resources
+    from app.services.overlay_styles import LOOKS
+
+    all_res = _all_resources()
+    # Every single one of the 13 Story Looks has its own 1-Pager Look Bible resource
+    one_pagers = [r for r in all_res if r["uri"].endswith("/one-pager")]
+    assert len(one_pagers) == len(LOOKS) == 13
+    for res in all_res:
         reply = handle_jsonrpc({"jsonrpc": "2.0", "id": 20, "method": "resources/read", "params": {"uri": res["uri"]}})
         contents = reply["result"]["contents"]
         assert len(contents) == 1
         assert len(contents[0]["text"]) > 80
+
+    spec_with_pager = handle_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "tools/call",
+        "params": {"name": "get_look_spec", "arguments": {"look_id": "y2k_scrapbook", "include_one_pager": True}},
+    })
+    assert "Quick Decision Scorecard" in spec_with_pager["result"]["structuredContent"]["one_pager"]
 
     pget = handle_jsonrpc({
         "jsonrpc": "2.0",

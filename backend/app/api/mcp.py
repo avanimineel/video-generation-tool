@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
-from app.services.mcp_server import PROTOCOL_VERSION, PROMPTS, RESOURCES, SERVER_INFO, TOOLS, handle_jsonrpc
+from app.services.mcp_server import PROTOCOL_VERSION, PROMPTS, SERVER_INFO, TOOLS, _all_resources, handle_jsonrpc
 
 router = APIRouter(tags=["MCP"])
 
@@ -18,7 +18,7 @@ async def mcp_info():
         "transport": "streamable-http",
         "endpoint": "/mcp",
         "tools": [t["name"] for t in TOOLS],
-        "resources": [r["uri"] for r in RESOURCES],
+        "resources": [r["uri"] for r in _all_resources()],
         "prompts": [p["name"] for p in PROMPTS],
     }
 

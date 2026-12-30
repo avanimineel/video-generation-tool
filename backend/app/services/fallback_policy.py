@@ -255,7 +255,21 @@ OVERLAY_RULES: dict[str, Any] = {
 }
 
 
-def single_look_spec(look_id: str) -> dict[str, Any]:
+def read_look_one_pager(look_id: str) -> str:
+    """Load the on-demand 1-Pager Look Bible Markdown for a single Story Look."""
+    from pathlib import Path
+
+    key = str(look_id or "").strip().lower()
+    if not key or "/" in key or "\\" in key or ".." in key:
+        raise ValueError(f"Invalid look_id: {look_id}")
+    repo_root = Path(__file__).resolve().parents[3]
+    path = repo_root / ".agents" / "skills" / "story-looks" / "references" / f"{key}.md"
+    if not path.is_file():
+        raise ValueError(f"One-pager not found for look_id '{look_id}'.")
+    return path.read_text(encoding="utf-8")
+
+
+def single_look_spec(look_id: str, *, include_one_pager: bool = False) -> dict[str, Any]:
     """Return the complete authoritative specification for one Story Look."""
     from app.services.look_models import LOOK_DETAILS, LOOK_STYLE_DNA, look_brief, look_style
     from app.services.motion_card import look_motion_preset
@@ -265,7 +279,7 @@ def single_look_spec(look_id: str) -> dict[str, Any]:
     look_meta = next((dict(item) for item in LOOKS if item["id"] == key), None)
     if not look_meta:
         raise ValueError(f"Unknown look_id '{look_id}'. Available: {[item['id'] for item in LOOKS]}")
-    return {
+    spec = {
         "id": key,
         "meta": look_meta,
         "card": dict(LOOK_DETAILS.get(key) or {}),
@@ -275,7 +289,14 @@ def single_look_spec(look_id: str) -> dict[str, Any]:
         "motion_preset": look_motion_preset(key),
         "overlay_tokens": dict(LOOK_OVERLAY_TOKENS.get(key) or {}),
         "default_last_resort_fallback": still_exhausted_fallback(key),
+        "one_pager_uri": f"pipeline://looks/{key}/one-pager",
     }
+    if include_one_pager:
+        try:
+            spec["one_pager"] = read_look_one_pager(key)
+        except Exception:
+            spec["one_pager"] = ""
+    return spec
 
 
 def all_looks_spec() -> dict[str, Any]:

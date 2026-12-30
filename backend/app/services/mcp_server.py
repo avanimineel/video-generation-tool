@@ -82,6 +82,23 @@ RESOURCES: list[dict[str, Any]] = [
     },
 ]
 
+
+def _all_resources() -> list[dict[str, Any]]:
+    """Static studio resources plus on-demand 1-Pager Look Bibles for all 13 Story Looks."""
+    from app.services.overlay_styles import LOOKS
+
+    items = list(RESOURCES)
+    for look in LOOKS:
+        lid = str(look["id"])
+        label = str(look["label"])
+        items.append({
+            "uri": f"pipeline://looks/{lid}/one-pager",
+            "name": f"Look Bible (1-Pager): {label}",
+            "description": f"1-page implementation bible for {label} ({lid}): web references, 60/30/10 palette, Style DNA, Remotion/SFX recipe, 4-Gate QA rubric, fallback behavior, and decision scorecard.",
+            "mimeType": "text/markdown",
+        })
+    return items
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_story_looks",
@@ -97,7 +114,12 @@ TOOLS: list[dict[str, Any]] = [
                 "look_id": {
                     "type": "string",
                     "description": "Look ID (e.g. y2k_scrapbook, paper_cut, flat_vector, comic, cinematic, watercolor, clay, anime, collage, infographic, whiteboard, stock, kinetic).",
-                }
+                },
+                "include_one_pager": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Set true to include the full 1-Pager Look Bible Markdown inline.",
+                },
             },
             "required": ["look_id"],
         },
@@ -311,6 +333,11 @@ def read_resource(uri: str) -> dict[str, Any]:
         return {"uri": uri, "mimeType": "text/markdown", "text": _read_skill_text(".agents/skills/nano-banana-finish/SKILL.md")}
     if uri == "pipeline://roadmap/veed-parity":
         return {"uri": uri, "mimeType": "text/markdown", "text": _read_skill_text("docs/roadmap/VEED_PARITY_PRD_AND_MCP_PLAN.md")}
+    if uri.startswith("pipeline://looks/") and uri.endswith("/one-pager"):
+        from app.services.fallback_policy import read_look_one_pager
+
+        lid = uri[len("pipeline://looks/"):-len("/one-pager")].strip("/")
+        return {"uri": uri, "mimeType": "text/markdown", "text": read_look_one_pager(lid)}
     raise KeyError(f"Unknown resource URI: {uri}")
 
 
@@ -346,7 +373,10 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
         return {"count": len(rows), "looks": rows}
 
     if name == "get_look_spec":
-        return single_look_spec(str(args.get("look_id") or ""))
+        return single_look_spec(
+            str(args.get("look_id") or ""),
+            include_one_pager=bool(args.get("include_one_pager", False)),
+        )
 
     if name == "get_fallback_policy":
         stage = str(args.get("stage") or "all").strip().lower()
@@ -627,7 +657,7 @@ def handle_jsonrpc(message: dict[str, Any]) -> dict[str, Any] | None:
                     "isError": True,
                 })
         if method == "resources/list":
-            return _ok({"resources": RESOURCES})
+            return _ok({"resources": _all_resources()})
         if method == "resources/read":
             uri = str(params.get("uri") or "")
             return _ok({"contents": [read_resource(uri)]})

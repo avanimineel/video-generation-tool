@@ -58,6 +58,26 @@ A rejected picture stays off the video, is shown as a reviewable candidate in St
 - **Action-first environmental framing (`direct_scene_prompt`)**: Every scene prompt must frame the concrete action, hands, props, and interaction in a medium or full-body shot — never a static centered portrait headshot staring at the camera.
 - **Prompt look invalidation (`compare_tracks.make_scene`)**: Always track `prompt_look` per scene. Whenever the selected look changes, clear and regenerate stale prompts from the prior look so prompts and Vision QA never mix two different looks.
 
+## 1-Pager Look Bibles & Quick Decision Matrix (Progressive Disclosure)
+
+Every look has a dedicated 1-Pager Look Bible in `references/<look_id>.md` (also exposed over MCP as `pipeline://looks/<look_id>/one-pager` and via `get_look_spec(look_id, include_one_pager=true)`). Load **only the single 1-pager** for the active look before directing, prompting, reviewing, or upgrading that look:
+
+| Look (`id`) | Best For | Cadence / Reveal | Last-Resort Fallback | 1-Pager Look Bible |
+| --- | --- | --- | --- | --- |
+| **Paper cut** (`paper_cut`) | Warm stories, parenting, finance, education | 12 fps · `pop` (`paper_card`) | `look_card` | [references/paper_cut.md](references/paper_cut.md) |
+| **Flat vector** (`flat_vector`) | Frameworks, books, SaaS, psychology, finance | 30 fps · `pop` (`clean`) | `look_card` | [references/flat_vector.md](references/flat_vector.md) |
+| **Kinetic captions** (`kinetic`) | High-energy hooks, rants, sports, direct-response | 30 fps · 8f word / 12f 1.12x punch | 100% Local | [references/kinetic.md](references/kinetic.md) |
+| **Whiteboard** (`whiteboard`) | Step-by-step teaching, mental models, diagrams | 30 fps · `wipe` (`clean`) | `look_card` | [references/whiteboard.md](references/whiteboard.md) |
+| **Stock documentary** (`stock`) | Real estate, news, sports, case studies, proof | 30 fps · `fade` (`clean`) | Pexels→Pixabay→Wikimedia | [references/stock.md](references/stock.md) |
+| **3D clay** (`clay`) | Playful habits, fitness, consumer & family stories | 24 fps · `pop` (`soft_shadow`) | `look_card` | [references/clay.md](references/clay.md) |
+| **Anime** (`anime`) | Dramatic growth arcs, gaming/creator stories | 24 fps · `panel` (`clean`) | `look_card` | [references/anime.md](references/anime.md) |
+| **Comic** (`comic`) | Punchy debate hooks, sports, myth-busting, comedy | 24 fps · `panel` (`comic_ink`) | `look_card` | [references/comic.md](references/comic.md) |
+| **Collage** (`collage`) | Vox-style mini-docs, history, culture, essays | 12 fps · `pop` (`paper_card`) | `stock_styled` (cutout) | [references/collage.md](references/collage.md) |
+| **Infographic** (`infographic`) | Metrics, benchmarks, comparisons, charts | 30 fps · `pop` (`clean`) | `look_card` | [references/infographic.md](references/infographic.md) |
+| **Cinematic** (`cinematic`) | Luxury/brand stories, founder hooks, dramatic B-roll | 24 fps · `fade` (`vignette`) | `stock_styled` (35mm grade) | [references/cinematic.md](references/cinematic.md) |
+| **Watercolor** (`watercolor`) | Mindfulness, poetry, memoirs, gentle life lessons | 30 fps · `fade` (`soft_wash`) | `look_card` | [references/watercolor.md](references/watercolor.md) |
+| **Y2K scrapbook** (`y2k_scrapbook`) | Lifestyle, house rules, fashion, viral creator reels | 10 fps · `sticker_slap` (`y2k_zine`) | `stock_styled` (magazine cutout) | [references/y2k_scrapbook.md](references/y2k_scrapbook.md) |
+
 ## The thirteen looks
 
 ### Paper cut
