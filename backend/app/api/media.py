@@ -87,7 +87,9 @@ class ProviderKeysRequest(BaseModel):
     gemini_api_key: Optional[str] = None
     cloudflare_api_token: Optional[str] = None
     cloudflare_account_id: Optional[str] = None
-    krea_api_key: Optional[str] = None
+    notion_api_key: Optional[str] = None
+    notion_looks_database_id: Optional[str] = None
+    notion_parent_page_id: Optional[str] = None
 
 # 1. Provider Status & Configuration
 @router.get("/providers/configuration")
@@ -96,12 +98,15 @@ async def get_provider_configuration():
     stored = stored_studio_keys()
     token = bool(stored['cloudflare_api_token'])
     account = bool(stored['cloudflare_account_id'])
+    notion_key = bool(stored.get('notion_api_key'))
+    notion_target = bool(stored.get('notion_looks_database_id') or stored.get('notion_parent_page_id'))
     return {
         'gemini_saved': bool(stored['gemini_api_key']),
         'cloudflare_saved': token and account,
         'cloudflare_token_saved': token,
         'cloudflare_account_saved': account,
-        'krea_saved': bool(stored['krea_api_key']),
+        'notion_saved': notion_key and notion_target,
+        'notion_token_saved': notion_key,
         **stored,
     }
 
@@ -126,8 +131,12 @@ async def save_provider_keys(req: ProviderKeysRequest):
         save_env_key("CLOUDFLARE_API_TOKEN", req.cloudflare_api_token.strip())
     if req.cloudflare_account_id is not None:
         save_env_key("CLOUDFLARE_ACCOUNT_ID", req.cloudflare_account_id.strip())
-    if req.krea_api_key is not None:
-        save_env_key("KREA_API_KEY", req.krea_api_key.strip())
+    if req.notion_api_key is not None:
+        save_env_key("NOTION_API_KEY", req.notion_api_key.strip())
+    if req.notion_looks_database_id is not None:
+        save_env_key("NOTION_LOOKS_DATABASE_ID", req.notion_looks_database_id.strip())
+    if req.notion_parent_page_id is not None:
+        save_env_key("NOTION_PARENT_PAGE_ID", req.notion_parent_page_id.strip())
     reload_env()
     return {
         "success": True,

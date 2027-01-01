@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "video-generation-pipeline": {
+      "command": "/data/developer/oonex/video-generation-tool/.venv/bin/python3",
+      "args": [
+        "/data/developer/oonex/video-generation-tool/mcp/video_pipeline_mcp.py"
+      ],
+      "env": {
+        "PYTHONPATH": "/data/developer/oonex/video-generation-tool/backend"
+      }
+    }
+  }
+}

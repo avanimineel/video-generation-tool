@@ -374,6 +374,59 @@ def test_a_scene_keeps_its_own_words(monkeypatch, tmp_path):
     assert story["story"]
 
 
+def test_saving_on_this_line_rebuilds_look_and_animation_prompts(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    from app.services.compare_tracks import build_compare, save_scene
+
+    state = _state("scene-prompts")
+    state.settings.overlay_choice_made = True
+    state.settings.overlay_styles = ["flat_vector"]
+    build_compare(state)
+    online = state.ai_ingestion["compare"]["beats"][0]["online"]
+    online["look"] = "flat_vector"
+    online["prompt"] = "OLD STALE LOOK PROMPT with 2 person"
+    online["animation_prompt"] = "OLD STALE ANIMATION PROMPT with 2 person"
+    online["prompt_edited"] = True
+    online["animation_prompt_edited"] = True
+
+    save_scene(
+        state,
+        0,
+        {
+            "subject": "Money and Person",
+            "action": "Person with money",
+            "motion": "money in hand",
+            "rows": [
+                {
+                    "who": "Money and Person",
+                    "does": "Person with money",
+                    "move": "money in hand",
+                    "when": "First, your money or your life.",
+                }
+            ],
+        },
+    )
+    updated = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert "OLD STALE" not in updated["prompt"]
+    assert "OLD STALE" not in updated["animation_prompt"]
+    assert "Money and Person" in updated["prompt"]
+    assert "Person with money" in updated["prompt"]
+    assert "money in hand" in updated["prompt"]
+    assert "Flat vector" in updated["prompt"]
+    assert "Money and Person" in updated["animation_prompt"]
+    assert "money in hand" in updated["animation_prompt"]
+    assert "Animate this still." in updated["animation_prompt"]
+    assert updated["prompt_edited"] is False
+    assert updated["animation_prompt_edited"] is False
+
+    save_scene(state, 0, {"subject": "", "action": "", "motion": "", "words": "", "rows": []})
+    cleared = state.ai_ingestion["compare"]["beats"][0]["online"]
+    assert cleared["show"] is False
+    assert cleared["prompt"] == ""
+    assert cleared["animation_prompt"] == ""
+
+
 def test_a_kinetic_look_does_not_ask_for_a_paper_still(monkeypatch, tmp_path):
     monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
     monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
@@ -824,3 +877,298 @@ def test_an_edited_prompt_is_kept_for_the_next_picture(monkeypatch, tmp_path):
         raise AssertionError("a shorter animation prompt was saved")
     except ValueError as exc:
         assert "same detail" in str(exc)
+
+
+def test_cast_anchors_regenerate_when_look_changes(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    seen_looks = []
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        look = (context or {}).get("look") or ""
+        seen_looks.append(look)
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.png"
+        out.write_bytes(f"img-{look}-{subject}".encode())
+        return {"still": str(out), "model": "gemini-3.1-flash-image", "move": "", "move_model": "", "prompt": f"prompt-{look}"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    from app.services.compare_tracks import make_cast_anchors
+
+    state = _state("anchor-look-switch")
+    state.ai_ingestion = {
+        "compare": {
+            "story_online": "A guest waves.",
+            "cast": ["guest"],
+            "cast_bible": [{"characterId": "guest", "name": "guest", "visualDescription": "friendly guest"}],
+            "beats": [{"index": 0, "text": "guest waves"}],
+        }
+    }
+    state.settings.overlay_styles = ["paper_purple", "sfx"]
+    first = make_cast_anchors(state)
+    assert first[0]["anchorLook"] == "paper_cut"
+    assert "cast_paper_cut_guest" in first[0]["anchorImagePath"]
+
+    # Switching look to flat_vector must generate a new look-scoped anchor rather than reusing paper_cut
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    second = make_cast_anchors(state)
+    assert second[0]["anchorLook"] == "flat_vector"
+    assert "cast_flat_vector_guest" in second[0]["anchorImagePath"]
+    assert seen_looks == ["paper_cut", "flat_vector"]
+
+
+def test_retry_story_versions_use_distinct_asset_stems_and_vision_reject_retries_once(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    gen_prompts = []
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        from PIL import Image
+
+        gen_prompts.append((context or {}).get("prompt") or "")
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.png"
+        Image.new("RGB", (32, 32), (20 * len(gen_prompts) % 255, 80, 140)).save(out)
+        return {"still": str(out), "model": "gemini-3.1-flash-image", "move": "", "move_model": "", "prompt": (context or {}).get("prompt") or f"draw {subject}"}
+
+    checks = []
+
+    def fake_reject(path, look=""):
+        checks.append(look)
+        return "multi-panel grid or contact sheet" if len(checks) == 1 else ""
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    monkeypatch.setattr("app.services.compare_tracks.picture_reject_reason", fake_reject)
+    from app.services.compare_tracks import make_picture, store_readings
+    from app.services.shortform_pipeline import store_story
+
+    state = _state("version-assets")
+    store_story(state, "Story one", "Why one", [{"index": 0, "start": 0.2, "end": 1.2, "text": "Open the door", "show": True, "characters": "door", "action": "open"}], False)
+    store_story(state, "Story two", "Why two", [{"index": 0, "start": 0.2, "end": 1.2, "text": "Open the door", "show": True, "characters": "door", "action": "open"}], False)
+    store_readings(state, "Story two", "Why two", {0: {"show": True, "characters": "door", "action": "open", "motion": "Swing open", "label": "door"}}, save_version=False)
+
+    doc = make_picture(state, 0)
+    online = doc["beats"][0]["online"]
+    assert len(checks) == 2
+    assert "Strictly avoid: multi-panel grid or contact sheet." in gen_prompts[1]
+    assert online["media_url"].endswith("compare_0.png")
+    assert online["media_url"] != "/api/media/version-assets/asset/compare_0.png"
+
+
+def test_picture_looks_use_remotion_instead_of_veo_krea_and_clear_stale_move_on_reject(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    ai_move_calls = []
+    remotion_calls = []
+
+    monkeypatch.setattr("app.services.look_models.animate", lambda *a, **k: ai_move_calls.append(a) or {"error": "should not call veo/krea"})
+
+    def fake_remotion(_state, beat, online, output):
+        remotion_calls.append((online.get("look"), online.get("motion_card", {}).get("cadenceFps")))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"remotion-flat-vector-mp4-bytes-padding")
+        return {"path": str(output), "model": "remotion"}
+
+    monkeypatch.setattr("app.services.remotion_render.render_line_move", fake_remotion)
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", _paper_file)
+    from app.services.compare_tracks import build_compare, make_move, make_picture
+
+    state = _state("remotion-flat")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    build_compare(state)
+    make_picture(state, 0, {"subject": "Money and Person", "action": "hold banknote", "motion": "push", "words": "money"})
+    moved = make_move(state, 0)
+    online = moved["beats"][0]["online"]
+    assert ai_move_calls == []
+    assert remotion_calls and remotion_calls[-1][0] == "flat_vector"
+    assert online["move_model"] == "remotion"
+    assert online["move_url"].endswith("compare_0.mp4")
+
+    # If a subsequent picture generation rejects/fails, stale move_url must be cleared instead of pretending to be new
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", lambda *a, **k: {"still": "", "error": "Rejected generated picture (wrong style)."})
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *a, **k: {})
+    online["still_model"] = "flux"
+    failed = make_picture(state, 0, {"subject": "Money and Person", "action": "changed action", "motion": "hold", "words": "money"})
+    failed_online = failed["beats"][0]["online"]
+    assert failed_online["media_url"] == ""
+    assert failed_online["move_url"] == ""
+    assert "Rejected" in failed_online["note"]
+
+
+def test_animation_prompt_keeps_directed_look_prompt_and_remotion_motion_plan(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    directed_text = (
+        "Clean 2D flat-vector editorial illustration on warm cream background. "
+        "A stylized figure holds a warm gold book where banknotes transform into golden hourglass gears. "
+        "Single clean minimalist 9:16 vertical composition, text-free."
+    )
+    monkeypatch.setattr("app.services.look_models.direct_scene_prompt", lambda *a, **k: directed_text)
+    from app.services.compare_tracks import _picture_context, build_compare, save_scene
+
+    state = _state("sync-prompts")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    build_compare(state)
+    save_scene(
+        state,
+        0,
+        {
+            "subject": "Money and Person",
+            "action": "Person with money",
+            "motion": "money in hand",
+            "rows": [{"who": "Money and Person", "does": "Person with money", "move": "money in hand", "when": "First, your money or your life."}],
+        },
+    )
+    doc = state.ai_ingestion["compare"]
+    beat = doc["beats"][0]
+    online = beat["online"]
+    assert online["prompt"] == directed_text
+    assert online["animation_prompt"].startswith(directed_text)
+    assert "Remotion animation (Flat vector" in online["animation_prompt"]
+    assert "Turnaround:" not in online["animation_prompt"]
+
+    # Calling _picture_context afterwards (as make_picture does) must NOT revert animation_prompt to the verbose rulebook
+    _picture_context(doc, beat, online)
+    assert online["animation_prompt"].startswith(directed_text)
+    assert "Remotion animation (Flat vector" in online["animation_prompt"]
+    assert "Turnaround:" not in online["animation_prompt"]
+
+
+def test_rejected_picture_is_kept_for_preview_and_can_be_accepted_or_discarded(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.look_training.settings.projects_dir", tmp_path)
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", _plans())
+    monkeypatch.setattr("app.services.compare_tracks.find_online_scene", lambda *a, **k: {})
+
+    def fake_gen(subject, action, dest, context=None, include_move=True, seed=0):
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "still.jpg"
+        Image.new("RGB", (32, 32), (180, 120, 90)).save(out)
+        return {"still": str(out), "model": "flux", "move": "", "move_model": "", "prompt": "flat vector scene"}
+
+    monkeypatch.setattr("app.services.look_models.generate_paper_cut", fake_gen)
+    monkeypatch.setattr(
+        "app.services.compare_tracks.picture_reject_reason",
+        lambda path, look="": "The image looks like a 3D paper-craft render rather than flat vector.",
+    )
+    from pathlib import Path
+    from app.services.compare_tracks import accept_rejected_picture, discard_rejected_picture, make_picture, store_readings
+
+    state = _state("rejected-preview")
+    state.settings.overlay_styles = ["flat_cartoon", "sfx"]
+    store_readings(state, "Money vs life.", "Why.", {0: {"show": True, "characters": "Money", "action": "Hold"}}, save_version=True)
+
+    doc = make_picture(state, 0)
+    online = doc["beats"][0]["online"]
+    assert online["media_url"] == ""
+    assert online["rejected_media_url"].endswith("_candidate.jpg")
+    assert "3D paper-craft" in online["rejected_reason"]
+    candidate_path = Path(online["rejected_media_path"])
+    assert candidate_path.is_file()
+
+    # Accept the rejected picture
+    accepted = accept_rejected_picture(state, 0)
+    a_online = accepted["beats"][0]["online"]
+    assert a_online["media_url"].endswith("compare_0.jpg")
+    assert a_online["rejected_media_url"] == ""
+    assert not candidate_path.is_file()
+    assert Path(a_online["media_path"]).is_file()
+
+    # Reject again and discard
+    doc2 = make_picture(state, 0)
+    cand2 = Path(doc2["beats"][0]["online"]["rejected_media_path"])
+    assert cand2.is_file()
+    discarded = discard_rejected_picture(state, 0)
+    assert discarded["beats"][0]["online"]["rejected_media_url"] == ""
+    assert not cand2.is_file()
+
+
+def test_rerun_story_with_keep_cuts_preserves_merged_and_divided_lines(monkeypatch):
+    seen_lines = []
+
+    def fake_plan(lines, **kwargs):
+        seen_lines.append([row["text"] for row in lines])
+        return {
+            "story": "A cohesive story built on the edited cuts.",
+            "why": "Follows the exact merged and divided lines.",
+            "cast": [{"name": "guest", "look": "blue coat"}],
+            "boards": {
+                0: {"show": True, "characters": "guest", "action": "greet everyone", "motion": "wave", "label": "greet"},
+            },
+        }
+
+    monkeypatch.setattr("app.services.tactile_explainer.story_plan", fake_plan)
+    from app.services.compare_tracks import divide_scene, merge_scenes, store_readings
+    from app.services.shortform_pipeline import refresh_storyline
+
+    state = _state("rerun-cuts")
+    store_readings(
+        state,
+        "Original story.",
+        "Original why.",
+        {0: {"show": True, "characters": "room", "action": "walk"}},
+        save_version=True,
+    )
+    assert state.ai_ingestion["compare"]["lines_edited"] is False
+
+    # Merge the two captions into one, then divide at word 4
+    merged = merge_scenes(state, 0)
+    assert len(merged["beats"]) == 1
+    assert merged["lines_edited"] is True
+    divided = divide_scene(state, 0, 4)
+    assert len(divided["beats"]) == 2
+    assert divided["lines_edited"] is True
+    custom_texts = [beat["text"] for beat in divided["beats"]]
+    assert custom_texts[0] == "when you walk into"
+    assert custom_texts[1].startswith("a room, greet")
+
+    # Rerun complete story keeping the user's merged/divided lines
+    refresh_storyline(state, scenes=False, keep_cuts=True)
+    assert seen_lines[-1] == custom_texts
+    new_compare = state.ai_ingestion["compare"]
+    assert [beat["text"] for beat in new_compare["beats"]] == custom_texts
+    assert new_compare["lines_edited"] is False
+    assert [beat["text"] for beat in state.ai_ingestion["storyline"]["beats"]] == custom_texts
+
+    # Rerun with keep_cuts=False resets to the original raw captions
+    refresh_storyline(state, scenes=False, keep_cuts=False)
+    assert seen_lines[-1] == [c.text for c in state.captions]
+    assert [beat["text"] for beat in state.ai_ingestion["compare"]["beats"]] == [c.text for c in state.captions]
+
+
+def test_place_made_scenes_assigns_industry_layouts_and_ignores_film_finish_block(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.core.config.settings.projects_dir", tmp_path)
+    from app.services.compare_tracks import place_made_scenes, save_scene_layout
+
+    p0 = tmp_path / "s0.png"
+    p1 = tmp_path / "s1.png"
+    p0.write_bytes(b"img0")
+    p1.write_bytes(b"img1")
+    film = SimpleNamespace(id="look_film_0", template_id="look_effect", start=0.0, end=2.2, parameters={"effect": "film", "look_overlay": True})
+    state = _state("layout-placement")
+    state.settings.overlay_styles = ["flat_cartoon", "film", "sfx"]
+    state.graphics = [film]
+    state.ai_ingestion = {
+        "compare": {
+            "look": "flat_vector",
+            "beats": [
+                {"index": 0, "start": 0.0, "end": 4.8, "text": "Two finance audiobooks", "online": {"show": True, "media_path": str(p0), "subject": "Reader and Audiobook"}},
+                {"index": 1, "start": 5.0, "end": 9.5, "text": "Here is the crossover chart", "online": {"show": True, "media_path": str(p1), "subject": "Crossover Chart"}},
+            ],
+        }
+    }
+    assert place_made_scenes(state) == 2
+    placed = [g for g in state.graphics if g.id.startswith("compare_")]
+    assert placed[0].start == 0.0
+    assert placed[0].end == 4.8
+    assert placed[0].parameters["overlay_layout"] == "split_50_50"
+    assert placed[1].parameters["overlay_layout"] == "full_cutaway"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["overlay_layout_resolved"] == "split_50_50"
+
+    # Per-scene override persists and immediately updates timeline graphic
+    save_scene_layout(state, 0, "floating_card")
+    updated = [g for g in state.graphics if g.id.startswith("compare_")]
+    assert updated[0].parameters["overlay_layout"] == "floating_card"
+    assert state.ai_ingestion["compare"]["beats"][0]["online"]["overlay_layout"] == "floating_card"

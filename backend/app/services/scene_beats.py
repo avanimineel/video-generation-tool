@@ -416,12 +416,31 @@ def _look_for(name: str, planned: list, mapping: dict | None = None, ages: str =
     return look
 
 
+_REJECT_SCENE_NAMES = _ROLE_NAMES | {
+    "us", "we", "they", "them", "it", "somebody", "someone", "anyone",
+    "five", "lost", "sits", "open", "thing", "things", "something", "nothing",
+}
+
+
 def character_bible(story: str, scenes: list, planned: list | None = None) -> list:
-    """One drawn look per story character. Later scenes reuse that same look."""
+    """One drawn look per story character (honoring planned cast first, then story_cast)."""
     mapping = cast_aliases(story, scenes)
     ages = age_phrase(story, scenes)
+    ordered_names = []
+    for item in planned or []:
+        if not isinstance(item, dict):
+            continue
+        raw_name = " ".join(str(item.get("name") or "").split())
+        if not raw_name or raw_name.lower() in _REJECT_SCENE_NAMES:
+            continue
+        canonical = map_cast_name(raw_name, mapping)
+        if canonical and canonical.lower() not in {n.lower() for n in ordered_names}:
+            ordered_names.append(canonical)
+    for name in story_cast(story, scenes):
+        if name and name.lower() not in {n.lower() for n in ordered_names}:
+            ordered_names.append(name)
     bible = []
-    for index, name in enumerate(story_cast(story, scenes)[:8]):
+    for index, name in enumerate(ordered_names[:10]):
         bible.append({
             "characterId": f"cast_{index}_{name.replace(' ', '_')}",
             "name": name,
@@ -496,10 +515,42 @@ def _story_name(role: str, story: str, named: list) -> str:
     return role
 
 
-def follow_story(story: str, scenes: list, name: str = "characters") -> list:
-    """Each shown line uses the story characters who act on that line. Abstract words are not characters."""
+def _scene_planned_chars(raw: str, planned_names: set, mapping: dict) -> list:
+    """Preserve scene characters that match the story's planned cast; reject generic or abstract fillers."""
+    if not planned_names:
+        return []
+    found = []
+    for part in _parts(raw):
+        low = part.lower()
+        if low in _REJECT_SCENE_NAMES or low.isdigit() or len(low) < 2:
+            continue
+        mapped = map_cast_name(part, mapping)
+        mapped_low = mapped.lower()
+        if mapped_low in planned_names or any(mapped_low in p or p in mapped_low for p in planned_names):
+            if mapped not in found:
+                found.append(mapped)
+    return found[:3]
+
+
+def follow_story(story: str, scenes: list, name: str = "characters", planned_cast: list | None = None) -> list:
+    """Each shown line uses its mapped story characters (preserving planned cast alignment)."""
     named = story_cast(story, scenes)
     mapping = cast_aliases(story, scenes)
+    planned_names = set()
+    planned_order = []
+    for item in planned_cast or []:
+        if not isinstance(item, dict):
+            continue
+        raw_name = " ".join(str(item.get("name") or "").split())
+        if not raw_name or raw_name.lower() in _REJECT_SCENE_NAMES:
+            continue
+        mapped = map_cast_name(raw_name, mapping)
+        if mapped and mapped.lower() not in planned_names:
+            planned_names.add(mapped.lower())
+            planned_order.append(mapped)
+    for person in planned_order:
+        if person not in named:
+            named.append(person)
     previous = []
     previous_text = ""
     carry_text = ""
@@ -529,38 +580,48 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
                 previous_text = text
                 carry_text = text
             continue
-        if own_living and not continues:
-            roles = own_living + own_roles + own_objects
-        elif continues and previous:
-            roles = list(previous)
-            for person in own_living + own_roles + own_objects:
-                if person not in roles:
-                    roles.append(person)
-        elif own_living:
-            roles = own_living + own_roles + own_objects
-        elif own:
-            roles = list(own)
-            if previous and not own_living:
-                for person in previous:
+        planned_here = _scene_planned_chars(str(scene.get(name) or ""), planned_names, mapping)
+        if planned_here and not (own_living and not any(p.lower() in planned_names for p in planned_here)):
+            chosen = list(planned_here)
+            for person in own_living:
+                mapped = map_cast_name(person, mapping)
+                if mapped and mapped.lower() not in {c.lower() for c in chosen} and len(chosen) < 3:
+                    chosen.append(mapped)
+        else:
+            if own_living and not continues:
+                roles = own_living + own_roles + own_objects
+            elif continues and previous:
+                roles = list(previous)
+                for person in own_living + own_roles + own_objects:
                     if person not in roles:
                         roles.append(person)
-        elif previous:
-            roles = list(previous)
-        else:
-            roles = list(named[:2])
-        chosen = []
-        for role in roles:
-            person = _story_name(role, story, named)
-            if person in _ROLE_NAMES:
-                person = _story_name(person, story, named)
-            person = map_cast_name(person, mapping)
-            if person and person not in chosen and (person == "you" or person not in _ROLE_NAMES):
-                chosen.append(person)
-        if not chosen and named:
-            chosen = list(named[:2])
-            for person in own_objects:
-                if person not in chosen:
+            elif own_living:
+                roles = own_living + own_roles + own_objects
+            elif own:
+                roles = list(own)
+                if previous and not own_living:
+                    for person in previous:
+                        if person not in roles:
+                            roles.append(person)
+            elif previous:
+                roles = list(previous)
+            else:
+                roles = list((planned_order or named)[:2])
+            chosen = []
+            for role in roles:
+                person = _story_name(role, story, named)
+                if person in _ROLE_NAMES:
+                    person = _story_name(person, story, named)
+                person = map_cast_name(person, mapping)
+                if person and person not in chosen and (person == "you" or person not in _ROLE_NAMES):
                     chosen.append(person)
+            if len(chosen) > 1 and "you" in chosen:
+                chosen = [person for person in chosen if person != "you"]
+            if not chosen and (planned_order or named):
+                chosen = list((planned_order or named)[:2])
+                for person in own_objects:
+                    if person not in chosen:
+                        chosen.append(person)
         if chosen:
             scene[name] = " and ".join(chosen[:4])
             previous = chosen[:4]
@@ -588,7 +649,7 @@ def follow_story(story: str, scenes: list, name: str = "characters") -> list:
         for person in chosen:
             if person not in cast:
                 cast.append(person)
-    return cast[:4]
+    return cast[:6]
 
 
 def mapped_from_line(subject: str, action: str, spoken: str, story: str) -> bool:
@@ -622,13 +683,23 @@ def scene_rows(characters: str, action: str, motion: str, spoken: str) -> list:
     spoken_low = (spoken or "").lower()
     rows = []
     if not clauses:
-        for who in whos[:4]:
+        for idx, who in enumerate(whos[:4]):
             sit = who == seated_who and "get up" not in spoken_low
+            act = actions[idx] if idx < len(actions) else (actions[0] if idx == 0 and actions else "")
+            if sit:
+                does = "Sit"
+                move = "Sit"
+            elif act:
+                does = _clip(act, 140)
+                move = _move_for(does)
+            else:
+                does = "Hold"
+                move = "Hold"
             rows.append({
                 "who": who,
-                "does": "Sit" if sit else "Hold",
-                "move": "Sit" if sit else "Hold",
-                "when": _clip(spoken, 80),
+                "does": does,
+                "move": move,
+                "when": _when(act, act, spoken) if act else _clip(spoken, 80),
                 "ink": "",
             })
         _apply_motion(rows, motion)

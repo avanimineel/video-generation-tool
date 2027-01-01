@@ -627,8 +627,10 @@ class AutoProductionService:
         state.ai_ingestion = carry_storyline({'caption_layout_note':caption_note,'status':{'needs_attention':'needs_review','complete_with_gaps':'completed_with_gaps'}.get(report.get('outcome'),'needs_review' if report.get('needs_review') and not report.get('inserted') else 'completed') if report['status']=='complete' else 'needs_configuration','video_hash':video_hash,'completed_at':datetime.now().isoformat(),'summary':summary,'editorial_run':report['run_id'],'errors':report['errors'],'auto_produce_mode':produce_mode}, previous_ingestion)
         from app.services.overlay_styles import selection_from_state
         choice_made, _chosen, _note = selection_from_state(state)
-        from app.services.compare_tracks import build_compare, scenes_ready
-        if choice_made and state.captions and not scenes_ready(state):
+        from app.services.compare_tracks import build_compare, scenes_ready, selected_look
+        compare_look = str(((state.ai_ingestion or {}).get("compare") or {}).get("look") or "").strip()
+        chosen_look = selected_look(state)
+        if choice_made and state.captions and (not scenes_ready(state) or (chosen_look and compare_look != chosen_look)):
             try:
                 build_compare(state)
             except Exception:

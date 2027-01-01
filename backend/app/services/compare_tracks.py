@@ -78,18 +78,21 @@ def _local_cards(lines: list) -> tuple[str, str, dict]:
     return story, why, briefs_from_speech([line["text"] for line in lines])
 
 
-def _online_cards(lines: list) -> tuple[str, str, dict]:
+def _online_cards(lines: list, look: str = "") -> tuple[str, str, dict]:
     from app.services.tactile_explainer import story_plan
 
     try:
-        planned = story_plan([{"text": line["text"]} for line in lines])
+        try:
+            planned = story_plan([{"text": line["text"]} for line in lines], look=look)
+        except TypeError:
+            planned = story_plan([{"text": line["text"]} for line in lines])
     except Exception as exc:
         return "", "", {"_note": str(exc)}
     if not isinstance(planned, dict):
         planned = {}
     boards = planned.get("boards") or {}
     cards = _cards(boards)
-    note = " ".join(str(boards.get("_note") or "").split()) if isinstance(boards, dict) else ""
+    note = " ".join(str((boards.get("_note") if isinstance(boards, dict) else "") or planned.get("note") or "").split())
     if note:
         cards["_note"] = note
     if planned.get("cast"):
@@ -115,9 +118,9 @@ def _cards(boards) -> dict:
     return cards
 
 
-def store_readings(state, story: str = "", why: str = "", boards=None, save_version: bool = False) -> dict:
+def store_readings(state, story: str = "", why: str = "", boards=None, save_version: bool = False, lines: list | None = None) -> dict:
     """Keep both readings on the project. This does not make a picture."""
-    lines = _lines(state)
+    lines = lines if isinstance(lines, list) and lines else _lines(state)
     local_story, local_why, local_cards = _local_cards(lines)
     note = " ".join(str((boards or {}).get("_note") or "").split()) if isinstance(boards, dict) else ""
     online_cards = _cards(boards)
@@ -143,15 +146,17 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         online = beat["online"]
         online["text"] = beat.get("text") or ""
         online_rows.append(online)
-    cast = follow_story(story, online_rows, name="subject")
     planned = (boards or {}).get("_cast") if isinstance(boards, dict) else None
-    bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned if isinstance(planned, list) else None)
+    planned_list = planned if isinstance(planned, list) else None
+    cast = follow_story(story, online_rows, name="subject", planned_cast=planned_list)
+    bible = character_bible(story, [{"text": beat.get("text") or ""} for beat in beats], planned_list)
     from app.services.scene_beats import cast_aliases
 
     mapping = cast_aliases(story, [{"text": beat.get("text") or ""} for beat in beats])
     for online in online_rows:
         online.pop("text", None)
     document = {
+        "look": selected_look(state),
         "story_local": local_story,
         "why_local": local_why,
         "story_online": " ".join(str(story or "").split()),
@@ -160,12 +165,61 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
         "cast": cast,
         "cast_bible": bible,
         "cast_map": mapping,
+        "lines_edited": False,
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
+    _ensure_visual_lock(document, document.get("look") or "")
     _remember(state, document)
     if save_version and (document["story_online"] or any((beat.get("online") or {}).get("show") for beat in beats)):
         _save_online_version(state, document)
     return document
+
+
+def _ensure_visual_lock(document: dict, look: str = "") -> dict:
+    """Ensure the story carries one locked Style DNA + concrete Character/Prop Design Sheet across all scenes."""
+    from app.services.knowledge_sync import load_director_notes, maybe_auto_pull_look
+    from app.services.look_models import build_visual_lock, style_dna
+
+    look_id = str(look or document.get("look") or "").strip()
+    if not look_id or look_id == "kinetic":
+        return document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
+    maybe_auto_pull_look(look_id)
+    existing = document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
+    cast = [str(item).strip() for item in (document.get("cast") or []) if str(item).strip()]
+    current_dna = style_dna(look_id)
+    current_notes = load_director_notes(look_id)
+    already_locked = (
+        existing.get("look") == look_id
+        and existing.get("style_dna") == current_dna
+        and str(existing.get("director_notes") or "") == current_notes
+        and (not cast or bool(existing.get("characters")))
+    )
+    if already_locked:
+        return existing
+    lock = build_visual_lock(
+        document.get("story_online") or "",
+        document.get("beats") or [],
+        cast,
+        look_id,
+    )
+    lock["style_dna"] = lock.get("style_dna") or current_dna
+    lock["director_notes"] = current_notes
+    document["visual_lock"] = lock
+    document["look"] = look_id
+    # Enrich generic cast_bible entries with the locked concrete visual designs.
+    chars = lock.get("characters") if isinstance(lock.get("characters"), dict) else {}
+    if chars:
+        lower_chars = {k.lower(): v for k, v in chars.items()}
+        bible = document.get("cast_bible") if isinstance(document.get("cast_bible"), list) else []
+        for item in bible:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            desc = str(item.get("visualDescription") or "").strip()
+            design = chars.get(name) or lower_chars.get(name.lower())
+            if design and (not desc or "drawn so it can be recognized again" in desc):
+                item["visualDescription"] = f"{name}: {design}"
+    return lock
 
 
 def _save_online_version(state, document: dict) -> None:
@@ -191,7 +245,11 @@ def _save_online_version(state, document: dict) -> None:
 
 def build_compare(state) -> dict:
     """Run both readings, make each scene, and put the finished pictures on the video."""
-    _story, _why, cards = _online_cards(_lines(state))
+    from app.services.knowledge_sync import maybe_auto_pull_look
+
+    look = selected_look(state)
+    maybe_auto_pull_look(look)
+    _story, _why, cards = _online_cards(_lines(state), look=look)
     store_readings(state, _story, _why, cards, save_version=True)
     make_cast_anchors(state)
     produce_scenes(state)
@@ -208,7 +266,7 @@ def scenes_ready(state) -> bool:
     return False
 
 
-def make_cast_anchors(state, after=None) -> list:
+def make_cast_anchors(state, after=None, should_cancel=None) -> list:
     """Draw one reference picture per story character. Later scenes reuse those pictures."""
     from pathlib import Path
 
@@ -229,19 +287,26 @@ def make_cast_anchors(state, after=None) -> list:
     if look_source(look) != "generate":
         _remember(state, document)
         return bible
+    safe_look = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(look or "paper_cut")).strip("_") or "paper_cut"
     for item in bible:
+        if should_cancel and should_cancel():
+            break
         if not isinstance(item, dict):
-            continue
-        saved = Path(str(item.get("anchorImagePath") or ""))
-        if saved.is_file():
-            from app.services.look_models import _strip_backup_mark
-
-            _strip_backup_mark(saved)
             continue
         name = " ".join(str(item.get("name") or "").split())
         if not name:
             continue
-        dest = folder / f"cast_{item.get('characterId') or name.replace(' ', '_')}"
+        char_slug = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(item.get("characterId") or name.replace(" ", "_"))).strip("_") or "character"
+        dest = folder / f"cast_{safe_look}_{char_slug}"
+        saved = Path(str(item.get("anchorImagePath") or ""))
+        saved_look = str(item.get("anchorLook") or "")
+        look_matches = (saved_look == safe_look) or (not saved_look and saved.name.startswith(f"cast_{safe_look}_"))
+        if saved.is_file() and look_matches:
+            from app.services.look_models import _strip_backup_mark
+
+            _strip_backup_mark(saved)
+            item["anchorLook"] = safe_look
+            continue
         existing = next((folder / f"{dest.name}{suffix}" for suffix in (".jpg", ".jpeg", ".png") if (folder / f"{dest.name}{suffix}").is_file()), None)
         if existing:
             from app.services.look_models import _strip_backup_mark
@@ -249,6 +314,7 @@ def make_cast_anchors(state, after=None) -> list:
             _strip_backup_mark(existing)
             item["anchorImagePath"] = str(existing)
             item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{existing.name}"
+            item["anchorLook"] = safe_look
             document["cast_bible"] = bible
             _remember(state, document)
             if after:
@@ -269,7 +335,7 @@ def make_cast_anchors(state, after=None) -> list:
                 "look": look,
             },
             include_move=False,
-            seed=sum(name.encode()) % 10000 or 1,
+            seed=sum(f"{safe_look}:{name}".encode()) % 10000 or 1,
         )
         still = Path(str((made or {}).get("still") or ""))
         if not still.is_file():
@@ -280,6 +346,7 @@ def make_cast_anchors(state, after=None) -> list:
             anchor.write_bytes(still.read_bytes())
         item["anchorImagePath"] = str(anchor)
         item["anchorImageUrl"] = f"/api/media/{project_id}/asset/{anchor.name}"
+        item["anchorLook"] = safe_look
         document["cast_bible"] = bible
         _remember(state, document)
         if after:
@@ -292,38 +359,41 @@ def make_cast_anchors(state, after=None) -> list:
     return bible
 
 
-def produce_scenes(state, after=None) -> int:
+def produce_scenes(state, after=None, should_cancel=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
-    make_cast_anchors(state, after=after)
-    document = _document(state)
-    indexes = []
-    for beat in document.get("beats") or []:
-        online = beat.get("online") or {}
-        if not online.get("show"):
-            continue
-        if online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"):
-            continue
-        if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
-            continue
-        try:
-            indexes.append(int(beat.get("index", -1)))
-        except (TypeError, ValueError):
-            continue
-    made = 0
-    from app.services.look_models import begin_picture_run
+    from app.services.knowledge_sync import maybe_auto_pull_look
+    from app.services.look_models import begin_picture_run, end_picture_run
 
+    maybe_auto_pull_look(selected_look(state))
     begin_picture_run()
     try:
-        return _produce_indexes(state, indexes, after)
+        make_cast_anchors(state, after=after, should_cancel=should_cancel)
+        if should_cancel and should_cancel():
+            return 0
+        document = _document(state)
+        indexes = []
+        for beat in document.get("beats") or []:
+            online = beat.get("online") or {}
+            if not online.get("show"):
+                continue
+            if online.get("move_path") and (online.get("media_path") or online.get("look") == "kinetic"):
+                continue
+            if not (online.get("rows") or online.get("subject") or online.get("action") or online.get("words")):
+                continue
+            try:
+                indexes.append(int(beat.get("index", -1)))
+            except (TypeError, ValueError):
+                continue
+        return _produce_indexes(state, indexes, after, should_cancel=should_cancel)
     finally:
-        from app.services.look_models import end_picture_run
-
         end_picture_run()
 
 
-def _produce_indexes(state, indexes, after=None) -> int:
+def _produce_indexes(state, indexes, after=None, should_cancel=None) -> int:
     made = 0
     for index in indexes:
+        if should_cancel and should_cancel():
+            break
         try:
             make_picture(state, index)
             latest = _document(state)
@@ -334,6 +404,8 @@ def _produce_indexes(state, indexes, after=None) -> int:
                     after()
                 except Exception:
                     pass
+            if should_cancel and should_cancel():
+                break
             if online.get("media_path") or online.get("look") == "kinetic":
                 make_move(state, index)
                 made += 1
@@ -354,6 +426,12 @@ def _produce_indexes(state, indexes, after=None) -> int:
                 after()
             except Exception:
                 pass
+    try:
+        from app.services.nano_banana_pipeline import export_nano_banana_queue
+
+        export_nano_banana_queue(state)
+    except Exception:
+        pass
     return made
 
 
@@ -475,6 +553,7 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         if same:
             spoken = beat.get("text") or ""
             break
+    from app.services.look_models import direct_scene_prompt, look_prompt, move_prompt
     from app.services.scene_beats import animation_brief, cast_aliases, clean_rows, map_rows, scene_rows
 
     mapping = document.get("cast_map") if isinstance(document.get("cast_map"), dict) else cast_aliases(
@@ -483,8 +562,15 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
     )
     if isinstance(fields.get("rows"), list):
         people = map_rows(clean_rows(fields.get("rows")), mapping)
+        if not characters and people:
+            characters = " and ".join(dict.fromkeys(row["who"] for row in people if row.get("who")))
+        if not action and people:
+            action = "; ".join(dict.fromkeys(row["does"] for row in people if row.get("does")))
+        if not motion and people:
+            motion = "; ".join(dict.fromkeys(row["move"] for row in people if row.get("move")))
     else:
         people = map_rows(scene_rows(characters, action, motion, spoken), mapping)
+    show = bool(characters or action or motion or label or people)
     storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
     if isinstance(storyline, dict):
         active = str(storyline.get("active") or "")
@@ -505,8 +591,8 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
                     same = False
                 if not same:
                     continue
-                beat["show"] = True
-                beat["kind"] = "picture"
+                beat["show"] = show
+                beat["kind"] = "picture" if show else "speaker"
                 beat["characters"] = characters
                 beat["action"] = action
                 beat["motion"] = motion
@@ -525,8 +611,50 @@ def save_scene(state, index: int, fields: dict | None) -> dict:
         online["motion"] = motion
         online["words"] = label
         online["rows"] = people
-        online["animation"] = animation_brief(people, online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
-        online["show"] = bool(characters or action or motion or label or people)
+        online["show"] = show
+        online["motion_card"] = {}
+        online["prompt_edited"] = False
+        online["animation_prompt_edited"] = False
+        if not show:
+            online["animation"] = ""
+            online["prompt"] = ""
+            online["animation_prompt"] = ""
+        else:
+            look = str(online.get("look") or selected_look(state) or document.get("look") or "").strip()
+            if look:
+                online["look"] = look
+                _ensure_visual_lock(document, look)
+            ctx = _picture_context(document, beat, online)
+            if look:
+                ctx["look"] = look
+            if look == "kinetic":
+                online["prompt"] = _kinetic_prompt(document, beat, online)
+            else:
+                directed = direct_scene_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    ctx,
+                )
+                online["prompt"] = directed or look_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    ctx,
+                )
+            story_line = cloud_story_line(document, beat, online)
+            brief_line = animation_brief(people)
+            _motion_card(document, beat, online, _joined(story_line, brief_line) if brief_line else story_line)
+            online["animation"] = animation_brief(people, online.get("motion_card") if isinstance(online.get("motion_card"), dict) else None)
+            online["animation_prompt"] = move_prompt(
+                online.get("subject") or online.get("words") or "",
+                online.get("action") or "",
+                {
+                    **ctx,
+                    "prompt": online["prompt"],
+                    **({"motion_card": online.get("motion_card")} if isinstance(online.get("motion_card"), dict) and online.get("motion_card") else {}),
+                },
+            )
+            if not online.get("animation"):
+                online["animation"] = animation_brief(people)
         beat["online"] = online
     _remember(state, document)
     return document
@@ -728,6 +856,7 @@ def merge_scenes(state, index: int) -> dict:
     }
     beats[position:position + 2] = [merged]
     document["beats"] = _relink_beats(beats)
+    document["lines_edited"] = True
     document["built_at"] = datetime.now(timezone.utc).isoformat()
     _remember(state, document)
     _write_active_scene_beats(state, document["beats"])
@@ -768,6 +897,7 @@ def divide_scene(state, index: int, at_word: int) -> dict:
     second["choice"] = {"story": "", "picture": "", "move": ""}
     beats[position:position + 1] = [first, second]
     document["beats"] = _relink_beats(beats)
+    document["lines_edited"] = True
     document["built_at"] = datetime.now(timezone.utc).isoformat()
     _remember(state, document)
     _write_active_scene_beats(state, document["beats"])
@@ -867,21 +997,42 @@ def scene_queries(online: dict, spoken: str) -> list:
     lowered = spoken.lower()
     if lowered.startswith("number "):
         plain = " ".join(spoken.split()[2:]).lstrip(", ")
+    # Extract clean short photographic keywords (<= 60 chars) so Pexels & Pixabay (< 100 char limit) return crisp matches
+    import re as _re
+    _stop = {
+        "the", "and", "for", "with", "that", "this", "from", "your", "our", "have", "into", "onto",
+        "just", "very", "here", "there", "when", "they", "them", "what", "which", "about", "because",
+        "dont", "don't", "youre", "you're", "thats", "that's", "we're", "host", "guest", "visitor",
+        "character", "paper", "cutout", "sticker", "chrome", "border", "scrapbook", "zine", "rule", "number",
+    }
+    kw_tokens = [
+        w for w in _re.findall(r"[A-Za-z][A-Za-z'-]{2,}", f"{subject} {online.get('words') or ''} {plain}")
+        if w.lower() not in _stop
+    ]
+    short_kw = " ".join(dict.fromkeys(kw_tokens[:5]))[:60].strip()
+
+    def _cap(q: str, limit: int = 85) -> str:
+        q = " ".join(str(q or "").split()).strip()
+        if len(q) <= limit:
+            return q
+        return q[:limit].rsplit(" ", 1)[0].strip()
+
     queries = []
     for item in (
         action_query,
+        short_kw,
         plain,
         spoken,
         " ".join(part for part in (subject, brief) if part) or brief,
         " ".join(part for part in (subject, action) if part),
     ):
-        item = " ".join(item.split())
+        item = _cap(item, 85)
         if item and item not in queries:
             queries.append(item)
     return queries[:5]
 
 
-def scene_review_brief(online: dict, spoken: str) -> str:
+def scene_review_brief(online: dict, spoken: str, *, photo_only: bool = False) -> str:
     """The visible action the picture or clip has to show."""
     online = online or {}
     parts = []
@@ -899,6 +1050,14 @@ def scene_review_brief(online: dict, spoken: str) -> str:
     action = "; ".join(parts)
     spoken = " ".join(str(spoken or "").split())
     look = str(online.get("look") or "").strip()
+    if photo_only:
+        subject = " ".join(str(online.get("subject") or online.get("words") or "").split())
+        return " ".join(part for part in (
+            f"Subject: {subject}." if subject else "",
+            f"Action: {action}." if action else "",
+            f"Spoken line: {spoken}." if spoken else "",
+            "Approve any crisp, high-quality real photograph that clearly depicts the objects, people, or setting of this line (it will be stylized into a mixed-media cutout afterwards).",
+        ) if part)
     look_line = ""
     if look:
         from app.services.look_models import look_brief
@@ -912,29 +1071,101 @@ def scene_review_brief(online: dict, spoken: str) -> str:
     ) if part)
 
 
-def picture_has_letters(path: str) -> bool:
-    """A still with written words is not the picture for this line."""
+def _asset_stem(state, index: int) -> str:
+    """Keep Story 1 on compare_{index}; scope later Try Again versions so prior story files stay intact."""
+    storyline = (getattr(state, "ai_ingestion", None) or {}).get("storyline")
+    if isinstance(storyline, dict):
+        versions = storyline.get("versions") if isinstance(storyline.get("versions"), list) else []
+        active = str(storyline.get("active") or "").strip()
+        first_id = str((versions[0] or {}).get("id") or "").strip() if versions and isinstance(versions[0], dict) else ""
+        if active and len(versions) > 1 and active != first_id:
+            safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in active).strip("_")
+            if safe:
+                return f"{safe}_compare_{index}"
+    return f"compare_{index}"
+
+
+def picture_reject_reason(
+    path: str,
+    look: str = "",
+    *,
+    subject: str = "",
+    action: str = "",
+    spoken: str = "",
+) -> str:
+    """Reject a still that has letters, a grid/contact sheet, violates the selected look, or ignores the scene subject/action."""
     if _under_test() or not path:
-        return False
+        return ""
     from pathlib import Path
 
     file = Path(path)
     if not file.is_file():
-        return False
+        return ""
+    reject_rule = ""
+    look_label = ""
+    if look:
+        try:
+            from app.services.look_models import look_details
+            card = look_details(look)
+            look_label = str(card.get("label") or look)
+            reject_rule = str(card.get("reject") or "")
+        except Exception:
+            pass
+    scene_bits = []
+    if subject:
+        scene_bits.append(f"Expected subject: {subject}.")
+    if action:
+        scene_bits.append(f"Expected action/props: {action}.")
+    if spoken:
+        scene_bits.append(f"Spoken line: {spoken}.")
+    scene_check = (
+        " " + " ".join(scene_bits)
+        + " Set wrong_subject true if the image is a generic disconnected portrait/headshot staring at the camera or completely misses the expected objects, props, or action."
+        if scene_bits
+        else ""
+    )
     try:
         import base64
         from app.services.editorial_planner import gemini_json
 
         raw = file.read_bytes()
+        prompt = (
+            "Inspect this image as a strict visual quality gate. "
+            "Return JSON: {\"letters\": false, \"grid\": false, \"wrong_look\": false, \"wrong_subject\": false, \"reason\": \"\"}. "
+            "Set letters true if readable text, words, captions, or watermarks are visible. "
+            "Set grid true if it is a multi-panel grid, sprite sheet, contact sheet, or grid of variations instead of one cohesive scene. "
+            + (f"Selected look is {look_label}. {reject_rule} Set wrong_look true if the image violates this look." if look_label else "")
+            + scene_check
+        )
         data = gemini_json(
-            "Look at this picture. Return JSON with letters true when any letter, number, or caption is visible, otherwise false.",
+            prompt,
             timeout=25,
             image_parts=[{"inlineData": {"data": base64.b64encode(raw).decode(), "mimeType": "image/png" if file.suffix.lower() == ".png" else "image/jpeg"}}],
             max_requests=2,
         )
-        return bool(isinstance(data, dict) and data.get("letters") is True)
+        if not isinstance(data, dict):
+            return ""
+        reasons = []
+        if data.get("letters") is True:
+            reasons.append("visible letters or text")
+        if data.get("grid") is True:
+            reasons.append("multi-panel grid or contact sheet")
+        if data.get("wrong_look") is True:
+            reasons.append(str(data.get("reason") or f"does not match {look_label} look").strip())
+        if data.get("wrong_subject") is True:
+            detail = str(data.get("reason") or "does not show the requested scene subject or action").strip()
+            if detail not in reasons:
+                reasons.append(detail)
+        return "; ".join(reasons)
     except Exception:
+        return ""
+
+
+def picture_has_letters(path: str) -> bool:
+    """A still with written words is not the picture for this line."""
+    if _under_test() or not path:
         return False
+    return "letters" in picture_reject_reason(path)
 
 
 def _clip_frame(item: dict) -> str:
@@ -1059,11 +1290,26 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if beat is None:
         raise ValueError("That line is not in this comparison.")
     online = dict(beat.get("online") or {})
+    prev_sig = (
+        str(online.get("subject") or ""),
+        str(online.get("action") or ""),
+        str(online.get("motion") or ""),
+        str(online.get("words") or ""),
+        json.dumps(online.get("rows") or [], sort_keys=True),
+    )
     supplied = _supplied(reading)
     if supplied:
         online.update(supplied)
         online["show"] = True
         online["note"] = ""
+    new_sig = (
+        str(online.get("subject") or ""),
+        str(online.get("action") or ""),
+        str(online.get("motion") or ""),
+        str(online.get("words") or ""),
+        json.dumps(online.get("rows") or [], sort_keys=True),
+    )
+    supplied_changed = bool(supplied) and (new_sig != prev_sig)
     if not (online.get("subject") or online.get("action") or online.get("words")):
         people = [str(row.get("who") or "").strip() for row in (online.get("rows") or []) if isinstance(row, dict)]
         people = [who for who in people if who and who != "Person"]
@@ -1077,12 +1323,70 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     if not online.get("subject"):
         online["subject"] = online.get("words") or ""
     online["show"] = True
+    prev_look = str(online.get("look") or "").strip()
+    prev_prompt_look = str(online.get("prompt_look") or "").strip()
     look = selected_look(state)
+    from app.services.knowledge_sync import load_director_notes, maybe_auto_pull_look
+    from app.services.look_models import style_dna
+
+    if look:
+        maybe_auto_pull_look(look)
+    current_dna_sig = f"{style_dna(look)}||{load_director_notes(look)}" if look else ""
+    prev_dna_sig = str(online.get("prompt_dna_sig") or "")
+    dna_changed = bool(prev_dna_sig and current_dna_sig and prev_dna_sig != current_dna_sig)
+    look_changed = bool(look and ((prev_look and prev_look != look) or (prev_prompt_look and prev_prompt_look != look) or dna_changed))
     online["look"] = look
+    if look_changed and not online.get("prompt_edited"):
+        online["prompt"] = ""
+        online["prompt_look"] = ""
+        online["prompt_dna_sig"] = ""
+        if not online.get("animation_prompt_edited"):
+            online["animation_prompt"] = ""
+    if look:
+        _ensure_visual_lock(document, look)
     picture_context = _picture_context(document, beat, online)
     picture_context["look"] = look
     if online.get("prompt_edited") and online.get("prompt"):
         picture_context["prompt"] = online.get("prompt")
+    elif look and look != "kinetic":
+        from app.services.look_models import direct_scene_prompt
+        from app.services.overlay_styles import look_source
+
+        if look_source(look) == "generate":
+            existing_prompt = " ".join(str(online.get("prompt") or "").split())
+            is_clean_directed = (
+                bool(existing_prompt)
+                and not supplied_changed
+                and not look_changed
+                and prev_prompt_look == look
+                and len(existing_prompt) <= 850
+                and not any(m in existing_prompt for m in ("Turnaround:", "Reject:", "Look: "))
+            )
+            if is_clean_directed:
+                picture_context["prompt"] = existing_prompt
+            else:
+                directed = direct_scene_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    picture_context,
+                )
+                if directed:
+                    picture_context["prompt"] = directed
+                    online["prompt"] = directed
+                    online["prompt_look"] = look
+                    online["prompt_dna_sig"] = current_dna_sig
+            if picture_context.get("prompt") and not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
+                from app.services.look_models import move_prompt
+
+                online["animation_prompt"] = move_prompt(
+                    online.get("subject") or online.get("words") or "",
+                    online.get("action") or "",
+                    {
+                        **picture_context,
+                        "prompt": picture_context["prompt"],
+                        **({"motion_card": online.get("motion_card")} if isinstance(online.get("motion_card"), dict) and online.get("motion_card") else {}),
+                    },
+                )
     _keep_edited_line(state, index, online)
     if not look:
         online["note"] = "Choose a look for this video, then make the picture."
@@ -1107,7 +1411,8 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         _remember(state, document)
         return document
     project_id = str(getattr(state, "id", "") or "preview")
-    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    stem = _asset_stem(state, index)
+    dest = settings.projects_dir / project_id / "assets" / stem
     made = None
     if look_source(look) == "stock":
         if not (online.get("prompt_edited") and online.get("prompt")):
@@ -1133,6 +1438,23 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                 "prompt": online.get("prompt") or "",
                 "note": found.get("note") or "",
             }
+        elif not _under_test():
+            from app.services.look_models import _gemini_still, compact_still_prompt
+
+            dest.mkdir(parents=True, exist_ok=True)
+            gem_prompt = compact_still_prompt(online.get("prompt") or "", look, limit=800)
+            gem_still, gem_note = _gemini_still(gem_prompt, dest / "still.png")
+            if gem_still and gem_still.get("path"):
+                made = {
+                    "still": gem_still["path"],
+                    "model": gem_still.get("model") or "gemini",
+                    "move": "",
+                    "move_model": "",
+                    "prompt": online.get("prompt") or "",
+                    "note": "",
+                }
+            elif gem_note:
+                made = {"still": "", "model": "", "error": gem_note, "prompt": online.get("prompt") or ""}
     else:
         made = generate_paper_cut(
             online.get("subject") or online.get("words") or "",
@@ -1144,53 +1466,226 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
         )
     if made and made.get("prompt") and not online.get("prompt_edited"):
         online["prompt"] = made.get("prompt")
-    if made and made.get("still") and picture_has_letters(made.get("still")):
-        made = {**(made or {}), "still": "", "model": ""}
+    def _qa_check(still_path: str) -> str:
+        try:
+            return picture_reject_reason(
+                still_path,
+                look,
+                subject=str(online.get("subject") or online.get("words") or ""),
+                action=str(online.get("action") or ""),
+                spoken=str(beat.get("text") or ""),
+            )
+        except TypeError:
+            return picture_reject_reason(still_path, look)
+
+    reject_reason = ""
+    rejected_source = ""
+    rejected_model = ""
+    if made and made.get("still"):
+        reject_reason = _qa_check(made.get("still"))
+        if reject_reason:
+            rejected_source = str(made.get("still") or "")
+            rejected_model = str(made.get("model") or "")
+    if reject_reason and look_source(look) != "stock":
+        tightened = dict(picture_context)
+        base_prompt = (made or {}).get("prompt") or online.get("prompt") or ""
+        if base_prompt:
+            tightened["prompt"] = (
+                f"Single clean full-bleed scene only. Strictly avoid: {reject_reason}. " + base_prompt
+            )
+        retried = generate_paper_cut(
+            online.get("subject") or online.get("words") or "",
+            online.get("action") or "",
+            dest,
+            tightened,
+            include_move=False,
+            seed=index + 51,
+        )
+        if retried and retried.get("still"):
+            retry_reject = _qa_check(retried.get("still"))
+            if not retry_reject:
+                made = retried
+                reject_reason = ""
+                rejected_source = ""
+                rejected_model = ""
+            else:
+                reject_reason = retry_reject
+                rejected_source = str(retried.get("still") or rejected_source)
+                rejected_model = str(retried.get("model") or rejected_model)
+    if reject_reason:
+        # Automatic Nano Banana API rescue when free Flux/Cloudflare was rejected by vision QA.
+        if look_source(look) != "stock":
+            from app.services.nano_banana_pipeline import nano_banana_still
+
+            nb_prompt = (made or {}).get("prompt") or online.get("prompt") or ""
+            nb_still, _nb_note = nano_banana_still(nb_prompt, dest / "still_nb.png", picture_context.get("anchors"), look=look)
+            if nb_still and nb_still.get("path"):
+                nb_reject = _qa_check(nb_still["path"])
+                if not nb_reject:
+                    made = {
+                        "still": nb_still["path"],
+                        "model": nb_still.get("model") or "nano-banana-pro-preview",
+                        "move": "",
+                        "move_model": "",
+                        "prompt": nb_prompt,
+                        "note": "",
+                    }
+                    reject_reason = ""
+                    rejected_source = ""
+                    rejected_model = ""
+    if reject_reason:
+        made = {
+            **(made or {}),
+            "still": "",
+            "model": "",
+            "rejected_still": rejected_source,
+            "rejected_model": rejected_model,
+            "rejected_reason": reject_reason,
+            "error": f"Rejected generated picture ({reject_reason}).",
+        }
     backup = made if made and made.get("still") and made.get("model") == "flux" else None
-    if backup and backup.get("still") and not picture_has_letters(backup.get("still")):
+    if backup and backup.get("still"):
         made = backup
     elif not made or not made.get("still"):
-        found = find_online_scene(
-            project_id,
-            scene_queries(online, beat.get("text") or ""),
-            "image",
-            scene_review_brief(online, beat.get("text") or ""),
-        )
-        if found.get("path"):
-            from pathlib import Path
+        from app.services.fallback_policy import still_exhausted_fallback
 
-            dest.mkdir(parents=True, exist_ok=True)
-            source = Path(found["path"])
-            still = dest / f"still{source.suffix or '.jpg'}"
-            still.write_bytes(source.read_bytes())
+        last_resort_mode = still_exhausted_fallback(look)
+        if last_resort_mode in {"stock_styled", "look_card"} or look_source(look) == "stock":
+            use_photo_stylize = last_resort_mode == "stock_styled" and look_source(look) != "stock"
+            found = find_online_scene(
+                project_id,
+                scene_queries(online, beat.get("text") or ""),
+                "image",
+                scene_review_brief(online, beat.get("text") or "", photo_only=use_photo_stylize),
+            )
+            if found.get("path"):
+                from pathlib import Path
+
+                dest.mkdir(parents=True, exist_ok=True)
+                source = Path(found["path"])
+                if use_photo_stylize:
+                    from app.services.fallback_policy import stylize_stock_for_look
+
+                    styled = stylize_stock_for_look(
+                        source,
+                        dest / "still_styled.png",
+                        look=look,
+                        subject=str(online.get("subject") or ""),
+                        words=str(online.get("words") or ""),
+                    )
+                    still = Path(styled["path"])
+                    model_tag = f"{found.get('model') or 'stock'}_styled"
+                else:
+                    still = dest / f"still{source.suffix or '.jpg'}"
+                    still.write_bytes(source.read_bytes())
+                    model_tag = found.get("model") or "online"
+                made = {
+                    "still": str(still),
+                    "model": model_tag,
+                    "move": "",
+                    "move_model": "",
+                    "prompt": (made or {}).get("prompt") or "",
+                    "note": found.get("note") or "",
+                }
+            elif made and made.get("model") == "flux":
+                made = {**(made or {}), "still": "", "model": ""}
+        # Universal Last-Resort Override (`look_card` or `stock_styled` with 0 stock hits):
+        # Never leave a live story with blank dead stretches when every online image provider fails.
+        import os as _os
+
+        allow_last_resort = (not _under_test()) or _os.getenv("LAST_RESORT_LIVE") == "1"
+        if (not made or not made.get("still")) and allow_last_resort and last_resort_mode in {"look_card", "stock_styled"}:
+            from app.services.fallback_policy import render_look_fallback_still
+
+            prev_rejected_still = str((made or {}).get("rejected_still") or "")
+            prev_rejected_reason = str((made or {}).get("rejected_reason") or "")
+            prev_rejected_model = str((made or {}).get("rejected_model") or "")
+            if prev_rejected_still:
+                from pathlib import Path
+
+                src_rej = Path(prev_rejected_still)
+                if src_rej.is_file():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    cand = dest.parent / f"{stem}_candidate{src_rej.suffix or '.jpg'}"
+                    if cand.resolve() != src_rej.resolve():
+                        cand.write_bytes(src_rej.read_bytes())
+                    online["rejected_media_path"] = str(cand)
+                    online["rejected_media_url"] = f"/api/media/{project_id}/asset/{cand.name}"
+                    online["rejected_model"] = prev_rejected_model
+                    online["rejected_reason"] = prev_rejected_reason
+            fallback_card = render_look_fallback_still(
+                dest / "fallback_card.png",
+                look=look,
+                subject=str(online.get("subject") or ""),
+                words=str(online.get("words") or ""),
+                spoken=str(beat.get("text") or ""),
+            )
             made = {
-                "still": str(still),
-                "model": found.get("model") or "online",
+                "still": fallback_card["path"],
+                "model": "fallback_card",
                 "move": "",
                 "move_model": "",
-                "prompt": (made or {}).get("prompt") or "",
-                "note": found.get("note") or "",
+                "prompt": (made or {}).get("prompt") or online.get("prompt") or "",
+                "note": "Fallback look card rendered because online image providers are at limit (queued for Nano Banana upgrade).",
             }
-        elif made and made.get("model") == "flux":
-            made = {**(made or {}), "still": "", "model": ""}
     if not made or not made.get("still"):
         kept_path = str(online.get("media_path") or "")
         kept_model = str(online.get("still_model") or "")
+        rejected_file = str((made or {}).get("rejected_still") or "")
+        rejected_why = str((made or {}).get("rejected_reason") or "")
+        rejected_by = str((made or {}).get("rejected_model") or "")
+        if rejected_file:
+            from pathlib import Path
+
+            src = Path(rejected_file)
+            if src.is_file():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                candidate = dest.parent / f"{stem}_candidate{src.suffix or '.jpg'}"
+                if candidate.resolve() != src.resolve():
+                    candidate.write_bytes(src.read_bytes())
+                online["rejected_media_path"] = str(candidate)
+                online["rejected_media_url"] = f"/api/media/{project_id}/asset/{candidate.name}"
+                online["rejected_model"] = rejected_by
+                online["rejected_reason"] = rejected_why
         if kept_path and kept_model not in {"", "flux"} and not picture_has_letters(kept_path):
-            online["note"] = "The new picture did not come back. The picture already on this line stays."
+            reason = (
+                f"Rejected generated picture ({rejected_why})."
+                if rejected_why and online.get("rejected_media_url")
+                else ((made or {}).get("error") or "The new picture did not come back.")
+            )
+            online["still_error"] = reason
+            online["note"] = (
+                f"Rejected generated picture ({rejected_why}). Preview shown below if you want to use it; current picture stays."
+                if rejected_why and online.get("rejected_media_url")
+                else "The new picture did not come back. The picture already on this line stays."
+            )
         else:
             online["media_path"] = ""
             online["media_url"] = ""
             online["still_model"] = ""
-            online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
+            online["move_path"] = ""
+            online["move_url"] = ""
+            online["move_model"] = ""
+            still_err = (
+                f"Rejected generated picture ({rejected_why})."
+                if rejected_why and online.get("rejected_media_url")
+                else ((made or {}).get("error") or "No picture was returned by the image providers.")
+            )
+            online["still_error"] = still_err
+            online["move_error"] = "Animation skipped because the static picture was not created."
+            if rejected_why and online.get("rejected_media_url"):
+                online["note"] = f"Rejected generated picture ({rejected_why}). Preview shown below — choose Use this picture to apply it anyway."
+            else:
+                online["note"] = (made or {}).get("error") or "The graphic did not come back. This line stays on the speaker."
     else:
-        still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
+        still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
+        is_fallback_card = (made.get("model") or "") == "fallback_card"
         kept = [
             (row.get("online") or {}).get("media_path")
             for row in document.get("beats") or []
             if (row.get("online") or {}).get("media_path")
         ]
-        if _same_graphic(still, kept):
+        if not is_fallback_card and _same_graphic(still, kept):
             still.unlink(missing_ok=True)
             if look_source(look) != "stock":
                 made = generate_paper_cut(
@@ -1202,28 +1697,99 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                     seed=index + 101,
                 )
             if made and made.get("still"):
-                still, move, move_url = _publish_pair(made, dest.parent, f"compare_{index}", project_id)
-        if not still.is_file() or _same_graphic(still, kept):
+                still, move, move_url = _publish_pair(made, dest.parent, stem, project_id)
+        if not still.is_file() or (not is_fallback_card and _same_graphic(still, kept)):
             if still.is_file():
                 still.unlink(missing_ok=True)
             online["media_path"] = ""
             online["media_url"] = ""
             online["move_path"] = ""
             online["move_url"] = ""
-            online["note"] = " ".join(part for part in (
+            dup_msg = " ".join(part for part in (
                 (made or {}).get("note"),
                 "The backup returned the same graphic as another line, so this line stays on the speaker.",
             ) if part)
+            online["still_error"] = dup_msg
+            online["move_error"] = "Animation skipped because the duplicate backup still was discarded."
+            online["note"] = dup_msg
         else:
+            if not is_fallback_card:
+                _clear_rejected_candidate(state, online, settings)
             online["media_path"] = str(still)
             online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
             online["move_path"] = move
             online["move_url"] = move_url
             online["still_model"] = made.get("model") or ""
             online["move_model"] = made.get("move_model") or ""
+            online["still_error"] = ""
+            if move:
+                online["move_error"] = ""
             if not online.get("prompt_edited"):
                 online["prompt"] = made.get("prompt") or ""
-            online["note"] = ""
+            online["note"] = str(made.get("note") or "") if is_fallback_card else ""
+    beat["online"] = online
+    _remember(state, document)
+    return document
+
+
+def _clear_rejected_candidate(state, online: dict, settings) -> None:
+    """Remove any temporary rejected-picture preview from disk and state."""
+    path = str(online.get("rejected_media_path") or "")
+    if path:
+        _unlink_asset(state, path, settings)
+    online["rejected_media_path"] = ""
+    online["rejected_media_url"] = ""
+    online["rejected_model"] = ""
+    online["rejected_reason"] = ""
+
+
+def accept_rejected_picture(state, index: int) -> dict:
+    """Promote a rejected candidate picture so the editor can use and animate it anyway."""
+    from pathlib import Path
+    from app.core.config import settings
+
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That line is not in this comparison.")
+    online = dict(beat.get("online") or {})
+    candidate_path = str(online.get("rejected_media_path") or "")
+    candidate = Path(candidate_path) if candidate_path else None
+    if not candidate or not candidate.is_file():
+        raise ValueError("No rejected picture preview is saved on this scene.")
+    project_id = str(getattr(state, "id", "") or "preview")
+    stem = _asset_stem(state, index)
+    folder = settings.projects_dir / project_id / "assets"
+    still, _move, _move_url = _publish_pair({"still": str(candidate)}, folder, stem, project_id)
+    model = str(online.get("rejected_model") or "online")
+    _clear_rejected_candidate(state, online, settings)
+    online["show"] = True
+    online["media_path"] = str(still)
+    online["media_url"] = f"/api/media/{project_id}/asset/{still.name}"
+    online["still_model"] = model
+    online["move_path"] = ""
+    online["move_url"] = ""
+    online["move_model"] = ""
+    online["still_error"] = ""
+    online["move_error"] = ""
+    online["note"] = "Using the reviewed picture. Drawing the animation next."
+    beat["online"] = online
+    _remember(state, document)
+    return document
+
+
+def discard_rejected_picture(state, index: int) -> dict:
+    """Discard a rejected candidate preview without using it."""
+    from app.core.config import settings
+
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That line is not in this comparison.")
+    online = dict(beat.get("online") or {})
+    _clear_rejected_candidate(state, online, settings)
+    if str(online.get("note") or "").startswith("Rejected generated picture"):
+        online["note"] = "Rejected picture discarded."
     beat["online"] = online
     _remember(state, document)
     return document
@@ -1285,33 +1851,56 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
             online["subject"] = " and ".join(mapped_subject)
     brief = animation_brief(people)
     online["animation"] = brief
-    names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict)}
+    names = {str(row.get("who") or "").strip().lower() for row in people if isinstance(row, dict) and str(row.get("who") or "").strip()}
+    for part in str(online.get("subject") or "").replace(" and ", ",").split(","):
+        cleaned = part.strip().lower()
+        if cleaned:
+            names.add(cleaned)
     anchors = []
     looks = []
-    for item in document.get("cast_bible") or []:
-        if not isinstance(item, dict):
-            continue
+    all_bible = [item for item in (document.get("cast_bible") or []) if isinstance(item, dict)]
+    for item in all_bible:
         bible_name = str(item.get("name") or "").strip().lower()
         mapped_bible = map_cast_name(bible_name, mapping).lower()
-        if bible_name not in names and mapped_bible not in names:
+        matched = (
+            bible_name in names
+            or mapped_bible in names
+            or any(bible_name and (bible_name in n or n in bible_name) for n in names)
+        )
+        if not matched:
             continue
         path = str(item.get("anchorImagePath") or "")
         if path:
             anchors.append(path)
         looks.append(item)
+    scene_bible = looks if looks else (all_bible if len(all_bible) <= 2 else [])
+    scene_cast = [str(row.get("who") or "").strip() for row in people if isinstance(row, dict) and str(row.get("who") or "").strip()]
+    cast_names = list(dict.fromkeys(scene_cast or list(document.get("cast") or [])))
+    visual_lock = document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
     context = {
         "story": document.get("story_online") or "",
         "before": beat.get("before") or "",
         "spoken": spoken,
         "after": beat.get("after") or "",
         "on_line": brief,
-        "cast": ", ".join(document.get("cast") or []),
-        "bible": bible_line(looks or document.get("cast_bible") or []),
+        "cast": ", ".join(cast_names),
+        "bible": bible_line(scene_bible),
         "anchors": anchors,
+        "style_dna": str(visual_lock.get("style_dna") or ""),
+        "director_notes": str(visual_lock.get("director_notes") or ""),
+        "world": str(visual_lock.get("world") or ""),
     }
     context["look"] = str(online.get("look") or document.get("look") or "")
-    if online.get("prompt_edited") and online.get("prompt"):
-        context["prompt"] = online.get("prompt")
+    existing_prompt = " ".join(str(online.get("prompt") or "").split())
+    is_directed_prompt = (
+        bool(existing_prompt)
+        and len(existing_prompt) <= 850
+        and not any(m in existing_prompt for m in ("Turnaround:", "Reject:", "Look: "))
+    )
+    if (online.get("prompt_edited") and existing_prompt) or is_directed_prompt:
+        context["prompt"] = existing_prompt
+    if isinstance(online.get("motion_card"), dict) and online.get("motion_card"):
+        context["motion_card"] = online.get("motion_card")
     if not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
         online["animation_prompt"] = move_prompt(online.get("subject") or "", online.get("action") or "", context)
     return context
@@ -1407,8 +1996,12 @@ def cloud_story_line(document: dict, beat: dict, online: dict) -> str:
         return line
     from app.services.tactile_explainer import story_plan
 
+    look = str(online.get("look") or document.get("look") or "").strip()
     try:
-        planned = story_plan([{"text": beat.get("text") or ""}])
+        try:
+            planned = story_plan([{"text": beat.get("text") or ""}], look=look)
+        except TypeError:
+            planned = story_plan([{"text": beat.get("text") or ""}])
     except Exception:
         planned = {}
     if not isinstance(planned, dict):
@@ -1457,6 +2050,7 @@ def make_move(state, index: int) -> dict:
     look = str(online.get("look") or selected_look(state))
     if look != "kinetic" and not online.get("media_path"):
         online["note"] = "The graphic is not ready yet."
+        online["move_error"] = "Static picture is not created yet, so animation could not run."
         beat["online"] = online
         _remember(state, document)
         return document
@@ -1472,15 +2066,18 @@ def make_move(state, index: int) -> dict:
     from app.core.config import settings
 
     project_id = str(getattr(state, "id", "") or "preview")
-    dest = settings.projects_dir / project_id / "assets" / f"compare_{index}"
+    stem = _asset_stem(state, index)
+    dest = settings.projects_dir / project_id / "assets" / stem
     rendered = {}
     if look == "kinetic":
         from app.services.remotion_render import render_line_move
 
         rendered = render_line_move(state, beat, online, dest / "move.mp4")
     elif look:
-        from app.services.look_models import animate, move_prompt
+        import os
+        from app.services.look_models import animate, animate_paper_still, move_prompt
         from app.services.overlay_styles import picture_look
+        from app.services.remotion_render import render_line_move
 
         if not picture_look(look):
             rendered = {"error": "Choose a look for this video, then make the animation."}
@@ -1489,10 +2086,19 @@ def make_move(state, index: int) -> dict:
             context["look"] = look
             prompt = online.get("animation_prompt") if online.get("animation_prompt_edited") and online.get("animation_prompt") else move_prompt(online.get("subject") or "", online.get("action") or "", context)
             online["animation_prompt"] = prompt
-            rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+            engine = os.getenv("ANIMATION_ENGINE", "remotion").strip().lower()
+            under_pytest = bool(os.getenv("PYTEST_CURRENT_TEST"))
+            if engine != "ai":
+                remotion_try = render_line_move(state, beat, online, dest / "move.mp4")
+                if remotion_try.get("path"):
+                    rendered = remotion_try
+                elif under_pytest and remotion_try.get("error") == "Remotion is not run during tests.":
+                    rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
+                else:
+                    rendered = remotion_try
+            else:
+                rendered = animate(prompt, online.get("media_path"), dest / "move.mp4")
             if not rendered.get("path"):
-                from app.services.look_models import animate_paper_still
-
                 paper = animate_paper_still(
                     online.get("media_path"),
                     dest / "move.mp4",
@@ -1508,23 +2114,25 @@ def make_move(state, index: int) -> dict:
     if rendered.get("path"):
         if online.get("media_path"):
             _still = {"still": online["media_path"], "move": rendered["path"]}
-            _flat, move, move_url = _publish_pair(_still, dest.parent, f"compare_{index}", project_id)
+            _flat, move, move_url = _publish_pair(_still, dest.parent, stem, project_id)
         else:
             from pathlib import Path
 
-            flat_move = dest.parent / f"compare_{index}.mp4"
+            flat_move = dest.parent / f"{stem}.mp4"
             flat_move.write_bytes(Path(rendered["path"]).read_bytes())
             move = str(flat_move)
             move_url = f"/api/media/{project_id}/asset/{flat_move.name}"
         online["move_path"] = move
         online["move_url"] = move_url
         online["move_model"] = rendered.get("model") or "online"
+        online["move_error"] = ""
         online["note"] = "The move is on this line."
     else:
         online["move_path"] = ""
         online["move_url"] = ""
         online["move_model"] = ""
         detail = rendered.get("error") or "The move did not come back."
+        online["move_error"] = detail
         online["note"] = f"The cloud story is on this line. {detail}"
     beat["online"] = online
     _remember(state, document)
@@ -1596,6 +2204,7 @@ def place_made_scenes(state) -> int:
     if not ready and document.get("making"):
         return 0
     graphics, count = _place_ready(state, ready, document)
+    _remember(state, document)
     state.graphics = graphics
     if count:
         _mark_story_applied(state)
@@ -1614,17 +2223,47 @@ def apply_choices(state) -> dict:
         if row:
             ready.append(row)
     graphics, count = _place_ready(state, ready, document)
+    _remember(state, document)
     state.graphics = graphics
     return {"placed": count, "compare": _document(state)}
 
 
+def save_scene_layout(state, index: int, layout: str = "auto") -> dict:
+    """Save the per-scene overlay layout ('auto', 'full_cutaway', 'split_50_50', 'floating_card', or 'strip') and re-place overlays."""
+    from app.services.overlay_styles import OVERLAY_LAYOUTS
+
+    mode = str(layout or "auto").strip().lower()
+    if mode not in OVERLAY_LAYOUTS:
+        raise ValueError("Choose Auto, Full screen, 50/50 split, Floating card, or Strip.")
+    document = _document(state)
+    beat = next((row for row in document.get("beats") or [] if int(row.get("index", -1)) == int(index)), None)
+    if beat is None:
+        raise ValueError("That scene is not on this story.")
+    online = dict(beat.get("online") or {})
+    online["overlay_layout"] = "" if mode == "auto" else mode
+    beat["online"] = online
+    _remember(state, document)
+    place_made_scenes(state)
+    return _document(state)
+
+
 def _place_ready(state, ready: list, document: dict):
-    """Put an online file that already exists onto the timeline. Do not draw a board."""
-    from app.services.overlay_styles import _RETIRED, _hits, _occupied, look_overlay_ids, look_primary
+    """Put an online file that already exists onto the timeline with industry short-form overlay layouts."""
+    from app.services.overlay_styles import (
+        FINISHES,
+        _RETIRED,
+        _hits,
+        _occupied,
+        choose_overlay_layout,
+        look_overlay_ids,
+        look_primary,
+        overlay_layout_box,
+    )
     from app.services.shortform_pipeline import _graphic
 
     graphics = list(getattr(state, "graphics", None) or [])
     dropped = look_overlay_ids() | set(_RETIRED)
+    finish_effects = {str(item.get("style") or "") for item in FINISHES}
     kept = [
         graphic for graphic in graphics
         if not (
@@ -1632,16 +2271,30 @@ def _place_ready(state, ready: list, document: dict):
             and (getattr(graphic, "parameters", None) or {}).get("effect") in dropped
         )
     ]
-    spans = _occupied(kept)
+    # Decorative ambient finishes (film grain, light leaks, etc.) must not block story scenes at 0.00s.
+    blocking = [
+        graphic for graphic in kept
+        if not (
+            getattr(graphic, "template_id", "") == "look_effect"
+            and (getattr(graphic, "parameters", None) or {}).get("effect") in finish_effects
+        )
+    ]
+    spans = _occupied(blocking)
     placed = []
     by_text = {row.get("text"): row for row in document.get("beats") or []}
+    by_index = {int(row.get("index", -1)): row for row in document.get("beats") or [] if row.get("index") is not None}
     next_starts = [float(row.get("start") or 0) for row in ready]
+    look_id = selected_look(state) or str(document.get("look") or "flat_vector")
+    prev_layout = ""
+    total_ready = len(ready)
     for index, beat in enumerate(ready):
         if not beat.get("show") or not beat.get("media_path"):
             continue
-        source = by_text.get(beat.get("text")) or {}
+        source = by_index.get(int(beat.get("index", -1))) if beat.get("index") is not None else None
+        if source is None:
+            source = by_text.get(beat.get("text")) or {}
         start = float(beat.get("start") or 0)
-        end = min(float(beat.get("end") or start), start + 3.2)
+        end = min(float(beat.get("end") or start), start + 5.5)
         if end - start < 0.8:
             end = start + 1.2
         later = next((stamp for stamp in next_starts[index + 1:] if stamp > start), None)
@@ -1653,15 +2306,31 @@ def _place_ready(state, ready: list, document: dict):
             start = max([start] + [stop for begin, stop in spans if begin < end and stop > start])
             if end - start < 0.35:
                 continue
-        online = source.get("online") or {}
-        from app.services.overlay_styles import paper_overlay_box
+        online = source.get("online") if isinstance(source.get("online"), dict) else {}
         from app.services.subject_layers import speaker_head_band
 
         try:
             band = speaker_head_band(state, start)
         except Exception:
             band = None
-        box = paper_overlay_box(band)
+        layout_mode = choose_overlay_layout(
+            look_id,
+            scene_index=index,
+            total_scenes=total_ready,
+            duration=end - start,
+            subject=str(beat.get("characters") or online.get("subject") or ""),
+            action=str(beat.get("action") or online.get("action") or ""),
+            text=str(beat.get("text") or ""),
+            prev_layout=prev_layout,
+            preferred=str(online.get("overlay_layout") or ""),
+        )
+        prev_layout = layout_mode
+        box = overlay_layout_box(layout_mode, look_id, band)
+        if isinstance(source.get("online"), dict):
+            source["online"]["overlay_layout_resolved"] = box["layout"]
+        motion_card = online.get("motion_card") if isinstance(online.get("motion_card"), dict) else {}
+        focus_x = float(motion_card.get("focusX") if motion_card.get("focusX") is not None else 0.5)
+        focus_y = float(motion_card.get("focusY") if motion_card.get("focusY") is not None else 0.48)
         graphic = _graphic(
             f"compare_{int(beat.get('index') or len(placed))}_{int(start * 100)}",
             start,
@@ -1681,17 +2350,26 @@ def _place_ready(state, ready: list, document: dict):
                 "move_url": online.get("move_url") or "",
                 "still_model": online.get("still_model") or "",
                 "move_model": online.get("move_model") or "",
-                "motion": online.get("motion_card") or {},
+                "motion": motion_card,
                 "cloud_story": online.get("cloud_story") or "",
                 "line": beat.get("text") or "",
                 "scene_start": round(start, 2),
+                "scene_end": round(end, 2),
                 "motion_curve": "ease_out",
                 "picture_plan": "story",
                 "overlay_kind": overlay_kind(beat.get("media_path") or "", online.get("move_path") or ""),
+                "overlay_layout": box["layout"],
                 "overlay_top": box["top"],
                 "overlay_height": box["height"],
                 "overlay_width": box["width"],
                 "overlay_section": box["section"],
+                "overlay_radius": box["radius"],
+                "overlay_border": box["border"],
+                "overlay_fit": box["fit"],
+                "speaker_focus_y": box.get("speaker_focus_y", 0.35),
+                **({"speaker_head_top": round(float(band[0]), 3), "speaker_head_bottom": round(float(band[1]), 3)} if band else {}),
+                "focus_x": round(focus_x, 2),
+                "focus_y": round(focus_y, 2),
             },
         )
         from pathlib import Path

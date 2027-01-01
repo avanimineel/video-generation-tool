@@ -87,8 +87,9 @@ def test_a_fixed_chart_is_not_offered_as_a_look():
     offered = {row["id"] for row in looks_for_domain("education")}
     assert offered == {
         "paper_cut", "flat_vector", "kinetic", "whiteboard", "stock", "clay",
-        "anime", "comic", "collage", "infographic", "cinematic", "watercolor",
+        "anime", "comic", "collage", "infographic", "cinematic", "watercolor", "y2k_scrapbook",
     }
+    assert look_from_styles(["y2k_scrapbook_scene", "sfx"]) == "y2k_scrapbook"
     assert {row["club"] for row in looks_for_domain("education")} == {"picture", "type"}
     assert look_from_styles(["flat_cartoon", "sfx"]) == "flat_vector"
     assert look_from_styles(["stock_scene"]) == "stock"
@@ -209,3 +210,89 @@ def test_punch_in_adds_a_short_zoom_on_a_number():
     assert graphics[0].parameters["end_scale"] == 1.12
     assert graphics[0].parameters["motion_curve"] == "ease_out"
     assert graphics[0].parameters["motion_frames"] == 12
+
+
+def test_industry_overlay_layout_planner_and_paint_modes(tmp_path):
+    from PIL import Image
+    from app.services.overlay_styles import choose_overlay_layout, overlay_layout_box, paint_look_effect
+
+    assert choose_overlay_layout("flat_vector", scene_index=0, total_scenes=6, duration=4.5, subject="Reader and Audiobook") == "split_50_50"
+    assert choose_overlay_layout("cinematic", scene_index=0, total_scenes=6, duration=4.5, subject="Office") == "full_cutaway"
+    assert choose_overlay_layout("flat_vector", scene_index=2, total_scenes=6, duration=4.0, subject="Crossover Chart", prev_layout="split_50_50") == "full_cutaway"
+    assert choose_overlay_layout("flat_vector", scene_index=1, total_scenes=6, duration=1.5, subject="Reader and Scale", prev_layout="split_50_50") == "floating_card"
+    assert choose_overlay_layout("flat_vector", scene_index=3, total_scenes=6, duration=4.0, subject="Reader", prev_layout="split_50_50", preferred="full_cutaway") == "full_cutaway"
+    assert choose_overlay_layout("y2k_scrapbook", scene_index=0, total_scenes=5, duration=3.5, subject="Boombox") == "split_50_50"
+    y2k_box = overlay_layout_box("floating_card", "y2k_scrapbook", (0.24, 0.50))
+    assert y2k_box["border"] == "#FF3EA5"
+    assert y2k_box["radius"] == 8
+
+    card_box = overlay_layout_box("floating_card", "flat_vector", (0.24, 0.50))
+    assert card_box["layout"] == "floating_card"
+    assert card_box["top"] >= 0.47
+    assert card_box["top"] + card_box["height"] <= 0.80
+    assert card_box["width"] == 0.62
+
+    still = tmp_path / "scene.png"
+    Image.new("RGB", (108, 192), (40, 120, 220)).save(still)
+    for mode, check_pt in (("full_cutaway", (10, 180)), ("split_50_50", (50, 40)), ("floating_card", (54, 120))):
+        box = overlay_layout_box(mode, "flat_vector", (0.24, 0.50))
+        canvas = Image.new("RGB", (108, 192), (10, 10, 10))
+        paint_look_effect(
+            canvas,
+            "flat_cartoon",
+            1.0,
+            {
+                "scene_start": 0.0,
+                "scene_end": 4.0,
+                "media_path": str(still),
+                "overlay_layout": box["layout"],
+                "overlay_top": box["top"],
+                "overlay_height": box["height"],
+                "overlay_width": box["width"],
+                "overlay_radius": box["radius"],
+                "overlay_border": box["border"],
+            },
+        )
+        assert canvas.getpixel(check_pt)[2] > 150
+
+
+def test_split_50_50_reframes_speaker_face_into_bottom_half_without_overlap(tmp_path):
+    from PIL import Image, ImageDraw
+    from app.services.overlay_styles import overlay_layout_box, paint_look_effect, split_speaker_focus_y
+
+    # Verify head stays completely inside bottom-50% crop slice [0.5*p, 0.5*p + 0.5] across diverse framings
+    for head_top, head_bottom in ((0.259, 0.540), (0.397, 0.625), (0.10, 0.34), (0.48, 0.72)):
+        p = split_speaker_focus_y((head_top, head_bottom))
+        vis_top = 0.5 * p
+        vis_bottom = vis_top + 0.5
+        assert vis_top <= head_top, f"clipped top of head for {(head_top, head_bottom)}: p={p}"
+        assert vis_bottom >= head_bottom, f"clipped bottom of head for {(head_top, head_bottom)}: p={p}"
+        card = overlay_layout_box("floating_card", "flat_vector", (head_top, head_bottom))
+        card_top, card_bottom = card["top"], card["top"] + card["height"]
+        assert card_bottom <= head_top + 0.001 or card_top >= head_bottom - 0.001
+
+    # Verify paint_look_effect moves a bright green speaker face from y=28%..48% into the bottom half (y>=50%)
+    speaker = Image.new("RGB", (108, 192), (20, 20, 20))
+    ImageDraw.Draw(speaker).rectangle((20, 54, 88, 92), fill=(30, 230, 60))
+    still = tmp_path / "scene.png"
+    Image.new("RGB", (108, 192), (220, 60, 40)).save(still)
+    box = overlay_layout_box("split_50_50", "flat_vector", (0.28, 0.48))
+    paint_look_effect(
+        speaker,
+        "flat_cartoon",
+        1.0,
+        {
+            "scene_start": 0.0,
+            "scene_end": 4.0,
+            "media_path": str(still),
+            "overlay_layout": "split_50_50",
+            "overlay_height": 0.50,
+            "overlay_border": box["border"],
+            "speaker_focus_y": box["speaker_focus_y"],
+        },
+    )
+    # Top 50% shows the red scene still
+    assert speaker.getpixel((54, 40))[0] > 180
+    # Bottom 50% contains the reframed bright green speaker face (not covered!)
+    bottom_greens = [speaker.getpixel((54, y))[1] for y in range(100, 185)]
+    assert max(bottom_greens) > 180

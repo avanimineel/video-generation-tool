@@ -161,6 +161,27 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
        g.parameters?.split_layout === "split_50_50_vertical")
   );
 
+  // Also detect look_effect scenes in true face-centered 50/50 split mode (top 50% rendered by LookEffect, speaker reframed cleanly into bottom 50%).
+  const activeLookSplit = graphics.find(
+    (g) =>
+      currentTime >= g.start &&
+      currentTime < g.end &&
+      g.template_id === "look_effect" &&
+      g.parameters?.overlay_layout === "split_50_50" &&
+      Boolean(g.parameters?.media_url || g.parameters?.move_url || g.media_url)
+  );
+  const splitSpeakerRatio = activeVerticalSplit
+    ? Number(activeVerticalSplit.parameters?.split_ratio ?? 0.5)
+    : activeLookSplit
+    ? Number(activeLookSplit.parameters?.overlay_height ?? 0.5)
+    : 0;
+  const splitSpeakerFocusY = activeVerticalSplit
+    ? Number(activeVerticalSplit.parameters?.speaker_focus_y ?? 0.28)
+    : activeLookSplit
+    ? Number(activeLookSplit.parameters?.speaker_focus_y ?? 0.35)
+    : 0.5;
+  const isSpeakerSplitBottom = Boolean(activeVerticalSplit || activeLookSplit);
+
   // Check if current time has an archival filter applied
   const activeArchivalFilter = graphics.find(
     (g) =>
@@ -278,10 +299,10 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
         {/* Talking Head / Speaker Container */}
         <div
           style={{
-            height: activeVerticalSplit ? `${(1 - (activeVerticalSplit.parameters?.split_ratio ?? 0.5)) * 100}%` : undefined
+            height: isSpeakerSplitBottom ? `${(1 - splitSpeakerRatio) * 100}%` : undefined
           }}
           className={`overflow-hidden absolute ${
-            activeVerticalSplit
+            isSpeakerSplitBottom
               ? "bottom-0 left-0 right-0"
               : activeSplitGraphic
               ? "left-0 top-0 bottom-0 w-1/2 border-r border-black/30 h-full"
@@ -299,8 +320,8 @@ export const VideoViewer: React.FC<VideoViewerProps> = ({
               style={{
                 transform: `scale(${reframeScale})`,
                 transformOrigin: `${Number(reframe?.parameters.focus_x ?? 0.5) * 100}% ${Number(reframe?.parameters.focus_y ?? 0.5) * 100}%`,
-                objectPosition: activeVerticalSplit
-                  ? `center ${(activeVerticalSplit.parameters?.speaker_focus_y ?? 0.28) * 100}%`
+                objectPosition: isSpeakerSplitBottom
+                  ? `center ${splitSpeakerFocusY * 100}%`
                   : "center center",
                 filter: pictureGrade,
               }}
