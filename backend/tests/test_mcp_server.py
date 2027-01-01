@@ -33,6 +33,8 @@ def test_mcp_initialize_lists_tools_resources_and_prompts():
         "generate_nano_banana_still",
         "render_fallback_look_card",
         "stylize_stock_for_look",
+        "update_look_one_pager",
+        "sync_notion_look_bibles",
     } <= tool_names
 
     res_resp = handle_jsonrpc({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})

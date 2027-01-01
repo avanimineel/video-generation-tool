@@ -17,6 +17,7 @@ from app.api.studio import router as studio_router
 from app.api.music import router as music_router
 from app.api.training import router as training_router
 from app.api.mcp import router as mcp_router
+from app.api.knowledge import router as knowledge_router
 
 # Install safe handlers as early as the app module loads (before most requests).
 configure_logging()
@@ -64,6 +65,7 @@ app.include_router(studio_router)
 app.include_router(music_router)
 app.include_router(training_router)
 app.include_router(mcp_router)
+app.include_router(knowledge_router)
 
 
 @app.get("/health")
@@ -85,6 +87,7 @@ async def root():
             "/api/subtitles",
             "/api/graphics",
             "/api/davinci",
+            "/api/knowledge",
             "/mcp"
         ]
     }

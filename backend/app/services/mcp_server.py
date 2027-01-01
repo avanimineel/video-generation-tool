@@ -287,6 +287,40 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["photo_path", "output_path"],
         },
     },
+    {
+        "name": "update_look_one_pager",
+        "description": "Validate, back up, and update a Story Look's 1-Pager Look Bible (.agents/skills/story-looks/references/<look_id>.md), immediately activating live runtime overrides (Style DNA, QA Reject, Remotion cadence/reveal, fallback mode) and optionally pushing the updated Look Card to Notion.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "look_id": {"type": "string", "description": "Story Look ID (e.g. y2k_scrapbook, paper_cut, flat_vector)."},
+                "markdown": {"type": "string", "description": "Updated 1-Pager Look Bible Markdown content."},
+                "push_to_notion": {"type": "boolean", "default": False, "description": "Set true to immediately push the updated Look Card to Notion when configured."},
+            },
+            "required": ["look_id", "markdown"],
+        },
+    },
+    {
+        "name": "sync_notion_look_bibles",
+        "description": "Two-way sync between the 13 local 1-Pager Look Bibles and Notion Look Cards (auto-creating the Notion database if NOTION_PARENT_PAGE_ID is configured). Pulled Notion card edits immediately update live pipeline overrides.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "direction": {
+                    "type": "string",
+                    "enum": ["both", "push", "pull"],
+                    "default": "both",
+                    "description": "'both' pulls newer Notion edits then pushes local changes; 'push' updates Notion cards; 'pull' imports Notion edits locally.",
+                },
+                "look_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional subset of look IDs to sync; omit or pass empty array to sync all 13 looks.",
+                },
+                "force": {"type": "boolean", "default": False, "description": "Force sync even if content hash / remote timestamp is unchanged."},
+            },
+        },
+    },
 ]
 
 PROMPTS: list[dict[str, Any]] = [
@@ -547,6 +581,27 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
             look=str(args.get("look_id") or "y2k_scrapbook"),
             subject=str(args.get("subject") or ""),
             words=str(args.get("words") or ""),
+        )
+
+    if name == "update_look_one_pager":
+        from app.services.knowledge_sync import update_look_bible_local
+
+        return update_look_bible_local(
+            str(args.get("look_id") or ""),
+            str(args.get("markdown") or ""),
+            source="mcp",
+            push_to_notion=bool(args.get("push_to_notion", False)),
+        )
+
+    if name == "sync_notion_look_bibles":
+        from app.services.knowledge_sync import sync_looks_with_notion
+
+        raw_ids = args.get("look_ids")
+        look_ids = [str(x) for x in raw_ids if x] if isinstance(raw_ids, list) and raw_ids else None
+        return sync_looks_with_notion(
+            direction=str(args.get("direction") or "both"),
+            look_ids=look_ids,
+            force=bool(args.get("force", False)),
         )
 
     raise KeyError(f"Unknown tool: {name}")

@@ -14,7 +14,7 @@ import threading
 import fcntl
 from contextlib import contextmanager
 
-CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEYS', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'}
+CREDENTIAL_KEYS = {'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEYS', 'PEXELS_API_KEY', 'PIXABAY_API_KEY', 'TWELVE_LABS_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'NOTION_API_KEY', 'NOTION_LOOKS_DATABASE_ID', 'NOTION_PARENT_PAGE_ID'}
 CREDENTIAL_FILE = Path(os.getenv('COMPANION_CREDENTIAL_FILE', str(BASE_DIR / '.private' / 'credentials.json')))
 _CONFIG_LOCK = threading.RLock()
 
@@ -110,6 +110,9 @@ def stored_studio_keys():
         'pixabay_api_key': get_provider_key('PIXABAY_API_KEY'),
         'cloudflare_account_id': get_provider_key('CLOUDFLARE_ACCOUNT_ID'),
         'cloudflare_api_token': get_provider_key('CLOUDFLARE_API_TOKEN'),
+        'notion_api_key': get_provider_key('NOTION_API_KEY'),
+        'notion_looks_database_id': get_provider_key('NOTION_LOOKS_DATABASE_ID'),
+        'notion_parent_page_id': get_provider_key('NOTION_PARENT_PAGE_ID'),
     }
 
 def _dotenv_values():

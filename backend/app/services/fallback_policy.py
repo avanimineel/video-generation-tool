@@ -16,10 +16,16 @@ PHOTO_CUTOUT_LOOKS = ("y2k_scrapbook", "collage", "cinematic")
 
 def still_exhausted_fallback(look: str = "") -> str:
     """Resolve the active last-resort fallback mode when all image providers fail (429/503/402/QA reject)."""
+    from app.services.knowledge_sync import load_look_overrides
+
     explicit = os.getenv("STILL_EXHAUSTED_FALLBACK", "").strip().lower()
     if explicit in LAST_RESORT_MODES:
         return explicit
     look_id = str(look or "").strip().lower()
+    overrides = load_look_overrides(look_id)
+    ov_fb = str(overrides.get("last_resort_fallback") or "").strip().lower()
+    if ov_fb in LAST_RESORT_MODES:
+        return ov_fb
     if look_id in PHOTO_CUTOUT_LOOKS:
         return "stock_styled"
     return "look_card"
@@ -262,8 +268,12 @@ def read_look_one_pager(look_id: str) -> str:
     key = str(look_id or "").strip().lower()
     if not key or "/" in key or "\\" in key or ".." in key:
         raise ValueError(f"Invalid look_id: {look_id}")
-    repo_root = Path(__file__).resolve().parents[3]
-    path = repo_root / ".agents" / "skills" / "story-looks" / "references" / f"{key}.md"
+    custom_dir = os.getenv("LOOK_REFERENCES_DIR", "").strip()
+    if custom_dir:
+        path = Path(custom_dir) / f"{key}.md"
+    else:
+        repo_root = Path(__file__).resolve().parents[3]
+        path = repo_root / ".agents" / "skills" / "story-looks" / "references" / f"{key}.md"
     if not path.is_file():
         raise ValueError(f"One-pager not found for look_id '{look_id}'.")
     return path.read_text(encoding="utf-8")
@@ -271,7 +281,7 @@ def read_look_one_pager(look_id: str) -> str:
 
 def single_look_spec(look_id: str, *, include_one_pager: bool = False) -> dict[str, Any]:
     """Return the complete authoritative specification for one Story Look."""
-    from app.services.look_models import LOOK_DETAILS, LOOK_STYLE_DNA, look_brief, look_style
+    from app.services.look_models import look_brief, look_details, look_style, style_dna
     from app.services.motion_card import look_motion_preset
     from app.services.overlay_styles import LOOKS, LOOK_OVERLAY_TOKENS
 
@@ -282,9 +292,9 @@ def single_look_spec(look_id: str, *, include_one_pager: bool = False) -> dict[s
     spec = {
         "id": key,
         "meta": look_meta,
-        "card": dict(LOOK_DETAILS.get(key) or {}),
+        "card": look_details(key),
         "drawing": look_style(key),
-        "style_dna": LOOK_STYLE_DNA.get(key) or "",
+        "style_dna": style_dna(key),
         "brief": look_brief(key),
         "motion_preset": look_motion_preset(key),
         "overlay_tokens": dict(LOOK_OVERLAY_TOKENS.get(key) or {}),

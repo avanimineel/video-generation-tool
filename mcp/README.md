@@ -80,6 +80,8 @@ For **Claude Desktop** or external machines using Streamable HTTP, add:
 - `generate_nano_banana_still(prompt, output_path, look_id, reference_paths=[])` — Live Nano Banana still generator (Gemini API → headless Ultra `agy` `image-generator` with 503 circuit breaker).
 - `render_fallback_look_card(look_id, output_path, subject, words, spoken)` — Deterministic 1080×1920 look-matched fallback card PNG (`STILL_EXHAUSTED_FALLBACK=look_card`) for any of the 13 looks.
 - `stylize_stock_for_look(photo_path, output_path, look_id, subject, words)` — Composite any real stock photo into a 1080×1920 Y2K scrapbook magazine cutout, Collage parchment cutout, or Cinematic still (`STILL_EXHAUSTED_FALLBACK=stock_styled`).
+- `update_look_one_pager(look_id, markdown, push_to_notion=False)` — Validate, back up, and update a Story Look's 1-Pager Look Bible, activating live runtime overrides (`Style DNA`, `QA Reject`, `cadenceFps`, `reveal`, `last_resort_fallback`) and optionally pushing the card to Notion.
+- `sync_notion_look_bibles(direction="both", look_ids=[], force=False)` — Bi-directional Notion Look Card sync (`both` / `push` / `pull`), auto-creating the Notion database from `NOTION_PARENT_PAGE_ID` and propagating Notion card edits immediately into live pipeline rules.
 
 ### Prompts (Reusable Playbooks)
 - `direct_story_scene(look_id, spoken, subject?, action?)`

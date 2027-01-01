@@ -33,6 +33,8 @@ LOOK_MOTION_PRESETS: dict[str, dict[str, Any]] = {
 
 
 def look_motion_preset(look: str = "") -> dict[str, Any]:
+    from app.services.knowledge_sync import load_look_overrides
+
     key = str(look or "").strip().lower()
     if key in {"paper_purple", "paper_craft", "paper"}:
         key = "paper_cut"
@@ -46,7 +48,17 @@ def look_motion_preset(look: str = "") -> dict[str, Any]:
         key = "kinetic"
     elif key.endswith("_scene"):
         key = key[:-6]
-    return dict(LOOK_MOTION_PRESETS.get(key) or LOOK_MOTION_PRESETS["flat_vector"])
+    preset = dict(LOOK_MOTION_PRESETS.get(key) or LOOK_MOTION_PRESETS["flat_vector"])
+    overrides = load_look_overrides(key)
+    if overrides.get("cadenceFps") in {8, 10, 12, 24, 30}:
+        preset["cadenceFps"] = int(overrides["cadenceFps"])
+    if overrides.get("reveal") in REVEALS:
+        preset["reveal"] = str(overrides["reveal"])
+    if overrides.get("frameStyle"):
+        preset["frameStyle"] = str(overrides["frameStyle"])
+    if overrides.get("bg") and re.match(r"^#[0-9A-Fa-f]{6}$", str(overrides["bg"])):
+        preset["bg"] = str(overrides["bg"])
+    return preset
 
 
 def _clamp(value: Any, low: float, high: float, default: float) -> float:

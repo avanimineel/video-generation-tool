@@ -1216,7 +1216,22 @@ export const api = {
   },
 
   // --- Media & Stock Acquisition API ---
-  async getProviderConfiguration(): Promise<{ gemini_saved: boolean; cloudflare_saved?: boolean; cloudflare_token_saved?: boolean; cloudflare_account_saved?: boolean; gemini_api_key?: string; pexels_api_key?: string; pixabay_api_key?: string; cloudflare_account_id?: string; cloudflare_api_token?: string }> {
+  async getProviderConfiguration(): Promise<{
+    gemini_saved: boolean;
+    cloudflare_saved?: boolean;
+    cloudflare_token_saved?: boolean;
+    cloudflare_account_saved?: boolean;
+    notion_saved?: boolean;
+    notion_token_saved?: boolean;
+    gemini_api_key?: string;
+    pexels_api_key?: string;
+    pixabay_api_key?: string;
+    cloudflare_account_id?: string;
+    cloudflare_api_token?: string;
+    notion_api_key?: string;
+    notion_looks_database_id?: string;
+    notion_parent_page_id?: string;
+  }> {
     const res = await fetch(`${API_BASE}/media/providers/configuration`);
     if (!res.ok) throw new Error('Could not read saved provider configuration');
     return res.json();
@@ -1237,7 +1252,16 @@ export const api = {
     };
   },
 
-  async saveProviderKeys(keys: { pexels_api_key?: string; pixabay_api_key?: string; gemini_api_key?: string; cloudflare_api_token?: string; cloudflare_account_id?: string }): Promise<any> {
+  async saveProviderKeys(keys: {
+    pexels_api_key?: string;
+    pixabay_api_key?: string;
+    gemini_api_key?: string;
+    cloudflare_api_token?: string;
+    cloudflare_account_id?: string;
+    notion_api_key?: string;
+    notion_looks_database_id?: string;
+    notion_parent_page_id?: string;
+  }): Promise<any> {
     let res: Response;
     try {
       res = await fetch(`${API_BASE}/media/providers/keys`, {
@@ -1256,6 +1280,60 @@ export const api = {
       if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
     } catch {
       /* The status line is enough when the body is not JSON. */
+    }
+    throw new Error(detail);
+  },
+
+  async getLookKnowledge(): Promise<{
+    notion_configured: boolean;
+    database_id: string;
+    has_parent_page: boolean;
+    count: number;
+    looks: Array<{
+      look_id: string;
+      label: string;
+      has_one_pager: boolean;
+      one_pager_uri: string;
+      notion_page_id: string;
+      notion_url: string;
+      last_synced_at: string;
+      last_direction: string;
+      override_active: boolean;
+      override_source: string;
+    }>;
+  }> {
+    const res = await fetch(`${API_BASE}/knowledge/looks`);
+    if (!res.ok) throw new Error('Could not read Look Bible knowledge status.');
+    return res.json();
+  },
+
+  async syncNotionLooks(
+    direction: 'both' | 'push' | 'pull' = 'both',
+    options?: { look_ids?: string[]; force?: boolean }
+  ): Promise<{
+    direction: string;
+    database_id: string;
+    pushed?: Array<{ look_id: string; page_id: string; url?: string }>;
+    pulled?: Array<{ look_id: string; page_id: string }>;
+    skipped?: string[];
+    errors?: Array<{ look_id: string; error: string }>;
+  }> {
+    const res = await fetch(`${API_BASE}/knowledge/notion/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        direction,
+        look_ids: options?.look_ids,
+        force: Boolean(options?.force),
+      }),
+    });
+    if (res.ok) return res.json();
+    let detail = 'Notion sync failed.';
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    } catch {
+      /* fallback */
     }
     throw new Error(detail);
   },

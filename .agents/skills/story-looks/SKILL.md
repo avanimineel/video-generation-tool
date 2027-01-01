@@ -248,6 +248,13 @@ The canonical runtime policy lives in `backend/app/services/fallback_policy.py` 
    - **All other generated looks:** default `look_card` (`render_look_fallback_still()` 1080×1920 look-matched card animated by Remotion, tagged `still_model="fallback_card"`, and queued in `nano_banana_queue.json` for later AI upgrade).
    - **Conservative override (`STILL_EXHAUSTED_FALLBACK=speaker_punch`):** stays cleanly on speaker with 12-frame punch-in + kinetic captions.
 
+## Two-Way Notion Look Cards & Live Runtime Overrides
+
+All 13 1-Pager Look Bibles (`.agents/skills/story-looks/references/<look_id>.md`) support **two-way sync with Notion Look Cards** (`backend/app/services/knowledge_sync.py`):
+- **Server → Notion:** Pushes all 13 Look Bibles as rich Notion cards (typed properties: `Name`, `Look ID`, `Cadence FPS`, `Reveal`, `Fallback Mode`, `Border Hex`, `Style DNA`, `QA Reject`, `Content Hash`, `Last Synced`, plus full Markdown page body). If only `NOTION_PARENT_PAGE_ID` is set in Studio Keys, the database `"Story Looks Knowledge Base (13 Look Bibles)"` is auto-created automatically.
+- **Notion → Server (Live Runtime Overrides):** Pulling edits from Notion (either page body or card properties) validates against 100%-positive Style DNA hygiene, saves a timestamped backup under `backend/.private/knowledge_backups/`, updates `.agents/skills/story-looks/references/<look_id>.md`, and writes `backend/.private/look_overrides.json` so `look_models.style_dna()`, `look_models.look_details()`, `motion_card.look_motion_preset()`, `fallback_policy.still_exhausted_fallback()`, and MCP `get_look_spec` pick up the changes immediately on the next story run.
+- **Interfaces:** Studio Keys UI (**Sync Look Cards (Two-Way)** / **Push all 13** / **Pull from Notion**), REST API (`/api/knowledge/looks`, `PUT /api/knowledge/looks/{look_id}`, `POST /api/knowledge/notion/sync`, `POST /api/knowledge/notion/webhook`), and MCP tools (`update_look_one_pager`, `sync_notion_look_bibles`).
+
 ## Do not
 
 - Send a still or a move without the selected look card.

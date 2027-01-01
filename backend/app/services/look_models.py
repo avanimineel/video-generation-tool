@@ -297,10 +297,17 @@ LOOK_DETAILS = {
 
 def look_details(look_id: str) -> dict:
     """The shared card for this look: palette, turnaround, light, camera, reject, and the move."""
+    from app.services.knowledge_sync import load_look_overrides
+
     look = str(look_id or "").strip() or "paper_cut"
     card = dict(LOOK_DETAILS.get(look) or LOOK_DETAILS["flat_vector"])
     card["id"] = look if look in LOOK_DETAILS else "flat_vector"
-    card["drawing"] = look_style(look if look in LOOK_DETAILS else "flat_vector")
+    card["drawing"] = look_style(card["id"])
+    overrides = load_look_overrides(card["id"])
+    if overrides.get("palette"):
+        card["palette"] = str(overrides["palette"])
+    if overrides.get("reject"):
+        card["reject"] = str(overrides["reject"])
     return card
 
 
@@ -369,7 +376,12 @@ LOOK_STYLE_DNA = {
 
 def style_dna(look_id: str) -> str:
     """Concise 100%-positive look DNA prepended to every scene in a story for visual consistency."""
+    from app.services.knowledge_sync import load_look_overrides
+
     look = str(look_id or "").strip() or "flat_vector"
+    overrides = load_look_overrides(look)
+    if overrides.get("style_dna"):
+        return str(overrides["style_dna"])
     return LOOK_STYLE_DNA.get(look) or LOOK_STYLE_DNA["flat_vector"]
 
 
