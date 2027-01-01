@@ -227,11 +227,15 @@ def _json_object(text: str) -> dict | None:
 
 
 def _prompt(spoken: str, action: str, subject: str, look: str, duration_frames: int, story: str = "") -> str:
+    from app.services.knowledge_sync import load_director_notes
+
     preset = look_motion_preset(look)
+    director_notes = load_director_notes(look)
     return (
         "Write one Remotion motion card for a 9:16 vertical short-form scene. Reply with JSON only.\n"
         f"Look: {look or 'flat_vector'} (cadenceFps={preset['cadenceFps']}, default reveal={preset['reveal']})\n"
-        f"Cloud story & On this line: {story or 'The spoken line is the story.'}\n"
+        + (f"Live Director Notes (from Notion / Studio Skills): {director_notes}\n" if director_notes else "")
+        + f"Cloud story & On this line: {story or 'The spoken line is the story.'}\n"
         f"Spoken: {spoken or subject or 'the line'}\n"
         f"Subject: {subject or 'the graphic'}\n"
         f"Action: {action or 'the line lands'}\n"

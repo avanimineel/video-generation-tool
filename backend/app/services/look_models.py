@@ -297,7 +297,7 @@ LOOK_DETAILS = {
 
 def look_details(look_id: str) -> dict:
     """The shared card for this look: palette, turnaround, light, camera, reject, and the move."""
-    from app.services.knowledge_sync import load_look_overrides
+    from app.services.knowledge_sync import load_director_notes, load_look_overrides
 
     look = str(look_id or "").strip() or "paper_cut"
     card = dict(LOOK_DETAILS.get(look) or LOOK_DETAILS["flat_vector"])
@@ -308,6 +308,9 @@ def look_details(look_id: str) -> dict:
         card["palette"] = str(overrides["palette"])
     if overrides.get("reject"):
         card["reject"] = str(overrides["reject"])
+    director_notes = load_director_notes(card["id"])
+    if director_notes:
+        card["director_notes"] = director_notes
     return card
 
 
@@ -424,12 +427,17 @@ def compact_still_prompt(prompt: str, look_id: str = "", limit: int = 680) -> st
 
 def build_visual_lock(story: str, beats: list | None = None, cast: list | None = None, look: str = "") -> dict:
     """Create a story-wide Visual Lock (Style DNA + concrete character/prop design descriptors) once per story."""
+    from app.services.knowledge_sync import load_director_notes, maybe_auto_pull_look
+
     look_id = str(look or "flat_vector").strip() or "flat_vector"
+    maybe_auto_pull_look(look_id)
     card = look_details(look_id)
+    director_notes = load_director_notes(look_id)
     lock = {
         "look": look_id,
         "style_dna": style_dna(look_id),
         "palette": card.get("palette") or "",
+        "director_notes": director_notes,
         "world": "",
         "characters": {},
     }
@@ -444,9 +452,10 @@ def build_visual_lock(story: str, beats: list | None = None, cast: list | None =
     prompt = (
         "You are an art director locking a consistent visual bible for a short vertical explainer video.\n"
         f"Selected Look Style DNA: {lock['style_dna']}\n"
-        f"Story summary: {' '.join(str(story or '').split())[:500]}\n"
-        f"Spoken lines: {' | '.join(lines)[:900]}\n"
-        f"Recurring characters/objects to design: {', '.join(names[:8])}\n\n"
+        + (f"Live Director Notes (from Notion / Studio Skills): {director_notes}\n" if director_notes else "")
+        + f"Story summary: {' '.join(str(story or '').split())[:500]}\n"
+        + f"Spoken lines: {' | '.join(lines)[:900]}\n"
+        + f"Recurring characters/objects to design: {', '.join(names[:8])}\n\n"
         "Return strict JSON with keys:\n"
         '- "world": one short positive sentence (max 18 words) describing the shared background/lighting mood across all scenes.\n'
         '- "characters": an object mapping each exact character/object name above to a concrete, positive visual design '
@@ -492,6 +501,9 @@ def direct_scene_prompt(subject: str, action: str, context: dict | None = None) 
     if look == "kinetic":
         return ""
     dna = str(context.get("style_dna") or style_dna(look)).strip()
+    from app.services.knowledge_sync import load_director_notes
+
+    director_notes = " ".join(str(context.get("director_notes") or load_director_notes(look)).split())
     world = " ".join(str(context.get("world") or "").split())
     spoken = " ".join(str(context.get("spoken") or "").split())
     before = " ".join(str(context.get("before") or "").split())
@@ -505,6 +517,7 @@ def direct_scene_prompt(subject: str, action: str, context: dict | None = None) 
     prompt = (
         "You are an expert visual director writing ONE concise, vivid keyframe prompt for an AI image generator (Flux / Imagen).\n"
         f"Locked Style DNA (keep this exact medium and palette across all scenes): {dna}\n"
+        + (f"Live Director Notes (from Notion / Studio Skills — follow closely): {director_notes}\n" if director_notes else "")
         + (f"Shared World Mood: {world}\n" if world else "")
         + (f"Locked Character/Prop Designs (keep these exact traits): {bible}\n" if bible else "")
         + f"Spoken line: {spoken}\n"
@@ -560,6 +573,7 @@ def look_brief(look_id: str) -> str:
             f"Camera: {card.get('camera') or ''}",
             f"Reject: {card.get('reject') or ''}",
             f"Motion: {card.get('motion') or ''}",
+            f"Director Notes: {card.get('director_notes')}" if card.get("director_notes") else "",
             "One scene only; no grid, sprite sheet, or contact sheet.",
         )
         if part

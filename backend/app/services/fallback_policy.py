@@ -281,6 +281,7 @@ def read_look_one_pager(look_id: str) -> str:
 
 def single_look_spec(look_id: str, *, include_one_pager: bool = False) -> dict[str, Any]:
     """Return the complete authoritative specification for one Story Look."""
+    from app.services.knowledge_sync import load_director_notes
     from app.services.look_models import look_brief, look_details, look_style, style_dna
     from app.services.motion_card import look_motion_preset
     from app.services.overlay_styles import LOOKS, LOOK_OVERLAY_TOKENS
@@ -295,6 +296,7 @@ def single_look_spec(look_id: str, *, include_one_pager: bool = False) -> dict[s
         "card": look_details(key),
         "drawing": look_style(key),
         "style_dna": style_dna(key),
+        "director_notes": load_director_notes(key),
         "brief": look_brief(key),
         "motion_preset": look_motion_preset(key),
         "overlay_tokens": dict(LOOK_OVERLAY_TOKENS.get(key) or {}),

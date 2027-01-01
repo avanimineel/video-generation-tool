@@ -1309,7 +1309,7 @@ export const api = {
 
   async syncNotionLooks(
     direction: 'both' | 'push' | 'pull' = 'both',
-    options?: { look_ids?: string[]; force?: boolean }
+    options?: { look_ids?: string[]; force?: boolean; include_skills?: boolean }
   ): Promise<{
     direction: string;
     database_id: string;
@@ -1317,6 +1317,13 @@ export const api = {
     pulled?: Array<{ look_id: string; page_id: string }>;
     skipped?: string[];
     errors?: Array<{ look_id: string; error: string }>;
+    skills_sync?: {
+      database_id?: string;
+      pushed?: Array<{ skill_id: string; page_id: string; url?: string }>;
+      pulled?: Array<{ skill_id: string; page_id: string }>;
+      skipped?: string[];
+      errors?: Array<{ skill_id: string; error: string }>;
+    };
   }> {
     const res = await fetch(`${API_BASE}/knowledge/notion/sync`, {
       method: 'POST',
@@ -1325,6 +1332,7 @@ export const api = {
         direction,
         look_ids: options?.look_ids,
         force: Boolean(options?.force),
+        include_skills: options?.include_skills ?? true,
       }),
     });
     if (res.ok) return res.json();

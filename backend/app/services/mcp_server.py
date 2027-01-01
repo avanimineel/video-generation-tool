@@ -302,7 +302,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "sync_notion_look_bibles",
-        "description": "Two-way sync between the 13 local 1-Pager Look Bibles and Notion Look Cards (auto-creating the Notion database if NOTION_PARENT_PAGE_ID is configured). Pulled Notion card edits immediately update live pipeline overrides.",
+        "description": "Two-way sync between the 13 local 1-Pager Look Bibles + 4 Core Studio Skills and Notion Look Cards (auto-creating the Notion databases under NOTION_PARENT_PAGE_ID). Pulled Notion card edits (Style DNA, QA Reject, Cadence FPS, Reveal, Fallback Mode, Director Notes, Live Runtime Notes) immediately update live pipeline rules.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -318,6 +318,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Optional subset of look IDs to sync; omit or pass empty array to sync all 13 looks.",
                 },
                 "force": {"type": "boolean", "default": False, "description": "Force sync even if content hash / remote timestamp is unchanged."},
+                "include_skills": {"type": "boolean", "default": True, "description": "Also sync the 4 Core Studio Skills (story-looks, shot-direction, caption-transcription, nano-banana-finish)."},
             },
         },
     },
@@ -602,6 +603,7 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
             direction=str(args.get("direction") or "both"),
             look_ids=look_ids,
             force=bool(args.get("force", False)),
+            include_skills=bool(args.get("include_skills", True)),
         )
 
     raise KeyError(f"Unknown tool: {name}")

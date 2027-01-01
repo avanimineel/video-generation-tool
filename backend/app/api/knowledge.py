@@ -1,4 +1,4 @@
-"""Knowledge & Two-Way Notion Look Bible Card Sync REST API."""
+"""Knowledge & Two-Way Notion Look Bible Card + Core Skills Sync REST API."""
 from __future__ import annotations
 
 from typing import List, Optional
@@ -8,11 +8,14 @@ from pydantic import BaseModel, Field
 from app.services.fallback_policy import read_look_one_pager, single_look_spec
 from app.services.knowledge_sync import (
     list_look_knowledge,
+    list_skill_knowledge,
     load_look_overrides,
     notion_configured,
     pull_looks_from_notion,
+    pull_skills_from_notion,
     read_sync_state,
     sync_looks_with_notion,
+    sync_skills_with_notion,
     update_look_bible_local,
 )
 
@@ -28,11 +31,23 @@ class NotionSyncRequest(BaseModel):
     direction: str = Field("both", description="Sync direction: 'both', 'push', or 'pull'")
     look_ids: Optional[List[str]] = None
     force: bool = False
+    include_skills: bool = True
+
+
+class NotionSkillSyncRequest(BaseModel):
+    direction: str = Field("both", description="Sync direction: 'both', 'push', or 'pull'")
+    skill_ids: Optional[List[str]] = None
+    force: bool = False
 
 
 @router.get("/looks")
 async def get_all_look_knowledge():
     return list_look_knowledge()
+
+
+@router.get("/skills")
+async def get_all_skill_knowledge():
+    return list_skill_knowledge()
 
 
 @router.get("/looks/{look_id}")
@@ -79,6 +94,24 @@ async def sync_notion_look_cards(req: NotionSyncRequest):
             direction=direction,
             look_ids=req.look_ids,
             force=req.force,
+            include_skills=req.include_skills,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@router.post("/notion/sync-skills")
+async def sync_notion_studio_skills(req: NotionSkillSyncRequest):
+    direction = str(req.direction or "both").strip().lower()
+    if direction not in {"both", "push", "pull"}:
+        raise HTTPException(status_code=400, detail="direction must be 'both', 'push', or 'pull'.")
+    try:
+        return sync_skills_with_notion(
+            direction=direction,
+            skill_ids=req.skill_ids,
+            force=req.force,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -95,7 +128,8 @@ async def notion_look_cards_webhook(payload: dict | None = None):
     if isinstance(payload, dict) and isinstance(payload.get("look_ids"), list):
         look_ids = [str(item) for item in payload["look_ids"] if item]
     try:
-        result = pull_looks_from_notion(look_ids=look_ids, force=False)
-        return {"accepted": True, "result": result}
+        looks_result = pull_looks_from_notion(look_ids=look_ids, force=False)
+        skills_result = pull_skills_from_notion(force=False)
+        return {"accepted": True, "result": looks_result, "skills_result": skills_result}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None

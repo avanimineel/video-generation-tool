@@ -19,12 +19,25 @@ def _setup_isolated_knowledge(monkeypatch, tmp_path: Path) -> tuple[Path, Path]:
     refs_dir.mkdir()
     for src in REAL_REFS_DIR.glob("*.md"):
         shutil.copy2(src, refs_dir / src.name)
+    skills_dir = tmp_path / "skills"
+    real_skills = REAL_REFS_DIR.parents[1]
+    for meta in knowledge_sync.CORE_SKILLS:
+        sid = meta["id"]
+        src_skill = real_skills / sid / "SKILL.md"
+        if src_skill.is_file():
+            dest_skill = skills_dir / sid / "SKILL.md"
+            dest_skill.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_skill, dest_skill)
     priv_dir = tmp_path / "private"
     priv_dir.mkdir()
     ov_file = priv_dir / "look_overrides.json"
+    sk_ov_file = priv_dir / "skill_overrides.json"
     monkeypatch.setenv("LOOK_REFERENCES_DIR", str(refs_dir))
+    monkeypatch.setenv("SKILLS_ROOT_DIR", str(skills_dir))
     monkeypatch.setenv("KNOWLEDGE_SYNC_DIR", str(priv_dir))
     monkeypatch.setenv("LOOK_OVERRIDES_FILE", str(ov_file))
+    monkeypatch.setenv("SKILL_OVERRIDES_FILE", str(sk_ov_file))
+    knowledge_sync._AUTO_PULL_TIMESTAMPS.clear()
     return refs_dir, priv_dir
 
 
@@ -106,6 +119,7 @@ def test_notion_auto_create_database_and_two_way_sync(monkeypatch, tmp_path):
         lambda: {
             "api_key": "ntn_fake_secret_token_for_unit_test",
             "database_id": knowledge_sync.read_sync_state().get("database_id") or "",
+            "skills_database_id": knowledge_sync.read_sync_state().get("skills_database_id") or "",
             "parent_page_id": "11111111-2222-3333-4444-555555555555",
         },
     )
@@ -117,8 +131,13 @@ def test_notion_auto_create_database_and_two_way_sync(monkeypatch, tmp_path):
         if method == "POST" and path == "/databases":
             fake_db["id"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
             return {"id": fake_db["id"], "object": "database"}
+        if method == "PATCH" and path.startswith("/databases/"):
+            return {"id": fake_db["id"], "object": "database"}
         if method == "POST" and path.endswith("/query"):
             return {"results": list(fake_db["pages"].values())}
+        if method == "GET" and path.startswith("/pages/"):
+            pid = path.split("/pages/")[1]
+            return fake_db["pages"][pid]
         if method == "POST" and path == "/pages":
             lid = knowledge_sync._extract_notion_properties(payload["properties"])["look_id"]
             pid = f"page-{lid}"
@@ -225,7 +244,7 @@ def test_knowledge_rest_api_and_mcp_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(
         knowledge_sync,
         "sync_looks_with_notion",
-        lambda direction="both", look_ids=None, force=False: {
+        lambda direction="both", look_ids=None, force=False, include_skills=False: {
             "direction": direction,
             "database_id": "db-123",
             "pushed": [{"look_id": "paper_cut", "page_id": "p-1"}],
@@ -245,3 +264,110 @@ def test_knowledge_rest_api_and_mcp_tools(monkeypatch, tmp_path):
     })
     assert mcp_sync["result"]["isError"] is False
     assert mcp_sync["result"]["structuredContent"]["database_id"] == "db-123"
+
+
+def test_director_notes_auto_pull_and_core_skills_sync(monkeypatch, tmp_path):
+    refs_dir, _ = _setup_isolated_knowledge(monkeypatch, tmp_path)
+    monkeypatch.setenv("KNOWLEDGE_AUTO_PULL_IN_TEST", "1")
+
+    monkeypatch.setattr(
+        knowledge_sync,
+        "notion_credentials",
+        lambda: {
+            "api_key": "ntn_fake_auto_pull_test_token",
+            "database_id": knowledge_sync.read_sync_state().get("database_id") or "",
+            "skills_database_id": knowledge_sync.read_sync_state().get("skills_database_id") or "",
+            "parent_page_id": "11111111-2222-3333-4444-555555555555",
+        },
+    )
+
+    store: dict[str, Any] = {"dbs": {}, "pages": {}, "blocks": {}, "counter": 0}
+
+    def fake_notion(method: str, path: str, api_key: str, payload: dict | None = None, timeout: int = 30) -> dict:
+        if method == "POST" and path == "/databases":
+            store["counter"] += 1
+            title = payload["title"][0]["text"]["content"]
+            db_id = f"db-00000000-0000-0000-0000-{store['counter']:012d}"
+            store["dbs"][db_id] = {"id": db_id, "title": title, "pages": []}
+            return {"id": db_id}
+        if method == "PATCH" and path.startswith("/databases/"):
+            return {"id": path.split("/databases/")[1]}
+        if method == "POST" and path.endswith("/query"):
+            db_id = path.split("/databases/")[1].split("/query")[0]
+            return {"results": [store["pages"][pid] for pid in store["dbs"].get(db_id, {}).get("pages", [])]}
+        if method == "POST" and path == "/pages":
+            db_id = payload["parent"]["database_id"]
+            props = payload["properties"]
+            slug = (
+                knowledge_sync._extract_notion_properties(props).get("look_id")
+                or knowledge_sync._extract_skill_properties(props).get("skill_id")
+            )
+            pid = f"pg-{db_id[-4:]}-{slug}"
+            page = {
+                "id": pid,
+                "url": f"https://app.notion.com/p/{pid}",
+                "last_edited_time": "2027-01-01T10:00:00.000Z",
+                "properties": props,
+            }
+            store["pages"][pid] = page
+            store["dbs"][db_id]["pages"].append(pid)
+            store["blocks"][pid] = [dict(b, id=f"b-{i}") for i, b in enumerate(payload.get("children") or [])]
+            return page
+        if method == "GET" and path.startswith("/pages/"):
+            return store["pages"][path.split("/pages/")[1]]
+        if method == "GET" and path.startswith("/blocks/") and "/children" in path:
+            pid = path.split("/blocks/")[1].split("/")[0]
+            return {"results": store["blocks"].get(pid, []), "has_more": False}
+        if method == "PATCH" and path.startswith("/blocks/") and "/children" in path:
+            pid = path.split("/blocks/")[1].split("/")[0]
+            store["blocks"].setdefault(pid, []).extend(payload.get("children") or [])
+            return {"results": store["blocks"][pid]}
+        if method == "DELETE" and path.startswith("/blocks/"):
+            return {"archived": True}
+        if method == "PATCH" and path.startswith("/pages/"):
+            pid = path.split("/pages/")[1]
+            store["pages"][pid]["properties"] = payload["properties"]
+            return store["pages"][pid]
+        raise AssertionError(f"Unexpected call: {method} {path}")
+
+    monkeypatch.setattr(knowledge_sync, "_notion_request", fake_notion)
+
+    # 1. Push look card + all 4 core skills
+    sync_out = knowledge_sync.sync_looks_with_notion(direction="push", look_ids=["y2k_scrapbook"], include_skills=True)
+    assert len(sync_out["pushed"]) == 1
+    assert len(sync_out["skills_sync"]["pushed"]) == 4
+
+    # 2. Edit BOTH the Y2K Look Card's Director Notes AND the shot-direction skill's Live Runtime Notes in Notion
+    y2k_pid = next(pid for pid in store["pages"] if pid.endswith("-y2k_scrapbook"))
+    store["pages"][y2k_pid]["last_edited_time"] = "2027-01-01T11:30:00.000Z"
+    store["pages"][y2k_pid]["properties"]["Director Notes"] = {
+        "rich_text": [{"type": "text", "plain_text": "Always use bright cyan masking tape and glossy magazine cutouts."}]
+    }
+    shot_pid = next(pid for pid in store["pages"] if pid.endswith("-shot-direction"))
+    store["pages"][shot_pid]["last_edited_time"] = "2027-01-01T11:31:00.000Z"
+    store["pages"][shot_pid]["properties"]["Live Runtime Notes"] = {
+        "rich_text": [{"type": "text", "plain_text": "Keep hands and props crisp in the top half."}]
+    }
+
+    # 3. Simulate starting the next video run -> zero-click auto-pull triggers!
+    pull_info = knowledge_sync.maybe_auto_pull_look("y2k_scrapbook", max_age_seconds=15.0)
+    assert pull_info["checked"] is True
+    assert pull_info["updated_looks"] == ["y2k_scrapbook"]
+    assert "shot-direction" in pull_info["updated_skills"]
+
+    # Second call inside TTL window skips hitting Notion again
+    cached_info = knowledge_sync.maybe_auto_pull_look("y2k_scrapbook", max_age_seconds=15.0)
+    assert cached_info["checked"] is False
+
+    # 4. Verify Director Notes + Skill Runtime Notes propagate directly into prompts, brief, motion card, and spec!
+    combined = knowledge_sync.load_director_notes("y2k_scrapbook")
+    assert "bright cyan masking tape" in combined
+    assert "Keep hands and props crisp" in combined
+    assert "bright cyan masking tape" in look_models.look_brief("y2k_scrapbook")
+    assert "bright cyan masking tape" in motion_card._prompt("Hello", "wave", "Host", "y2k_scrapbook", 60)
+    assert "bright cyan masking tape" in fallback_policy.single_look_spec("y2k_scrapbook")["director_notes"]
+
+    # 5. Verify YAML frontmatter was preserved on pulled SKILL.md
+    shot_md = (Path(tmp_path / "skills" / "shot-direction" / "SKILL.md")).read_text(encoding="utf-8")
+    assert shot_md.startswith("---\n")
+

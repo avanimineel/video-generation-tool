@@ -177,16 +177,21 @@ def store_readings(state, story: str = "", why: str = "", boards=None, save_vers
 
 def _ensure_visual_lock(document: dict, look: str = "") -> dict:
     """Ensure the story carries one locked Style DNA + concrete Character/Prop Design Sheet across all scenes."""
+    from app.services.knowledge_sync import load_director_notes, maybe_auto_pull_look
     from app.services.look_models import build_visual_lock, style_dna
 
     look_id = str(look or document.get("look") or "").strip()
     if not look_id or look_id == "kinetic":
         return document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
+    maybe_auto_pull_look(look_id)
     existing = document.get("visual_lock") if isinstance(document.get("visual_lock"), dict) else {}
     cast = [str(item).strip() for item in (document.get("cast") or []) if str(item).strip()]
+    current_dna = style_dna(look_id)
+    current_notes = load_director_notes(look_id)
     already_locked = (
         existing.get("look") == look_id
-        and bool(existing.get("style_dna"))
+        and existing.get("style_dna") == current_dna
+        and str(existing.get("director_notes") or "") == current_notes
         and (not cast or bool(existing.get("characters")))
     )
     if already_locked:
@@ -197,7 +202,8 @@ def _ensure_visual_lock(document: dict, look: str = "") -> dict:
         cast,
         look_id,
     )
-    lock["style_dna"] = lock.get("style_dna") or style_dna(look_id)
+    lock["style_dna"] = lock.get("style_dna") or current_dna
+    lock["director_notes"] = current_notes
     document["visual_lock"] = lock
     document["look"] = look_id
     # Enrich generic cast_bible entries with the locked concrete visual designs.
@@ -239,7 +245,11 @@ def _save_online_version(state, document: dict) -> None:
 
 def build_compare(state) -> dict:
     """Run both readings, make each scene, and put the finished pictures on the video."""
-    _story, _why, cards = _online_cards(_lines(state), look=selected_look(state))
+    from app.services.knowledge_sync import maybe_auto_pull_look
+
+    look = selected_look(state)
+    maybe_auto_pull_look(look)
+    _story, _why, cards = _online_cards(_lines(state), look=look)
     store_readings(state, _story, _why, cards, save_version=True)
     make_cast_anchors(state)
     produce_scenes(state)
@@ -351,8 +361,10 @@ def make_cast_anchors(state, after=None, should_cancel=None) -> list:
 
 def produce_scenes(state, after=None, should_cancel=None) -> int:
     """Make the still and the animation for every line that has a scene. The speaker stays."""
+    from app.services.knowledge_sync import maybe_auto_pull_look
     from app.services.look_models import begin_picture_run, end_picture_run
 
+    maybe_auto_pull_look(selected_look(state))
     begin_picture_run()
     try:
         make_cast_anchors(state, after=after, should_cancel=should_cancel)
@@ -1314,11 +1326,20 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
     prev_look = str(online.get("look") or "").strip()
     prev_prompt_look = str(online.get("prompt_look") or "").strip()
     look = selected_look(state)
-    look_changed = bool(look and ((prev_look and prev_look != look) or (prev_prompt_look and prev_prompt_look != look)))
+    from app.services.knowledge_sync import load_director_notes, maybe_auto_pull_look
+    from app.services.look_models import style_dna
+
+    if look:
+        maybe_auto_pull_look(look)
+    current_dna_sig = f"{style_dna(look)}||{load_director_notes(look)}" if look else ""
+    prev_dna_sig = str(online.get("prompt_dna_sig") or "")
+    dna_changed = bool(prev_dna_sig and current_dna_sig and prev_dna_sig != current_dna_sig)
+    look_changed = bool(look and ((prev_look and prev_look != look) or (prev_prompt_look and prev_prompt_look != look) or dna_changed))
     online["look"] = look
     if look_changed and not online.get("prompt_edited"):
         online["prompt"] = ""
         online["prompt_look"] = ""
+        online["prompt_dna_sig"] = ""
         if not online.get("animation_prompt_edited"):
             online["animation_prompt"] = ""
     if look:
@@ -1353,6 +1374,7 @@ def make_picture(state, index: int, reading: dict | None = None) -> dict:
                     picture_context["prompt"] = directed
                     online["prompt"] = directed
                     online["prompt_look"] = look
+                    online["prompt_dna_sig"] = current_dna_sig
             if picture_context.get("prompt") and not (online.get("animation_prompt_edited") and online.get("animation_prompt")):
                 from app.services.look_models import move_prompt
 
@@ -1865,6 +1887,7 @@ def _picture_context(document: dict, beat: dict, online: dict) -> dict:
         "bible": bible_line(scene_bible),
         "anchors": anchors,
         "style_dna": str(visual_lock.get("style_dna") or ""),
+        "director_notes": str(visual_lock.get("director_notes") or ""),
         "world": str(visual_lock.get("world") or ""),
     }
     context["look"] = str(online.get("look") or document.get("look") or "")
